@@ -1,0 +1,12 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    schema: "core/model/schema.sql"
+    queries: "core/model/queries"
+    gen:
+      go:
+        package: "model"
+        out: "core/model"
+        emit_json_tags: true
+        emit_empty_slices: true
+        json_tags_case_style: "snake"

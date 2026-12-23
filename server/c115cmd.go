@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha1"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/c115"
+	"github.com/neodeng23/Vela/core/model"
 )
 
 // c115LibraryCIDs maps the known 115 library paths (see project docs 07) to cids.
@@ -44,7 +46,7 @@ func runC115(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown c115 subcommand %q", args[0])
 }
 
-func dataDir() string {
+func defaultDataDir() string {
 	if v := os.Getenv("VELA_DATA_DIR"); v != "" {
 		return v
 	}
@@ -55,27 +57,44 @@ func dataDir() string {
 	return filepath.Join(home, "code", "vela-data")
 }
 
-func cookieFilePath() string {
-	return filepath.Join(dataDir(), "115-cookie.txt")
+func openModel() (*sql.DB, *model.Queries, error) {
+	dir := defaultDataDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	return model.Open(filepath.Join(dir, "vela.db"))
 }
 
-func loadCookie() (string, error) {
+func loadCookie(ctx context.Context) (string, error) {
 	if v := os.Getenv("VELA_115_COOKIE"); v != "" {
 		return v, nil
 	}
-	raw, err := os.ReadFile(cookieFilePath())
+	db, q, err := openModel()
 	if err != nil {
-		return "", fmt.Errorf("read 115 cookie (%s): %w", cookieFilePath(), err)
+		return "", err
 	}
-	cookie := strings.TrimSpace(string(raw))
-	if cookie == "" {
-		return "", fmt.Errorf("115 cookie file %s is empty", cookieFilePath())
+	defer db.Close()
+	cookie, err := q.GetSetting(ctx, setting115Cookie)
+	if errors.Is(err, sql.ErrNoRows) || cookie == "" {
+		return "", fmt.Errorf("no 115 cookie saved; run `vela-server c115 login` first")
+	}
+	if err != nil {
+		return "", err
 	}
 	return cookie, nil
 }
 
-func newClient() (*c115.Client, error) {
-	cookie, err := loadCookie()
+func saveCookie(ctx context.Context, cookie string) error {
+	db, q, err := openModel()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return q.SetSetting(ctx, model.SetSettingParams{Key: setting115Cookie, Value: cookie, UpdatedAt: model.Now()})
+}
+
+func newClient(ctx context.Context) (*c115.Client, error) {
+	cookie, err := loadCookie(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -92,10 +111,11 @@ func c115Login(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dataDir(), 0o755); err != nil {
+	dir := defaultDataDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	qrPath := filepath.Join(dataDir(), "115-qr.png")
+	qrPath := filepath.Join(dir, "115-qr.png")
 	if err := os.WriteFile(qrPath, png, 0o644); err != nil {
 		return err
 	}
@@ -119,14 +139,10 @@ func c115Login(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			path := cookieFilePath()
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := saveCookie(ctx, cookie); err != nil {
 				return err
 			}
-			if err := os.WriteFile(path, []byte(cookie), 0o600); err != nil {
-				return err
-			}
-			fmt.Printf("登录成功，cookie 已保存到 %s\n", path)
+			fmt.Printf("登录成功，cookie 已保存到 %s\n", filepath.Join(dir, "vela.db"))
 			return nil
 		case c115.QRExpired, c115.QRCanceled:
 			return fmt.Errorf("二维码已失效: %s", msg)
@@ -173,7 +189,7 @@ func c115LS(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	c, err := newClient()
+	c, err := newClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -204,7 +220,7 @@ func c115Read(ctx context.Context, args []string) error {
 	if err != nil || length <= 0 || length > 64<<20 {
 		return fmt.Errorf("invalid length %q", args[2])
 	}
-	c, err := newClient()
+	c, err := newClient(ctx)
 	if err != nil {
 		return err
 	}

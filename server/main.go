@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,38 +15,39 @@ var version = "dev"
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 {
-		usage()
-		os.Exit(2)
+	if len(args) > 0 && args[0] == "c115" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runC115(ctx, args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
 	}
 
-	switch args[0] {
-	case "--version", "-version", "version":
+	fs := flag.NewFlagSet("vela-server", flag.ContinueOnError)
+	showVersion := fs.Bool("version", false, "print version and exit")
+	port := fs.Int("port", 7788, "HTTP listen port")
+	data := fs.String("data", defaultDataDir(), "data directory")
+	fs.Usage = usage
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *showVersion {
 		fmt.Println("vela-server", version)
 		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	var err error
-	switch args[0] {
-	case "c115":
-		err = runC115(ctx, args[1:])
-	default:
-		usage()
-		os.Exit(2)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+	if err := runServe(ctx, *port, *data); err != nil {
+		slog.Error("vela-server stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: vela-server [--version] <command> [args]")
-	fmt.Fprintln(os.Stderr, "commands:")
-	fmt.Fprintln(os.Stderr, "  c115 login                          scan a QR code and save the 115 cookie")
-	fmt.Fprintln(os.Stderr, "  c115 ls <path|cid>                  list a 115 directory")
-	fmt.Fprintln(os.Stderr, "  c115 read <pickcode> <offset> <len> read bytes through the Range reader")
+	fmt.Fprintln(os.Stderr, "usage: vela-server [--port 7788] [--data DIR]")
+	fmt.Fprintln(os.Stderr, "       vela-server --version")
+	fmt.Fprintln(os.Stderr, "       vela-server c115 login | ls <path|cid> | read <pickcode> <offset> <len>")
 }

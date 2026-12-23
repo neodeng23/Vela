@@ -1,0 +1,36 @@
+package model
+
+import (
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+// Open opens the Vela SQLite database at path, applies the schema and returns
+// the connection together with a Queries handle.
+func Open(path string) (*sql.DB, *Queries, error) {
+	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	// One connection keeps the single-writer SQLite semantics trivially safe
+	// for a single-user server.
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schemaSQL); err != nil {
+		db.Close()
+		return nil, nil, fmt.Errorf("apply schema: %w", err)
+	}
+	return db, New(db), nil
+}
+
+// Now returns the current UTC time in the storage format (RFC3339).
+func Now() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}

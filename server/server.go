@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/neodeng23/Vela/core/c115"
+	"github.com/neodeng23/Vela/core/model"
+)
+
+// setting115Cookie is the setting key holding the persisted 115 cookie string.
+const setting115Cookie = "115.cookie"
+
+// client115 is the subset of the 115 client the HTTP handlers use.
+type client115 interface {
+	CheckAlive(ctx context.Context) (bool, error)
+	SpaceUsage(ctx context.Context) (*c115.SpaceUsage, error)
+}
+
+// qrProvider is the QR login flow the HTTP handlers drive.
+type qrProvider interface {
+	Start(ctx context.Context) (*c115.QRSession, error)
+	Poll(ctx context.Context, s *c115.QRSession) (c115.QRStatus, string, error)
+	Login(ctx context.Context, s *c115.QRSession) (string, error)
+	ImagePNG(ctx context.Context, s *c115.QRSession) ([]byte, error)
+}
+
+type qrSession struct {
+	session   *c115.QRSession
+	qr        qrProvider
+	createdAt time.Time
+}
+
+type server struct {
+	q  *model.Queries
+	db *sql.DB
+
+	mu  sync.RWMutex
+	cli client115 // nil = no 115 cookie configured
+
+	newQR func() qrProvider
+
+	qrMu       sync.Mutex
+	qrSessions map[string]*qrSession
+}
+
+func newServer(q *model.Queries, db *sql.DB) *server {
+	return &server{
+		q:          q,
+		db:         db,
+		newQR:      func() qrProvider { return c115.NewQRLogin() },
+		qrSessions: map[string]*qrSession{},
+	}
+}
+
+func (s *server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/115/status", s.handle115Status)
+	mux.HandleFunc("GET /api/115/qr", s.handle115QR)
+	mux.HandleFunc("POST /api/115/qr/poll", s.handle115QRPoll)
+	return logRequests(mux)
+}
+
+// load115Cookie loads the persisted cookie (if any) and creates the client.
+func (s *server) load115Cookie(ctx context.Context) error {
+	raw, err := s.q.GetSetting(ctx, setting115Cookie)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cli, err := c115.New(raw)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cli = cli
+	s.mu.Unlock()
+	return nil
+}
+
+// save115Cookie persists the cookie and switches the live client to it.
+func (s *server) save115Cookie(ctx context.Context, cookie string) error {
+	cli, err := c115.New(cookie)
+	if err != nil {
+		return err
+	}
+	err = s.q.SetSetting(ctx, model.SetSettingParams{Key: setting115Cookie, Value: cookie, UpdatedAt: model.Now()})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cli = cli
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *server) current115() client115 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cli
+}
+
+// runServe starts the HTTP server and blocks until ctx is done.
+func runServe(ctx context.Context, port int, dataDir string) error {
+	if err := mkdirAll(dataDir); err != nil {
+		return err
+	}
+	db, q, err := model.Open(dbPath(dataDir))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	s := newServer(q, db)
+	if err := s.load115Cookie(ctx); err != nil {
+		slog.Warn("115 cookie not usable", "err", err)
+	}
+
+	httpSrv := &http.Server{
+		Addr:              listenAddr(port),
+		Handler:           s.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpSrv.ListenAndServe() }()
+	slog.Info("vela-server listening", "addr", httpSrv.Addr, "data", dataDir)
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+		return nil
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

@@ -1,0 +1,21 @@
+GO ?= go
+BIN_DIR := bin
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -X main.version=$(VERSION)
+
+.PHONY: build build-win test vet clean
+
+build:
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/vela-server ./server
+
+build-win:
+	GOOS=windows GOARCH=amd64 $(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/vela-server.exe ./server
+
+test:
+	$(GO) test ./core/... ./server/...
+
+vet:
+	$(GO) vet ./core/... ./server/...
+
+clean:
+	rm -rf $(BIN_DIR)

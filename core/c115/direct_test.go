@@ -1,0 +1,112 @@
+package c115
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestDirectURLFromFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/downurl_response.txt")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	fixture := strings.TrimSpace(string(raw))
+	var gotData, gotReferer, gotUA string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/chrome/downurl" || r.Method != http.MethodPost {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_ = r.ParseForm()
+		gotData = r.PostForm.Get("data")
+		gotReferer = r.Header.Get("Referer")
+		gotUA = r.Header.Get("User-Agent")
+		writeJSON(w, map[string]any{"state": true, "data": fixture})
+	})
+	d, err := c.DirectURL(context.Background(), "requestedpc")
+	if err != nil {
+		t.Fatalf("DirectURL: %v", err)
+	}
+	if gotData == "" {
+		t.Fatal("request missing encrypted data")
+	}
+	if !strings.Contains(gotReferer, "115.com") {
+		t.Fatalf("Referer = %q", gotReferer)
+	}
+	if gotUA != c.ua {
+		t.Fatalf("request UA = %q", gotUA)
+	}
+	if d.Size != 1522452804 {
+		t.Fatalf("size = %d", d.Size)
+	}
+	if utf8.RuneCountInString(d.FileName) != 7 {
+		t.Fatalf("file name rune count = %d", utf8.RuneCountInString(d.FileName))
+	}
+	if !strings.HasPrefix(d.URL, "http") || d.SHA1 == "" || d.Pickcode == "" {
+		t.Fatalf("direct url struct incomplete: %+v", d)
+	}
+	if d.UserAgent != c.ua {
+		t.Fatalf("direct user agent = %q", d.UserAgent)
+	}
+}
+
+func TestDirectURLCacheHitAndInvalidate(t *testing.T) {
+	var calls atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeJSON(w, map[string]any{"state": false, "errno": 20121, "message": "not found"})
+	})
+	key := c.directCacheKey("p1")
+	c.direct.set(key, DirectURL{URL: "http://example.invalid/x", Pickcode: "p1", ExpiresAt: time.Now().Add(time.Hour)})
+
+	d, err := c.DirectURL(context.Background(), "p1")
+	if err != nil || d.URL != "http://example.invalid/x" {
+		t.Fatalf("cache hit failed: %+v, %v", d, err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("cache hit made %d HTTP calls", calls.Load())
+	}
+
+	c.InvalidateDirect("p1")
+	_, err = c.DirectURL(context.Background(), "p1")
+	if !IsKind(err, KindNotFound) {
+		t.Fatalf("after invalidate: want not_found, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d", calls.Load())
+	}
+}
+
+func TestDirectURLCacheSafetyMargin(t *testing.T) {
+	var calls atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeJSON(w, map[string]any{"state": false, "errno": 20121, "message": "not found"})
+	})
+	key := c.directCacheKey("p2")
+	c.direct.set(key, DirectURL{URL: "http://example.invalid/x", ExpiresAt: time.Now().Add(10 * time.Second)})
+	if _, err := c.DirectURL(context.Background(), "p2"); !IsKind(err, KindNotFound) {
+		t.Fatalf("want cache miss -> not_found, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expiring entry was served from cache (calls=%d)", calls.Load())
+	}
+}
+
+func TestDirectURLExpiryParse(t *testing.T) {
+	got := directURLExpiry("https://cdn.example.com/f?t=1700000000&k=abc")
+	if got.Unix() != 1700000000 {
+		t.Fatalf("expiry = %v", got)
+	}
+	if !directURLExpiry("https://cdn.example.com/f").IsZero() {
+		t.Fatal("missing t should be zero time")
+	}
+	if !directURLExpiry("https://cdn.example.com/f?t=notanumber").IsZero() {
+		t.Fatal("non numeric t should be zero time")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // defaultTMDBKey is the public API key bundled with Jellyfin's TMDB provider
@@ -16,15 +17,39 @@ import (
 // override it in the tmdb.api_key setting.
 const defaultTMDBKey = "4219e299c89411838049ab0dab19ebd5"
 
+// tmdbPolicy is TMDB's own pacing: 250ms between API requests, a refusal
+// cools down from 1 minute doubling to 30 minutes, a 429 without Retry-After
+// pauses 1 minute, and one work gets 4 requests.
+var tmdbPolicy = Policy{
+	HostInterval:   250 * time.Millisecond,
+	RefusePause:    time.Minute,
+	RefuseCap:      30 * time.Minute,
+	RateLimitPause: time.Minute,
+	MaxRequests:    4,
+}
+
 // TMDB is the movie / series source (TMDB v3 API, zh-CN).
 type TMDB struct {
 	HTTP    *http.Client
 	Key     func(ctx context.Context) string
 	baseURL string
 	imgBase string
+	slot    *Slot
+}
+
+// NewTMDB builds the TMDB source; each instance owns its own HTTP client
+// and host slot.
+func NewTMDB(key func(ctx context.Context) string, dataDir string) *TMDB {
+	return &TMDB{
+		HTTP: newSourceHTTPClient(),
+		Key:  key,
+		slot: NewSlot(dataDir, "api.themoviedb.org", tmdbPolicy.HostInterval),
+	}
 }
 
 func (t *TMDB) Name() string { return "tmdb" }
+
+func (t *TMDB) Policy() Policy { return tmdbPolicy }
 
 func (t *TMDB) key(ctx context.Context) string {
 	if t.Key != nil {
@@ -58,6 +83,12 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if err := spendRequest(ctx); err != nil {
+		return err
+	}
+	if err := t.slot.Wait(ctx); err != nil {
+		return err
+	}
 	resp, err := t.HTTP.Do(req)
 	if err != nil {
 		return err
@@ -67,13 +98,19 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode == http.StatusNotFound {
+	switch resp.StatusCode {
+	case http.StatusNotFound:
 		return ErrNotFound
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return fmt.Errorf("%w: tmdb HTTP 429", ErrRateLimited)
-	}
-	if resp.StatusCode != http.StatusOK {
+	case http.StatusTooManyRequests:
+		return &RateLimitError{
+			Status:     resp.StatusCode,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			Reason:     "tmdb HTTP 429",
+		}
+	case http.StatusForbidden:
+		return &RateLimitError{Status: resp.StatusCode, Reason: "tmdb HTTP 403"}
+	case http.StatusOK:
+	default:
 		return fmt.Errorf("tmdb HTTP %d", resp.StatusCode)
 	}
 	if err := json.Unmarshal(body, out); err != nil {

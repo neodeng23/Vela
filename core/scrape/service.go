@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
@@ -27,73 +26,34 @@ type Service struct {
 	HTTP    *http.Client
 	Now     func() time.Time
 
-	sources map[string]Scraper
-
-	paceMu   sync.Mutex
-	lastCall map[string]time.Time
+	sources map[string]Source
 }
 
-// sourcePace is the minimum gap between requests to one source. JavDB's
-// website and DMM are kept slow deliberately (03/ADR notes: javdb.com blocks
-// hard; DMM's default interval is 2s).
-var sourcePace = map[string]time.Duration{
-	"tmdb":  250 * time.Millisecond,
-	"javdb": 2 * time.Second,
-	"dmm":   2 * time.Second,
-}
-
-func (s *Service) pace(ctx context.Context, source string) error {
-	iv, ok := sourcePace[source]
-	if !ok {
-		return nil
-	}
-	s.paceMu.Lock()
-	if s.lastCall == nil {
-		s.lastCall = map[string]time.Time{}
-	}
-	now := time.Now()
-	start := now
-	if last, ok := s.lastCall[source]; ok {
-		if next := last.Add(iv); next.After(start) {
-			start = next
-		}
-	}
-	s.lastCall[source] = start
-	s.paceMu.Unlock()
-	if wait := time.Until(start); wait > 0 {
-		t := time.NewTimer(wait)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-		}
-	}
-	return nil
-}
-
-// NewService wires the step-5 sources (TMDB, JavDB, DMM).
+// NewService wires the step-5 sources (TMDB, JavDB, DMM); each source brings
+// its own Policy, HTTP client and host slots.
 func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
-	hc := &http.Client{Timeout: 30 * time.Second}
 	keyFn := func(ctx context.Context) string {
 		if v, err := q.GetSetting(ctx, "tmdb.api_key"); err == nil && v != "" {
 			return v
 		}
 		return defaultTMDBKey
 	}
-	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: hc}
-	s.sources = map[string]Scraper{
-		"tmdb":  &TMDB{HTTP: hc, Key: keyFn},
-		"javdb": &JavDB{HTTP: hc},
-		"dmm":   &DMM{HTTP: hc},
+	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	s.sources = map[string]Source{}
+	for _, sc := range []Source{
+		NewTMDB(keyFn, dataDir),
+		NewJavDB(dataDir),
+		NewDMM(dataDir),
+	} {
+		s.sources[sc.Name()] = sc
 	}
 	return s
 }
 
 // SetSource replaces a source (tests inject fakes).
-func (s *Service) SetSource(sc Scraper) {
+func (s *Service) SetSource(sc Source) {
 	if s.sources == nil {
-		s.sources = map[string]Scraper{}
+		s.sources = map[string]Source{}
 	}
 	s.sources[sc.Name()] = sc
 }
@@ -182,6 +142,7 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 		if sc == nil {
 			continue
 		}
+		pol := sc.Policy()
 		sr := SourceResult{Source: name}
 		if cd, err := s.Q.GetSourceCooldown(ctx, name); err == nil && cd.Until > s.nowStr() {
 			sr.Status = "skipped"
@@ -190,15 +151,14 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 			s.record(ctx, workID, sr, "", "")
 			continue
 		}
-		if err := s.pace(ctx, name); err != nil {
-			return nil, err
-		}
-		cands, err := sc.Search(ctx, q)
+		qctx := withRequestBudget(ctx, pol.MaxRequests)
+		cands, err := sc.Search(qctx, q)
 		if err != nil {
-			s.failSource(ctx, workID, &sr, err)
+			s.failSource(ctx, workID, &sr, pol, err)
 			res.Sources = append(res.Sources, sr)
 			continue
 		}
+		s.clearCooldown(ctx, name)
 		cand, ok := pickCandidate(kind, q, cands)
 		if !ok {
 			sr.Status = "not_found"
@@ -206,12 +166,9 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 			s.record(ctx, workID, sr, "", "")
 			continue
 		}
-		if err := s.pace(ctx, name); err != nil {
-			return nil, err
-		}
-		d, err := sc.Fetch(ctx, cand)
+		d, err := sc.Fetch(qctx, cand)
 		if err != nil {
-			s.failSource(ctx, workID, &sr, err)
+			s.failSource(ctx, workID, &sr, pol, err)
 			res.Sources = append(res.Sources, sr)
 			continue
 		}
@@ -222,7 +179,7 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 		sr.ID = cand.ID
 		sr.URL = d.URL
 		res.Sources = append(res.Sources, sr)
-		_ = s.Q.DeleteSourceCooldown(ctx, name)
+		s.clearCooldown(ctx, name)
 		s.record(ctx, workID, sr, d.SourceID, d.URL)
 		drafts = append(drafts, d)
 	}
@@ -245,15 +202,18 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 	return res, nil
 }
 
-func (s *Service) failSource(ctx context.Context, workID int64, sr *SourceResult, err error) {
+func (s *Service) failSource(ctx context.Context, workID int64, sr *SourceResult, pol Policy, err error) {
 	sr.Status = "error"
 	sr.Error = err.Error()
 	switch {
 	case errors.Is(err, ErrNotFound):
 		sr.Status = "not_found"
 		sr.Error = ""
-	case errors.Is(err, ErrRateLimited):
-		s.coolDown(ctx, sr.Source, err.Error())
+	default:
+		var rl *RateLimitError
+		if errors.As(err, &rl) {
+			s.noteRefusal(ctx, sr.Source, pol, rl)
+		}
 	}
 	s.record(ctx, workID, *sr, "", "")
 }
@@ -273,22 +233,66 @@ func (s *Service) record(ctx context.Context, workID int64, sr SourceResult, sou
 	}
 }
 
-// coolDown pauses a source for 2^strikes minutes (cap 24h).
-func (s *Service) coolDown(ctx context.Context, source, reason string) {
-	strikes := int64(1)
+// clearCooldown resets a source's refusal count after a successful request.
+func (s *Service) clearCooldown(ctx context.Context, source string) {
+	if err := s.Q.DeleteSourceCooldown(ctx, source); err != nil {
+		slog.Warn("cooldown clear failed", "source", source, "err", err)
+	}
+}
+
+// noteRefusal applies the source's own Policy to a refusal or 429 and
+// persists the cooldown:
+//   - 403 / anti-bot: pause RefusePause doubled per consecutive refusal, capped
+//     at RefuseCap;
+//   - 429 with Retry-After: pause exactly that long (does not count a strike);
+//   - 429 without: RateLimitPause.
+func (s *Service) noteRefusal(ctx context.Context, source string, pol Policy, rl *RateLimitError) {
+	now := s.now()
+	strikes := int64(0)
 	if cd, err := s.Q.GetSourceCooldown(ctx, source); err == nil {
-		strikes = cd.Strikes + 1
+		strikes = cd.Strikes
 	}
-	mins := int64(1) << min(strikes, 11)
-	if mins > 1440 {
-		mins = 1440
+	limit := pol.RefuseCap
+	if limit <= 0 {
+		limit = 24 * time.Hour
 	}
-	until := s.now().Add(time.Duration(mins) * time.Minute).UTC().Format(time.RFC3339)
+	base := pol.RefusePause
+	if base <= 0 {
+		base = 15 * time.Minute
+	}
+	ratePause := pol.RateLimitPause
+	if ratePause <= 0 {
+		ratePause = 15 * time.Minute
+	}
+	var until time.Time
+	switch {
+	case rl.Status == http.StatusTooManyRequests && rl.RetryAfter > 0:
+		until = now.Add(rl.RetryAfter)
+	case rl.Status == http.StatusTooManyRequests:
+		until = now.Add(ratePause)
+	default:
+		strikes++
+		pause := base
+		for i := int64(1); i < strikes && pause < limit; i++ {
+			pause *= 2
+		}
+		if pause > limit {
+			pause = limit
+		}
+		until = now.Add(pause)
+	}
+	if !until.After(now) {
+		until = now.Add(time.Second)
+	}
 	err := s.Q.UpsertSourceCooldown(ctx, model.UpsertSourceCooldownParams{
-		Source: source, Reason: nsStr(reason), Until: until, Strikes: strikes, UpdatedAt: s.nowStr(),
+		Source:    source,
+		Reason:    nsStr(rl.Error()),
+		Until:     until.UTC().Format(time.RFC3339),
+		Strikes:   strikes,
+		UpdatedAt: s.nowStr(),
 	})
 	if err != nil {
-		slog.Warn("cooldown write failed", "err", err)
+		slog.Warn("cooldown write failed", "source", source, "err", err)
 	}
 }
 
@@ -693,7 +697,6 @@ func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (
 		return "", err
 	}
 	req.Header.Set("User-Agent", browserUA)
-	req.Header.Set("Referer", "https://javdb.com/")
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
 		return "", err

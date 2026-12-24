@@ -3,7 +3,11 @@ BIN_DIR := bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-win test vet clean
+.PHONY: build build-win test vet clean web
+
+web:
+	cd web && npm run build
+	cp web/node_modules/hls.js/dist/hls.min.js server/webdist/hls.min.js
 
 build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/vela-server ./server

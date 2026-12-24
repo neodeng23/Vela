@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -67,4 +68,12 @@ func logRequests(next http.Handler) http.Handler {
 		}
 		slog.Info("http", "method", r.Method, "path", r.URL.Path, "status", rec.status, "ms", time.Since(start).Milliseconds())
 	})
+}
+
+// jsonDecoderBody decodes a small JSON request body into v.
+func jsonDecoderBody(r *http.Request, v any) error {
+	if r.Body == nil {
+		return io.EOF
+	}
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
 }

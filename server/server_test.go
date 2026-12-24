@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -424,5 +426,197 @@ func TestMediaPlanRemuxAndHLSPlaylist(t *testing.T) {
 	}
 	if rec := doRequest(h, http.MethodGet, base+"/stream?remux=1", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("remux not ready = %d", rec.Code)
+	}
+}
+
+func TestBrowseProgressAndLocalFileOps(t *testing.T) {
+	s, db := newTestServer(t)
+	root := t.TempDir()
+	s.dataDir = t.TempDir()
+	imgDir := filepath.Join(s.dataDir, "images")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imgDir, "x.jpg"), []byte("JPEGDATA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := "2026-12-24T00:00:00Z"
+	libRes, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('mv', 'movie', 'local', ?, ?)`, root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := libRes.LastInsertId()
+	wRes, err := db.Exec(`INSERT INTO work (kind, title, year, created_at, updated_at) VALUES ('movie', 'Fight Club', 1999, ?, ?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workID, _ := wRes.LastInsertId()
+	if err := os.WriteFile(filepath.Join(root, "a.mp4"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fRes, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, container, video_codec, audio_codec, width, bitrate, valid, created_at)
+	                      VALUES (?, ?, 'video', 5, 'a.mp4', 'a.mp4', 'matched', 'mp4', 'h264', 'aac', 1920, 4000000, 1, ?)`, libID, workID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, _ := fRes.LastInsertId()
+	imgRes, err := db.Exec(`INSERT INTO image (kind, work_id, path, created_at) VALUES ('poster', ?, 'images/x.jpg', ?)`, workID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgID, _ := imgRes.LastInsertId()
+	h := s.routes()
+
+	rec := doRequest(h, http.MethodGet, "/api/works?library="+strconv.FormatInt(libID, 10)+"&q=Fight&sort=title", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) || !strings.Contains(rec.Body.String(), `"title":"Fight Club"`) || !strings.Contains(rec.Body.String(), `"poster":"/image/`+strconv.FormatInt(imgID, 10)+`"`) {
+		t.Fatalf("works list = %d %.400s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/works?q=nothing", "")
+	if !strings.Contains(rec.Body.String(), `"total":0`) {
+		t.Fatalf("empty list = %.200s", rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/image/"+strconv.FormatInt(imgID, 10), "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "JPEGDATA" || !strings.Contains(rec.Header().Get("Cache-Control"), "max-age") {
+		t.Fatalf("image = %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodGet, "/image/99999", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing image = %d", rec.Code)
+	}
+
+	rec = doRequest(h, http.MethodPut, "/api/progress/"+strconv.FormatInt(workID, 10), `{"media_file_id":`+strconv.FormatInt(fid, 10)+`,"position_sec":42,"duration_sec":100}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put progress = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/continue", "")
+	if !strings.Contains(rec.Body.String(), `"position_sec":42`) || !strings.Contains(rec.Body.String(), `"Fight Club"`) {
+		t.Fatalf("continue = %.300s", rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/works/"+strconv.FormatInt(workID, 10), "")
+	if !strings.Contains(rec.Body.String(), `"progress":{"position_sec":42`) {
+		t.Fatalf("work detail progress missing: %.400s", rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/rename", `{"name":"b.mp4"}`); rec.Code != http.StatusOK {
+		t.Fatalf("rename = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "b.mp4")); err != nil {
+		t.Fatalf("renamed file missing: %v", err)
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/rename", `{"name":"b.mkv"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("extension change = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/folders", `{"library_id":`+strconv.FormatInt(libID, 10)+`,"name":"sub"}`); rec.Code != http.StatusOK {
+		t.Fatalf("mkdir = %d %s", rec.Code, rec.Body.String())
+	}
+	if st, err := os.Stat(filepath.Join(root, "sub")); err != nil || !st.IsDir() {
+		t.Fatalf("sub dir missing")
+	}
+	rec = doRequest(h, http.MethodGet, "/api/fs/browse?library_id="+strconv.FormatInt(libID, 10), "")
+	if !strings.Contains(rec.Body.String(), `"sub"`) {
+		t.Fatalf("fs browse = %.200s", rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/move", `{"target_library_id":`+strconv.FormatInt(libID, 10)+`,"target_path":"sub"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "sub", "b.mp4")); err != nil {
+		t.Fatalf("moved file missing: %v", err)
+	}
+	if rec := doRequest(h, http.MethodDelete, "/api/files/"+strconv.FormatInt(fid, 10), ""); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "sub", "b.mp4")); !os.IsNotExist(err) {
+		t.Fatalf("deleted file still exists")
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/plan", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("invalid file plan = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPut, "/api/progress/99999", `{"position_sec":1}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("progress unknown work = %d", rec.Code)
+	}
+}
+
+func TestEnsureTLSAndCAEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile, caFile, err := ensureTLS(dir)
+	if err != nil {
+		t.Fatalf("ensureTLS: %v", err)
+	}
+	for _, f := range []string{certFile, keyFile, caFile} {
+		if st, err := os.Stat(f); err != nil || st.Size() == 0 {
+			t.Fatalf("missing %s", f)
+		}
+	}
+	caPEM, _ := os.ReadFile(caFile)
+	blk, _ := pem.Decode(caPEM)
+	if blk == nil {
+		t.Fatal("bad ca pem")
+	}
+	caCert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil || !caCert.IsCA {
+		t.Fatalf("ca cert: %v", err)
+	}
+	srvPEM, _ := os.ReadFile(certFile)
+	sblk, _ := pem.Decode(srvPEM)
+	srvCert, err := x509.ParseCertificate(sblk.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srvCert.CheckSignatureFrom(caCert); err != nil {
+		t.Fatalf("server cert not signed by ca: %v", err)
+	}
+	foundLocalhost := false
+	for _, n := range srvCert.DNSNames {
+		if n == "localhost" {
+			foundLocalhost = true
+		}
+	}
+	if !foundLocalhost {
+		t.Fatalf("SAN missing localhost: %v", srvCert.DNSNames)
+	}
+	// second call reuses the existing files
+	if _, _, _, err := ensureTLS(dir); err != nil {
+		t.Fatalf("second ensureTLS: %v", err)
+	}
+
+	s, _ := newTestServer(t)
+	s.dataDir = dir
+	rec := doRequest(s.routes(), http.MethodGet, "/api/tls/ca.crt", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "BEGIN CERTIFICATE") || !strings.Contains(rec.Header().Get("Content-Type"), "x-x509-ca-cert") {
+		t.Fatalf("ca endpoint = %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestVRPagesAndWebServing(t *testing.T) {
+	s, db := newTestServer(t)
+	now := "2026-12-24T00:00:00Z"
+	libRes, _ := db.Exec(`INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('vr', 'mixed', '115', 'cid-vr', ?)`, now)
+	libID, _ := libRes.LastInsertId()
+	wRes, err := db.Exec(`INSERT INTO work (kind, title, created_at, updated_at) VALUES ('jav', 'VR Film', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workID, _ := wRes.LastInsertId()
+	if _, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, projection, valid, created_at)
+	                      VALUES (?, ?, 'video', 1000, 'vr.mp4', 'vr.mp4', 'matched', 'equirect180', 1, ?)`, libID, workID, now); err != nil {
+		t.Fatal(err)
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/vr", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "VR Film") || !strings.Contains(rec.Body.String(), "/vr/"+strconv.FormatInt(workID, 10)) {
+		t.Fatalf("vr list = %d %.300s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/vr/"+strconv.FormatInt(workID, 10), "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="player"`) || !strings.Contains(rec.Body.String(), "进入 VR") || !strings.Contains(rec.Body.String(), "equirect180") {
+		t.Fatalf("vr detail = %d %.400s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodGet, "/vr/99999", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("vr missing = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/work/42", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="root"`) {
+		t.Fatalf("spa fallback = %d %.200s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/nope", ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("api 404 = %d %.200s", rec.Code, rec.Body.String())
 	}
 }

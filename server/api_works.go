@@ -89,6 +89,14 @@ type workDetailJSON struct {
 	Images              []imageRefJSON     `json:"images"`
 	Files               []fileRefJSON      `json:"files"`
 	ScrapeRecords       []scrapeRecordJSON `json:"scrape_records"`
+	Progress            *progressJSON      `json:"progress,omitempty"`
+}
+
+type progressJSON struct {
+	PositionSec int64  `json:"position_sec"`
+	DurationSec int64  `json:"duration_sec"`
+	Finished    bool   `json:"finished"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 func rawOrEmpty(s string) json.RawMessage {
@@ -134,6 +142,12 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := workToJSON(wk)
+	if pr, perr := s.q.GetPlayProgress(ctx, id); perr == nil {
+		out.Progress = &progressJSON{
+			PositionSec: pr.PositionSec, DurationSec: pr.DurationSec.Int64,
+			Finished: pr.Finished != 0, UpdatedAt: pr.UpdatedAt,
+		}
+	}
 
 	persons, err := s.q.ListWorkPersons(ctx, id)
 	if err != nil {

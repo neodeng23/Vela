@@ -1,0 +1,161 @@
+export type WorkCard = {
+  id: number
+  kind: string
+  title: string
+  year?: number
+  jav_number?: string
+  rating?: number
+  release_family?: string
+  duration_sec?: number
+  poster_id?: number
+  poster?: string
+  position_sec?: number
+  progress_duration?: number
+  finished?: boolean
+}
+
+export type WorkList = {
+  items: WorkCard[]
+  total: number
+  page: number
+  limit: number
+}
+
+export type Library = {
+  id: number
+  name: string
+  kind: string
+  source: string
+  root_cid?: string
+  root_path?: string
+  video_count: number
+  matched_count: number
+  unmatched_count: number
+}
+
+export type WorkFile = {
+  id: number
+  file_kind: string
+  relative_path: string
+  file_name: string
+  size_bytes: number
+  valid: number
+}
+
+export type WorkDetail = {
+  id: number
+  kind: string
+  title: string
+  original_title?: string
+  year?: number
+  release_date?: string
+  duration_sec?: number
+  synopsis?: string
+  critic_rating?: number
+  jav_number?: string
+  maker?: string
+  label?: string
+  director?: string
+  series_name?: string
+  release_family?: string
+  images?: { id: number; kind: string; path: string }[]
+  persons?: { person_id: number; name: string; role: string; character?: string }[]
+  tags?: { id: number; name: string }[]
+  files?: WorkFile[]
+  scrape_records?: { source: string; status: string; scraped_at: string; source_id?: string }[]
+  progress?: { position_sec: number; duration_sec: number; finished: boolean; updated_at: string }
+}
+
+export type Plan = {
+  level: number
+  protocol: 'range' | 'hls' | 'transcode'
+  src?: string
+  fallbackSrc?: string
+  originalSrc?: string
+  processing: boolean
+  reason?: string
+}
+
+export type Job = {
+  id: number
+  type: string
+  library_id?: number
+  status: string
+  progress: number
+  detail?: unknown
+  error?: string
+  created_at: string
+  started_at?: string
+  finished_at?: string
+}
+
+export type ScrapeSource = {
+  name: string
+  policy: {
+    host_interval_sec: number
+    search_interval_sec?: number
+    refuse_pause_sec: number
+    refuse_cap_sec: number
+    rate_limit_pause_sec: number
+    max_requests: number
+  }
+  cooldown?: { source: string; active: boolean; until: string; strikes: number; reason?: string; updated_at: string }
+}
+
+export type Routing = {
+  items: {
+    kind: string
+    route: string[]
+    priority: Record<string, string[]>
+    default_route: string[]
+    default_priority: Record<string, string[]>
+  }[]
+  overrides: unknown
+  sources: string[]
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = { ...(init?.headers as Record<string, string> | undefined) }
+  if (init?.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json'
+  const res = await fetch(path, { ...init, headers })
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      const data = await res.json()
+      if (data && typeof data.error === 'string') msg = data.error
+    } catch {
+      /* keep status text */
+    }
+    throw new ApiError(res.status, msg)
+  }
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+export function posterSrc(id?: number, width?: number): string | undefined {
+  if (!id) return undefined
+  return `/image/${id}${width ? `?w=${width}` : ''}`
+}
+
+export function fmtBytes(n: number): string {
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + ' GB'
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(0) + ' MB'
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(0) + ' KB'
+  return n + ' B'
+}
+
+export function fmtDuration(sec?: number): string {
+  if (!sec) return ''
+  const s = Math.round(sec)
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return h > 0 ? `${h}h ${m}m` : `${m}m`
+}

@@ -377,6 +377,39 @@ func (q *Queries) ListScrapeRecordsByWork(ctx context.Context, workID int64) ([]
 	return items, nil
 }
 
+const listSourceCooldowns = `-- name: ListSourceCooldowns :many
+SELECT source, reason, until, strikes, updated_at FROM source_cooldown ORDER BY source
+`
+
+func (q *Queries) ListSourceCooldowns(ctx context.Context) ([]SourceCooldown, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceCooldowns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SourceCooldown{}
+	for rows.Next() {
+		var i SourceCooldown
+		if err := rows.Scan(
+			&i.Source,
+			&i.Reason,
+			&i.Until,
+			&i.Strikes,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkImages = `-- name: ListWorkImages :many
 SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, created_at FROM image WHERE work_id = ? ORDER BY id
 `

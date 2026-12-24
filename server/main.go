@@ -59,5 +59,5 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: vela-server [--port 7788] [--data DIR]")
 	fmt.Fprintln(os.Stderr, "       vela-server --version")
 	fmt.Fprintln(os.Stderr, "       vela-server c115 login | ls <path|cid> | read <pickcode> <offset> <len>")
-	fmt.Fprintln(os.Stderr, "       vela-server scrape work <id>... | scrape lib <library_id> [--kind K] [--limit N]")
+	fmt.Fprintln(os.Stderr, "       vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N]")
 }

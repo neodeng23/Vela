@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -183,18 +184,37 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// handleScrapeWork scrapes one work. An optional body {"url": "..."} turns it
+// into a link scrape (a JavDB or JavBus work-page URL; only that source runs).
 func (s *server) handleScrapeWork(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid work id")
 		return
 	}
-	res, err := s.scrapeService().Scrape(r.Context(), id)
-	if errors.Is(err, scrape.ErrNotFound) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	var res *scrape.Result
+	if req.URL != "" {
+		res, err = s.scrapeService().ScrapeURL(r.Context(), id, req.URL)
+	} else {
+		res, err = s.scrapeService().Scrape(r.Context(), id)
+	}
+	switch {
+	case errors.Is(err, scrape.ErrNotFound):
 		writeError(w, http.StatusNotFound, "work not found")
 		return
-	}
-	if err != nil {
+	case errors.Is(err, scrape.ErrUnsupportedURL):
+		writeError(w, http.StatusBadRequest, "unsupported url: only javdb.com and javbus.com work pages")
+		return
+	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

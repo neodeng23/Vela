@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,7 @@ type Service struct {
 	Now     func() time.Time
 
 	sources map[string]Source
+	routing *routingTable
 }
 
 // NewService wires the scrape sources; each source brings its own Policy,
@@ -38,6 +40,10 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		}
 		return defaultTMDBKey
 	}
+	javbusCookie := func(ctx context.Context) string {
+		v, _ := q.GetSetting(ctx, "javbus.cookie")
+		return v
+	}
 	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	s.sources = map[string]Source{}
 	for _, sc := range []Source{
@@ -46,13 +52,156 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		NewOnePondo(dataDir),
 		NewCaribbeancom(dataDir),
 		NewJavDB(dataDir),
+		NewJavBus(dataDir, javbusCookie),
 		NewDMM(dataDir),
 		NewFC2CMADB(dataDir),
 	} {
 		s.sources[sc.Name()] = sc
 	}
+	s.loadRouting(context.Background())
 	return s
 }
+
+// routingOverride is the setting "scrape.routing" shape: per-kind route
+// order and per-field priority lists edited through the settings API.
+type routingOverride struct {
+	Routes     map[string][]string            `json:"routes,omitempty"`
+	Priorities map[string]map[string][]string `json:"priorities,omitempty"`
+}
+
+// routingTable is the effective routing (defaults with persisted overrides).
+type routingTable struct {
+	routes     map[Kind][]string
+	priorities map[Kind]map[string][]string
+}
+
+func defaultRoutingTable() *routingTable {
+	rt := &routingTable{routes: map[Kind][]string{}, priorities: map[Kind]map[string][]string{}}
+	for _, k := range allKinds {
+		rt.routes[k] = append([]string(nil), routesByKind[k]...)
+		rt.priorities[k] = DefaultPriority(k)
+	}
+	return rt
+}
+
+// loadRouting builds the routing table from the defaults plus the persisted
+// override setting (unknown kinds or unknown sources are ignored).
+func (s *Service) loadRouting(ctx context.Context) {
+	rt := defaultRoutingTable()
+	raw, err := s.Q.GetSetting(ctx, settingScrapeRouting)
+	if err == nil && raw != "" {
+		var o routingOverride
+		if json.Unmarshal([]byte(raw), &o) == nil {
+			s.applyRoutingOverride(rt, o)
+		}
+	}
+	s.routing = rt
+}
+
+// ReloadRouting re-reads the persisted override after the settings API saved it.
+func (s *Service) ReloadRouting(ctx context.Context) error {
+	s.loadRouting(ctx)
+	return nil
+}
+
+func (s *Service) knownSource(name string) bool {
+	_, ok := s.sources[name]
+	return ok
+}
+
+func (s *Service) applyRoutingOverride(rt *routingTable, o routingOverride) {
+	for ks, route := range o.Routes {
+		kind := Kind(ks)
+		if _, ok := rt.routes[kind]; !ok {
+			continue
+		}
+		var kept []string
+		seen := map[string]bool{}
+		for _, src := range route {
+			if s.knownSource(src) && !seen[src] {
+				kept = append(kept, src)
+				seen[src] = true
+			}
+		}
+		rt.routes[kind] = kept
+	}
+	for ks, prio := range o.Priorities {
+		kind := Kind(ks)
+		base, ok := rt.priorities[kind]
+		if !ok {
+			continue
+		}
+		for field, order := range prio {
+			var kept []string
+			seen := map[string]bool{}
+			for _, src := range order {
+				if s.knownSource(src) && !seen[src] {
+					kept = append(kept, src)
+					seen[src] = true
+				}
+			}
+			base[field] = kept
+		}
+	}
+}
+
+// Route returns the effective query order for kind.
+func (s *Service) Route(kind Kind) []string {
+	if s.routing != nil {
+		if r, ok := s.routing.routes[kind]; ok {
+			return append([]string(nil), r...)
+		}
+	}
+	return append([]string(nil), routesByKind[kind]...)
+}
+
+// Priority returns a copy of the effective per-field settlement order.
+func (s *Service) Priority(kind Kind) map[string][]string {
+	out := map[string][]string{}
+	if s.routing != nil {
+		if p, ok := s.routing.priorities[kind]; ok {
+			for f, order := range p {
+				out[f] = append([]string(nil), order...)
+			}
+			return out
+		}
+	}
+	return DefaultPriority(kind)
+}
+
+func (s *Service) fieldOrder(kind Kind, route []string, field string) []string {
+	order := s.Priority(kind)[field]
+	if len(order) == 0 {
+		return route
+	}
+	out := append([]string(nil), order...)
+	seen := map[string]bool{}
+	for _, src := range out {
+		seen[src] = true
+	}
+	for _, src := range route {
+		if !seen[src] {
+			out = append(out, src)
+			seen[src] = true
+		}
+	}
+	return out
+}
+
+// SourceNames returns every registered source name, sorted.
+func (s *Service) SourceNames() []string {
+	out := make([]string, 0, len(s.sources))
+	for name := range s.sources {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Source returns one registered source by name (nil when unknown).
+func (s *Service) Source(name string) Source { return s.sources[name] }
+
+const settingScrapeRouting = "scrape.routing"
 
 // SetSource replaces a source (tests inject fakes).
 func (s *Service) SetSource(sc Source) {
@@ -127,9 +276,8 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 		return nil, err
 	}
 	kind := classify(w)
-	res := &Result{WorkID: workID, Kind: kind}
-	route := routesByKind[kind]
-	if kind == "" || len(route) == 0 {
+	if kind == "" || len(s.Route(kind)) == 0 {
+		res := &Result{WorkID: workID, Kind: kind}
 		res.Status = "skipped"
 		if kind == "" {
 			res.Message = "kind not supported by scrape yet: " + w.Kind
@@ -139,7 +287,48 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 		return res, nil
 	}
 	q := Query{Kind: kind, Number: w.JavNumber.String, Title: w.Title, Year: int(w.Year.Int64)}
+	return s.scrapeWith(ctx, w, kind, s.Route(kind), q)
+}
 
+// sourceForURL decides which source a pasted work-page URL belongs to.
+func sourceForURL(rawURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "javdb.com" || strings.HasSuffix(host, ".javdb.com"):
+		return "javdb", true
+	case host == "javbus.com" || strings.HasSuffix(host, ".javbus.com"):
+		return "javbus", true
+	}
+	return "", false
+}
+
+// ScrapeURL is link scraping: the user pasted a JavDB or JavBus work-page URL,
+// so only that source is queried (its Search reads the URL) and the pipeline
+// settles/persists exactly like a normal scrape.
+func (s *Service) ScrapeURL(ctx context.Context, workID int64, rawURL string) (*Result, error) {
+	src, ok := sourceForURL(rawURL)
+	if !ok {
+		return nil, ErrUnsupportedURL
+	}
+	w, err := s.Q.GetWork(ctx, workID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	kind := classify(w)
+	q := Query{Kind: kind, Number: w.JavNumber.String, Title: w.Title, Year: int(w.Year.Int64), URL: strings.TrimSpace(rawURL)}
+	return s.scrapeWith(ctx, w, kind, []string{src}, q)
+}
+
+func (s *Service) scrapeWith(ctx context.Context, w model.Work, kind Kind, route []string, q Query) (*Result, error) {
+	workID := w.ID
+	res := &Result{WorkID: workID, Kind: kind}
 	var drafts []*Draft
 	for _, name := range route {
 		sc := s.sources[name]
@@ -192,7 +381,7 @@ func (s *Service) Scrape(ctx context.Context, workID int64) (*Result, error) {
 		res.Status = "not_found"
 		return res, nil
 	}
-	sel := settle(kind, route, drafts)
+	sel := s.settle(kind, route, drafts)
 	if err := s.persist(ctx, w, kind, sel); err != nil {
 		return nil, err
 	}
@@ -412,8 +601,18 @@ func draftFields(d *Draft) map[string]any {
 	return m
 }
 
-// settle picks every field from the highest-priority source that has it.
+// settle picks every field from the highest-priority source that has it
+// using the default routing (kept for tests).
 func settle(kind Kind, route []string, drafts []*Draft) *selection {
+	return settleBy(func(field string) []string { return fieldOrder(kind, route, field) }, drafts)
+}
+
+// settle picks every field using the service's effective routing.
+func (s *Service) settle(kind Kind, route []string, drafts []*Draft) *selection {
+	return settleBy(func(field string) []string { return s.fieldOrder(kind, route, field) }, drafts)
+}
+
+func settleBy(order func(field string) []string, drafts []*Draft) *selection {
 	bySource := map[string]*Draft{}
 	for _, d := range drafts {
 		if _, exists := bySource[d.Source]; !exists {
@@ -436,7 +635,7 @@ func settle(kind Kind, route []string, drafts []*Draft) *selection {
 	sort.Strings(names)
 	sel := &selection{values: map[string]any{}, owners: map[string]string{}}
 	for _, field := range names {
-		for _, src := range fieldOrder(kind, route, field) {
+		for _, src := range order(field) {
 			if v, ok := flat[src][field]; ok {
 				sel.values[field] = v
 				sel.owners[field] = "scrape:" + src

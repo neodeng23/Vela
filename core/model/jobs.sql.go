@@ -57,13 +57,18 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	return i, err
 }
 
-const hasRunningScanForLibrary = `-- name: HasRunningScanForLibrary :one
+const hasRunningJobForLibrary = `-- name: HasRunningJobForLibrary :one
 SELECT COUNT(*) FROM job
-WHERE type = 'scan' AND library_id = ? AND status IN ('queued', 'running')
+WHERE type = ? AND library_id = ? AND status IN ('queued', 'running')
 `
 
-func (q *Queries) HasRunningScanForLibrary(ctx context.Context, libraryID sql.NullInt64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasRunningScanForLibrary, libraryID)
+type HasRunningJobForLibraryParams struct {
+	Type      string        `json:"type"`
+	LibraryID sql.NullInt64 `json:"library_id"`
+}
+
+func (q *Queries) HasRunningJobForLibrary(ctx context.Context, arg HasRunningJobForLibraryParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasRunningJobForLibrary, arg.Type, arg.LibraryID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

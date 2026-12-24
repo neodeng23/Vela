@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -172,6 +173,45 @@ func (s *server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// relativePathFor115Move rebuilds the moved file's relative path inside the
+// target library: the 115 category chain for targetCID is walked and the
+// library root's own chain is trimmed off the front. Falls back to the bare
+// file name when the chain cannot be resolved.
+func (s *server) relativePathFor115Move(ctx context.Context, cli files115, targetCID, rootCID, fileName string) string {
+	chain := func(cid string) ([]string, bool) {
+		if cid == "" {
+			return nil, false
+		}
+		name, ancestors, err := cli.CategoryPath(ctx, cid)
+		if err != nil || name == "" {
+			return nil, false
+		}
+		out := make([]string, 0, len(ancestors)+1)
+		for _, a := range ancestors {
+			out = append(out, a.Name)
+		}
+		return append(out, name), true
+	}
+	tChain, ok := chain(targetCID)
+	if !ok {
+		return fileName
+	}
+	if rootCID == "" || targetCID == rootCID {
+		return fileName
+	}
+	rChain, ok := chain(rootCID)
+	if !ok || len(rChain) == 0 || len(rChain) > len(tChain) {
+		return fileName
+	}
+	for i := range rChain {
+		if rChain[i] != tChain[i] {
+			return fileName
+		}
+	}
+	parts := append(append([]string{}, tChain[len(rChain):]...), fileName)
+	return strings.Join(parts, "/")
+}
+
 // handleFileMove moves one media file into a target library / folder: 115
 // uses files/move (fids + destination cid), local uses os.Rename. Cross-library
 // moves update media_file.library_id.
@@ -246,17 +286,16 @@ func (s *server) handleFileMove(w http.ResponseWriter, r *http.Request) {
 			writeFileOpError(w, err)
 			return
 		}
-		// The nested directory name inside the destination is not resolved from
-		// the move response; the file now sits directly in targetCID.
+		newRel := s.relativePathFor115Move(ctx, cli, targetCID, tlib.RootCid.String, f.FileName)
 		if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
 			LibraryID:    targetLibID,
 			ParentCid:    sql.NullString{String: targetCID, Valid: true},
-			RelativePath: f.FileName, FileName: f.FileName, ID: f.ID,
+			RelativePath: newRel, FileName: f.FileName, ID: f.ID,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "library_id": targetLibID, "parent_cid": targetCID})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "library_id": targetLibID, "parent_cid": targetCID, "relative_path": newRel})
 	case "local":
 		root := tlib.RootPath.String
 		if root == "" {

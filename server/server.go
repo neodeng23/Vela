@@ -11,6 +11,7 @@ import (
 
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scrape"
 )
 
 // setting115Cookie is the setting key holding the persisted 115 cookie string.
@@ -47,6 +48,9 @@ type server struct {
 
 	scanMu sync.Mutex
 
+	dataDir string
+	scrape  *scrape.Service
+
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
 }
@@ -71,6 +75,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
+	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
+	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
 	return logRequests(mux)
 }
 
@@ -127,6 +133,7 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 	defer db.Close()
 
 	s := newServer(q, db)
+	s.dataDir = dataDir
 	if err := s.load115Cookie(ctx); err != nil {
 		slog.Warn("115 cookie not usable", "err", err)
 	}
@@ -157,4 +164,13 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 		}
 		return err
 	}
+}
+
+// scrapeService returns the scrape service, constructing it lazily so tests
+// that only exercise other handlers do not need a data dir.
+func (s *server) scrapeService() *scrape.Service {
+	if s.scrape == nil {
+		s.scrape = scrape.NewService(s.q, s.db, s.dataDir)
+	}
+	return s.scrape
 }

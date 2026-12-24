@@ -24,6 +24,15 @@ func main() {
 		}
 		return
 	}
+	if len(args) > 0 && args[0] == "scrape" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runScrape(ctx, args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	fs := flag.NewFlagSet("vela-server", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "print version and exit")
@@ -50,4 +59,5 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: vela-server [--port 7788] [--data DIR]")
 	fmt.Fprintln(os.Stderr, "       vela-server --version")
 	fmt.Fprintln(os.Stderr, "       vela-server c115 login | ls <path|cid> | read <pickcode> <offset> <len>")
+	fmt.Fprintln(os.Stderr, "       vela-server scrape work <id>... | scrape lib <library_id> [--kind K] [--limit N]")
 }

@@ -2,72 +2,94 @@ package c115
 
 import (
 	"context"
-	"math"
+	"math/rand"
 	"sync"
 	"time"
 )
 
-// Limiter is a shared token bucket for 115 API requests plus a global
-// risk-control backoff. One instance is meant to be shared by every Client
-// for the same account (115 risk control is account-wide).
+// Limiter paces 115 API requests and holds the account-wide risk-control
+// backoff. One instance is shared by every Client for the same account.
+//
+// Pacing mirrors the production client (SakuraMedia): a random 1–3s gap
+// between API requests plus a 10–30s pause after every 30 requests. A 250ms
+// token bucket (~4 req/s) tripped HTTP 405 within ~250 requests during the
+// FC2 scan on 2026-12-24, so the slower cadence is deliberate.
 type Limiter struct {
-	mu        sync.Mutex
-	interval  time.Duration // time to refill one token
-	capacity  float64
-	tokens    float64
-	last      time.Time
-	blockedTo time.Time
+	mu             sync.Mutex
+	rnd            *rand.Rand
+	nextAt         time.Time // earliest time the next request may be sent
+	count          int       // requests scheduled in the current batch
+	batchSize      int
+	minGap, maxGap time.Duration
+	batchPauseMin  time.Duration
+	batchPauseMax  time.Duration
+	blockedTo      time.Time
 }
 
-// NewLimiter builds a token bucket that refills one token per interval and
-// allows up to capacity burst tokens.
-func NewLimiter(interval time.Duration, capacity float64) *Limiter {
-	if capacity < 1 {
-		capacity = 1
+// NewLimiter builds a pacer with a random gap in [minGap,maxGap] after each
+// scheduled request and, when batchSize > 0, an extra pause in
+// [batchPauseMin,batchPauseMax] after every batchSize requests.
+func NewLimiter(minGap, maxGap time.Duration, batchSize int, batchPauseMin, batchPauseMax time.Duration) *Limiter {
+	if maxGap < minGap {
+		maxGap = minGap
 	}
-	return &Limiter{interval: interval, capacity: capacity, tokens: capacity}
+	if batchPauseMax < batchPauseMin {
+		batchPauseMax = batchPauseMin
+	}
+	return &Limiter{
+		rnd:           rand.New(rand.NewSource(time.Now().UnixNano())),
+		minGap:        minGap,
+		maxGap:        maxGap,
+		batchSize:     batchSize,
+		batchPauseMin: batchPauseMin,
+		batchPauseMax: batchPauseMax,
+	}
 }
 
-// defaultLimiter is the process-wide limiter for the single 115 account:
-// at most one request per 250ms, burst of 2.
-var defaultLimiter = NewLimiter(250*time.Millisecond, 2)
+// defaultLimiter is the process-wide pacer for the single 115 account.
+var defaultLimiter = NewLimiter(time.Second, 3*time.Second, 30, 10*time.Second, 30*time.Second)
 
-// Wait blocks until a request token is available. While a risk-control
-// backoff is active it returns a KindRisk error immediately.
+func (l *Limiter) randIn(a, b time.Duration) time.Duration {
+	if b <= a {
+		return a
+	}
+	return a + time.Duration(l.rnd.Int63n(int64(b-a)+1))
+}
+
+// Wait blocks until this request's slot. The first request goes immediately;
+// each waiter claims the next slot under the lock so concurrent callers are
+// serialised. While a risk-control backoff is active it fails fast with a
+// KindRisk error carrying RetryAfter.
 func (l *Limiter) Wait(ctx context.Context) error {
-	for {
-		l.mu.Lock()
-		now := time.Now()
-		if now.Before(l.blockedTo) {
-			wait := time.Until(l.blockedTo)
-			l.mu.Unlock()
-			return &Error{Kind: KindRisk, Msg: "115 risk-control backoff in effect", RetryAfter: wait}
-		}
-		if l.last.IsZero() {
-			l.last = now
-		}
-		elapsed := now.Sub(l.last).Seconds()
-		l.tokens = math.Min(l.capacity, l.tokens+elapsed/l.interval.Seconds())
-		l.last = now
-		if l.tokens >= 1 {
-			l.tokens--
-			l.mu.Unlock()
-			return nil
-		}
-		need := time.Duration((1 - l.tokens) * float64(l.interval))
-		if need <= 0 {
-			need = time.Millisecond
-		}
+	l.mu.Lock()
+	now := time.Now()
+	if now.Before(l.blockedTo) {
+		wait := time.Until(l.blockedTo)
 		l.mu.Unlock()
+		return &Error{Kind: KindRisk, Msg: "115 risk-control backoff in effect", RetryAfter: wait}
+	}
+	at := now
+	if l.nextAt.After(at) {
+		at = l.nextAt
+	}
+	if l.batchSize > 0 && l.count >= l.batchSize {
+		at = at.Add(l.randIn(l.batchPauseMin, l.batchPauseMax))
+		l.count = 0
+	}
+	l.count++
+	l.nextAt = at.Add(l.randIn(l.minGap, l.maxGap))
+	l.mu.Unlock()
 
-		t := time.NewTimer(need)
+	if wait := time.Until(at); wait > 0 {
+		t := time.NewTimer(wait)
+		defer t.Stop()
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return ctx.Err()
 		case <-t.C:
 		}
 	}
+	return nil
 }
 
 // Block pauses every request for d (used when 115 signals risk control).

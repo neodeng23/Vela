@@ -212,7 +212,7 @@ func TestRapidUploadUnsupportedCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.lim = NewLimiter(time.Nanosecond, 10)
+	c.lim = NewLimiter(time.Nanosecond, time.Nanosecond, 0, 0, 0)
 	_, err = c.RapidUpload(context.Background(), "new.mp4", 1234, testSHA1, "100", "")
 	if !IsKind(err, KindAuth) {
 		t.Fatalf("want auth error, got %v", err)

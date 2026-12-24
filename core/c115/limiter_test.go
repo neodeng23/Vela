@@ -6,30 +6,35 @@ import (
 	"time"
 )
 
-func TestLimiterBurstAndPacing(t *testing.T) {
-	l := NewLimiter(40*time.Millisecond, 2)
+func TestLimiterGapAndBatchPause(t *testing.T) {
 	ctx := context.Background()
+	l := NewLimiter(30*time.Millisecond, 30*time.Millisecond, 2, 60*time.Millisecond, 60*time.Millisecond)
 	start := time.Now()
 	if err := l.Wait(ctx); err != nil {
-		t.Fatalf("burst 1: %v", err)
+		t.Fatalf("first: %v", err)
 	}
+	if d := time.Since(start); d > 15*time.Millisecond {
+		t.Fatalf("first request should go immediately, waited %v", d)
+	}
+	start = time.Now()
 	if err := l.Wait(ctx); err != nil {
-		t.Fatalf("burst 2: %v", err)
+		t.Fatalf("second: %v", err)
 	}
-	if d := time.Since(start); d > 20*time.Millisecond {
-		t.Fatalf("burst waited %v", d)
+	if d := time.Since(start); d < 25*time.Millisecond {
+		t.Fatalf("second request waited only %v", d)
 	}
+	// Third request starts a new batch: gap + batch pause.
 	start = time.Now()
 	if err := l.Wait(ctx); err != nil {
 		t.Fatalf("third: %v", err)
 	}
-	if d := time.Since(start); d < 25*time.Millisecond {
-		t.Fatalf("third token arrived after only %v", d)
+	if d := time.Since(start); d < 80*time.Millisecond {
+		t.Fatalf("batch boundary waited only %v", d)
 	}
 }
 
 func TestLimiterBlockFailsFastThenRecovers(t *testing.T) {
-	l := NewLimiter(5*time.Millisecond, 1)
+	l := NewLimiter(time.Millisecond, time.Millisecond, 0, 0, 0)
 	l.Block(60 * time.Millisecond)
 	start := time.Now()
 	err := l.Wait(context.Background())
@@ -61,7 +66,7 @@ func asRisk(err error, out **Error) bool {
 }
 
 func TestLimiterContextCancel(t *testing.T) {
-	l := NewLimiter(time.Second, 1)
+	l := NewLimiter(time.Second, time.Second, 0, 0, 0)
 	if err := l.Wait(context.Background()); err != nil {
 		t.Fatalf("first: %v", err)
 	}

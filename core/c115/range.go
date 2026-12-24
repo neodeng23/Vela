@@ -9,7 +9,8 @@ import (
 )
 
 const (
-	rangeBlockSize   = 1 << 20 // 1 MiB per cached block
+	rangeBlockSize   = 1 << 20  // 1 MiB per cached block (streaming reads)
+	probeBlockSize   = 64 << 10 // 64 KiB blocks: header probes read little
 	rangeCacheBlocks = 8
 )
 
@@ -20,10 +21,11 @@ const (
 // Read and Seek mutate a shared read position and must not be used from
 // multiple goroutines at once.
 type RangeReader struct {
-	c        *Client
-	ctx      context.Context
-	pickcode string
-	size     int64
+	c         *Client
+	ctx       context.Context
+	pickcode  string
+	size      int64
+	blockSize int64
 
 	mu     sync.Mutex
 	pos    int64
@@ -31,8 +33,19 @@ type RangeReader struct {
 	order  []int64
 }
 
-// NewRangeReader opens a RangeReader for pickcode.
+// NewRangeReader opens a RangeReader for pickcode using 1 MiB blocks.
 func (c *Client) NewRangeReader(ctx context.Context, pickcode string) (*RangeReader, error) {
+	return c.newRangeReader(ctx, pickcode, rangeBlockSize)
+}
+
+// NewSmallRangeReader is NewRangeReader with 64 KiB blocks. Header probes
+// (mp4 moov / mkv EBML) touch a few hundred bytes, so 1 MiB blocks would
+// download ~2 MiB per file for nothing.
+func (c *Client) NewSmallRangeReader(ctx context.Context, pickcode string) (*RangeReader, error) {
+	return c.newRangeReader(ctx, pickcode, probeBlockSize)
+}
+
+func (c *Client) newRangeReader(ctx context.Context, pickcode string, blockSize int64) (*RangeReader, error) {
 	d, err := c.DirectURL(ctx, pickcode)
 	if err != nil {
 		return nil, err
@@ -49,11 +62,12 @@ func (c *Client) NewRangeReader(ctx context.Context, pickcode string) (*RangeRea
 		return nil, newError(KindRequest, "115 file size unavailable")
 	}
 	return &RangeReader{
-		c:        c,
-		ctx:      ctx,
-		pickcode: pickcode,
-		size:     size,
-		blocks:   map[int64][]byte{},
+		c:         c,
+		ctx:       ctx,
+		pickcode:  pickcode,
+		size:      size,
+		blockSize: blockSize,
+		blocks:    map[int64][]byte{},
 	}, nil
 }
 
@@ -85,8 +99,8 @@ func (r *RangeReader) block(idx int64) ([]byte, error) {
 	if b, ok := r.cacheGet(idx); ok {
 		return b, nil
 	}
-	start := idx * rangeBlockSize
-	end := start + rangeBlockSize - 1
+	start := idx * r.blockSize
+	end := start + r.blockSize - 1
 	if end >= r.size {
 		end = r.size - 1
 	}
@@ -172,8 +186,8 @@ func (r *RangeReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	total := 0
 	for total < limit {
-		blockIdx := (off + int64(total)) / rangeBlockSize
-		inBlock := int((off + int64(total)) % rangeBlockSize)
+		blockIdx := (off + int64(total)) / r.blockSize
+		inBlock := int((off + int64(total)) % r.blockSize)
 		b, err := r.block(blockIdx)
 		if err != nil {
 			return total, err

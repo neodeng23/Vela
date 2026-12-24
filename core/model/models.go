@@ -74,6 +74,7 @@ type MediaFile struct {
 	RelativePath     string          `json:"relative_path"`
 	FileName         string          `json:"file_name"`
 	ParsedNumber     sql.NullString  `json:"parsed_number"`
+	Edition          sql.NullString  `json:"edition"`
 	ParseError       sql.NullString  `json:"parse_error"`
 	MatchStatus      string          `json:"match_status"`
 	Container        sql.NullString  `json:"container"`
@@ -91,6 +92,7 @@ type MediaFile struct {
 	DiscIndexPinned  int64           `json:"disc_index_pinned"`
 	EpisodeRange     sql.NullString  `json:"episode_range"`
 	Valid            int64           `json:"valid"`
+	ProbeError       sql.NullString  `json:"probe_error"`
 	ProbedAt         sql.NullString  `json:"probed_at"`
 	CreatedAt        string          `json:"created_at"`
 }
@@ -242,6 +244,9 @@ type Work struct {
 	Director            sql.NullString  `json:"director"`
 	SeriesName          sql.NullString  `json:"series_name"`
 	ReleaseFamily       sql.NullString  `json:"release_family"`
+	ClimaxCount         sql.NullInt64   `json:"climax_count"`
+	IsDecoded           int64           `json:"is_decoded"`
+	UserRating          sql.NullInt64   `json:"user_rating"`
 	IsFavorite          int64           `json:"is_favorite"`
 	IsWatched           int64           `json:"is_watched"`
 	FieldOwners         string          `json:"field_owners"`

@@ -254,3 +254,37 @@ func (c *Client) Rename(ctx context.Context, fid, newName string) error {
 	_, err := c.jsonCall(ctx, apiRequest{method: http.MethodPost, url: c.ep.webapi + "/files/batch_rename", form: form}, false)
 	return err
 }
+
+// PathNode is one directory in a 115 directory's ancestor chain.
+type PathNode struct {
+	ID   string
+	Name string
+}
+
+// CategoryPath returns a directory's own name and its ancestor chain (root
+// first, excluding the directory itself). 115 returns the chain in `paths`.
+func (c *Client) CategoryPath(ctx context.Context, cid string) (string, []PathNode, error) {
+	if cid == "" {
+		return "", nil, newError(KindRequest, "cid is required")
+	}
+	params := url.Values{"cid": {cid}}
+	payload, err := c.jsonCall(ctx, apiRequest{url: c.ep.webapi + "/category/get", params: params}, false)
+	if err != nil {
+		return "", nil, err
+	}
+	name := asString(payload["file_name"])
+	if name == "" {
+		return "", nil, newError(KindNotFound, "115 directory not found")
+	}
+	var out []PathNode
+	if rows, ok := payload["paths"].([]any); ok {
+		for _, row := range rows {
+			m, ok := row.(map[string]any)
+			if !ok {
+				continue
+			}
+			out = append(out, PathNode{ID: asString(m["file_id"]), Name: asString(m["file_name"])})
+		}
+	}
+	return name, out, nil
+}

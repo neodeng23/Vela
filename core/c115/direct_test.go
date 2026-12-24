@@ -98,6 +98,27 @@ func TestDirectURLCacheSafetyMargin(t *testing.T) {
 	}
 }
 
+func TestDecodeDownURLEntriesBatch(t *testing.T) {
+	c := &Client{ua: "UA"}
+	decoded := map[string]any{
+		"1001": map[string]any{"file_name": "a.mp4", "file_size": float64(123), "sha1": "AA", "pick_code": "p1",
+			"url": map[string]any{"url": "https://cdn.example/1?t=1700000000&k=x"}},
+		"1002": map[string]any{"file_name": "b.mp4", "file_size": "456", "pick_code": "p2",
+			"url": map[string]any{"url": "https://cdn.example/2"}},
+		"1003": map[string]any{"file_name": "c.mp4", "url": map[string]any{}},
+	}
+	out := c.decodeDownURLEntries(decoded)
+	if len(out) != 2 {
+		t.Fatalf("entries = %d: %+v", len(out), out)
+	}
+	if out["p1"].Size != 123 || out["p1"].URL != "https://cdn.example/1?t=1700000000&k=x" || out["p1"].ExpiresAt.Unix() != 1700000000 {
+		t.Fatalf("p1 = %+v", out["p1"])
+	}
+	if out["p2"].Size != 456 || out["p2"].Pickcode != "p2" || out["p2"].URL != "https://cdn.example/2" {
+		t.Fatalf("p2 = %+v", out["p2"])
+	}
+}
+
 func TestDirectURLExpiryParse(t *testing.T) {
 	got := directURLExpiry("https://cdn.example.com/f?t=1700000000&k=abc")
 	if got.Unix() != 1700000000 {

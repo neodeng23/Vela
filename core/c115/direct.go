@@ -41,6 +41,11 @@ func newDirectCache() *directCache {
 const directCacheSafetyMargin = 30 * time.Second
 const directCacheDefaultTTL = 30 * time.Minute
 
+// downURLBatchSize is how many pickcodes go into one chrome downurl call.
+// The chrome app accepts comma-joined pickcodes (about 50ms extra per extra
+// pickcode); batching keeps API call count, and risk-control exposure, low.
+const downURLBatchSize = 20
+
 func (d *directCache) get(key string) (DirectURL, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -86,18 +91,62 @@ func (c *Client) InvalidateDirect(pickcode string) {
 	c.direct.invalidatePickcode(pickcode)
 }
 
-// DirectURL resolves (and caches) the CDN URL for a pickcode.
+// DirectURL resolves (and caches) the CDN URL for one pickcode.
 func (c *Client) DirectURL(ctx context.Context, pickcode string) (*DirectURL, error) {
 	if pickcode == "" {
 		return nil, newError(KindRequest, "pickcode is required")
 	}
-	key := c.directCacheKey(pickcode)
-	if v, ok := c.direct.get(key); ok {
-		return &v, nil
+	got, err := c.DirectURLs(ctx, []string{pickcode})
+	if err != nil {
+		return nil, err
 	}
+	d, ok := got[pickcode]
+	if !ok {
+		return nil, newError(KindNotFound, "115 direct url payload has no url")
+	}
+	return &d, nil
+}
 
+// DirectURLs resolves CDN URLs for a batch of pickcodes. Cached entries are
+// reused; the missing pickcodes are requested from the chrome downurl API in
+// chunks of downURLBatchSize. Returned map is keyed by pickcode (only
+// resolved entries are present).
+func (c *Client) DirectURLs(ctx context.Context, pickcodes []string) (map[string]DirectURL, error) {
+	out := make(map[string]DirectURL, len(pickcodes))
+	var missing []string
+	seen := make(map[string]bool, len(pickcodes))
+	for _, pc := range pickcodes {
+		if pc == "" || seen[pc] {
+			continue
+		}
+		seen[pc] = true
+		if v, ok := c.direct.get(c.directCacheKey(pc)); ok {
+			out[pc] = v
+			continue
+		}
+		missing = append(missing, pc)
+	}
+	for i := 0; i < len(missing); i += downURLBatchSize {
+		end := i + downURLBatchSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		got, err := c.fetchDirectBatch(ctx, missing[i:end])
+		if err != nil {
+			return out, err
+		}
+		for pc, d := range got {
+			out[pc] = d
+			c.direct.set(c.directCacheKey(pc), d)
+		}
+	}
+	return out, nil
+}
+
+// fetchDirectBatch calls /app/chrome/downurl for one chunk of pickcodes.
+func (c *Client) fetchDirectBatch(ctx context.Context, pickcodes []string) (map[string]DirectURL, error) {
 	encoded, err := encryptDownURLPayload(map[string]any{
-		"pickcode": pickcode,
+		"pickcode": strings.Join(pickcodes, ","),
 		"user_id":  c.userID,
 	})
 	if err != nil {
@@ -120,9 +169,24 @@ func (c *Client) DirectURL(ctx context.Context, pickcode string) (*DirectURL, er
 	if err != nil {
 		return nil, err
 	}
-	if len(decoded) == 0 {
-		return nil, newError(KindNotFound, "115 returned no direct url")
+	out := c.decodeDownURLEntries(decoded)
+	if len(pickcodes) == 1 && len(out) == 1 {
+		if _, ok := out[pickcodes[0]]; !ok {
+			// Single-pick response whose payload does not repeat the pickcode
+			// we asked for: attribute it to the request.
+			for _, d := range out {
+				d.Pickcode = pickcodes[0]
+				return map[string]DirectURL{pickcodes[0]: d}, nil
+			}
+		}
 	}
+	return out, nil
+}
+
+// decodeDownURLEntries maps a decrypted downurl payload (fileID → info) to
+// entries keyed by pickcode.
+func (c *Client) decodeDownURLEntries(decoded map[string]any) map[string]DirectURL {
+	out := make(map[string]DirectURL, len(decoded))
 	for fileID, raw := range decoded {
 		value, ok := raw.(map[string]any)
 		if !ok {
@@ -146,13 +210,13 @@ func (c *Client) DirectURL(ctx context.Context, pickcode string) (*DirectURL, er
 			UserAgent: c.ua,
 			ExpiresAt: directURLExpiry(link),
 		}
-		if d.Pickcode == "" {
-			d.Pickcode = pickcode
+		pc := d.Pickcode
+		if pc == "" {
+			pc = fileID
 		}
-		c.direct.set(key, d)
-		return &d, nil
+		out[pc] = d
 	}
-	return nil, newError(KindNotFound, "115 direct url payload has no url")
+	return out
 }
 
 func directURLExpiry(link string) time.Time {

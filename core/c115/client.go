@@ -271,7 +271,7 @@ func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
 		case resp.StatusCode == http.StatusMethodNotAllowed:
 			resp.Body.Close()
 			c.lim.Block(riskBackoff)
-			return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405)", RetryAfter: riskBackoff}
+			return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405) host=" + urlHost(u), RetryAfter: riskBackoff}
 		case resp.StatusCode == http.StatusBadRequest:
 			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
@@ -280,7 +280,7 @@ func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
 			}
 			if strings.HasPrefix(u, c.ep.webapi) {
 				c.lim.Block(riskBackoff)
-				return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 400)", RetryAfter: riskBackoff}
+				return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 400) host=" + urlHost(u), RetryAfter: riskBackoff}
 			}
 			return nil, newError(KindRequest, "115 request rejected (HTTP 400)")
 		default:
@@ -458,6 +458,13 @@ func asInt64(v any) int64 {
 	return 0
 }
 
+func urlHost(u string) string {
+	if pu, err := url.Parse(u); err == nil {
+		return pu.Host
+	}
+	return ""
+}
+
 // CheckAlive probes the login state via my.115.com (no redirects followed).
 func (c *Client) CheckAlive(ctx context.Context) (bool, error) {
 	if err := c.lim.Wait(ctx); err != nil {
@@ -485,7 +492,7 @@ func (c *Client) CheckAlive(ctx context.Context) (bool, error) {
 		return false, nil
 	case http.StatusMethodNotAllowed:
 		c.lim.Block(riskBackoff)
-		return false, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405)", RetryAfter: riskBackoff}
+		return false, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405) host=" + urlHost(u), RetryAfter: riskBackoff}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, newError(KindRequest, fmt.Sprintf("115 login status probe failed (HTTP %d)", resp.StatusCode))

@@ -34,3 +34,12 @@ func Open(path string) (*sql.DB, *Queries, error) {
 func Now() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
+
+// DB returns the underlying *sql.DB when Queries wraps one (nil for tx-bound
+// Queries). Holds the same connection pool the generated queries use.
+func (q *Queries) DB() *sql.DB {
+	if db, ok := q.db.(*sql.DB); ok {
+		return db
+	}
+	return nil
+}

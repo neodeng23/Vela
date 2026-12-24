@@ -29,7 +29,7 @@ func testClient(t *testing.T, handler http.HandlerFunc) *Client {
 		uplb:       ts.URL,
 		appversion: ts.URL,
 	}
-	c.lim = NewLimiter(time.Nanosecond, 1000)
+	c.lim = NewLimiter(time.Nanosecond, time.Nanosecond, 0, 0, 0)
 	return c
 }
 

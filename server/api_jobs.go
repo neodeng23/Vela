@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scan"
+)
+
+type jobJSON struct {
+	ID         int64           `json:"id"`
+	Type       string          `json:"type"`
+	LibraryID  *int64          `json:"library_id,omitempty"`
+	Status     string          `json:"status"`
+	Progress   float64         `json:"progress"`
+	Detail     json.RawMessage `json:"detail,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	CreatedAt  string          `json:"created_at"`
+	StartedAt  string          `json:"started_at,omitempty"`
+	FinishedAt string          `json:"finished_at,omitempty"`
+}
+
+func jobToJSON(j model.Job) jobJSON {
+	out := jobJSON{
+		ID: j.ID, Type: j.Type, Status: j.Status, Progress: j.Progress,
+		Error: j.Error.String, CreatedAt: j.CreatedAt,
+		StartedAt: j.StartedAt.String, FinishedAt: j.FinishedAt.String,
+	}
+	if j.LibraryID.Valid {
+		v := j.LibraryID.Int64
+		out.LibraryID = &v
+	}
+	if j.Detail.Valid && j.Detail.String != "" {
+		if json.Valid([]byte(j.Detail.String)) {
+			out.Detail = json.RawMessage(j.Detail.String)
+		} else {
+			b, _ := json.Marshal(j.Detail.String)
+			out.Detail = b
+		}
+	}
+	return out
+}
+
+func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid library id")
+		return
+	}
+	ctx := r.Context()
+	lib, err := s.q.GetLibrary(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var full scan.C115
+	if lib.Source == "115" {
+		cli := s.current115()
+		if cli == nil {
+			writeError(w, http.StatusBadRequest, "115 client not configured (login first)")
+			return
+		}
+		var ok bool
+		full, ok = cli.(scan.C115)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "115 client does not support scanning")
+			return
+		}
+	}
+
+	s.scanMu.Lock()
+	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
+	running, err := s.q.HasRunningScanForLibrary(ctx, libID)
+	if err != nil {
+		s.scanMu.Unlock()
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if running > 0 {
+		s.scanMu.Unlock()
+		writeError(w, http.StatusConflict, "a scan is already running for this library")
+		return
+	}
+	now := model.Now()
+	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
+		Type: "scan", LibraryID: libID, Status: "running", Progress: 0,
+		Detail: nsStr(`{"phase":"starting"}`), CreatedAt: now, StartedAt: nsStr(now),
+	})
+	if err != nil {
+		s.scanMu.Unlock()
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jobID, _ := res.LastInsertId()
+	s.scanMu.Unlock()
+
+	go s.runScan(jobID, lib, full)
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
+}
+
+func (s *server) runScan(jobID int64, lib model.Library, full scan.C115) {
+	ctx := context.Background()
+	sc := &scan.Scanner{Q: s.q, C115: full}
+	var lastWrite time.Time
+	progress := func(p scan.Progress) {
+		if !lastWrite.IsZero() && time.Since(lastWrite) < 400*time.Millisecond && p.Done != p.Total {
+			return
+		}
+		lastWrite = time.Now()
+		detail, _ := json.Marshal(map[string]any{"phase": p.Phase, "done": p.Done, "total": p.Total})
+		prog := 0.0
+		if p.Total > 0 {
+			prog = float64(p.Done) / float64(p.Total)
+			if prog > 1 {
+				prog = 1
+			}
+		}
+		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: prog, Detail: nsStr(string(detail)), ID: jobID})
+	}
+	stat, err := sc.Scan(ctx, lib, progress)
+	now := model.Now()
+	if err != nil {
+		slog.Warn("scan failed", "library", lib.Name, "job", jobID, "err", err)
+		_ = s.q.FinishJob(ctx, model.FinishJobParams{
+			Status: "failed", Progress: 1, Detail: nsStr("{}"), Error: nsStr(err.Error()),
+			FinishedAt: nsStr(now), ID: jobID,
+		})
+		return
+	}
+	detail, _ := json.Marshal(stat)
+	slog.Info("scan done", "library", lib.Name, "job", jobID,
+		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished,
+		"matched", stat.Matched, "unmatched", stat.Unmatched,
+		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk)
+	_ = s.q.FinishJob(ctx, model.FinishJobParams{
+		Status: "done", Progress: 1, Detail: nsStr(string(detail)), FinishedAt: nsStr(now), ID: jobID,
+	})
+}
+
+func (s *server) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 100 {
+		limit = v
+	}
+	jobs, err := s.q.ListJobs(r.Context(), int64(limit))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]jobJSON, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, jobToJSON(j))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	j, err := s.q.GetJob(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, jobToJSON(j))
+}

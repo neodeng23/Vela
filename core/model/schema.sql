@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS work (
   director             TEXT,
   series_name          TEXT,                 -- JAV 系列（文本，不建表）
   release_family       TEXT CHECK (release_family IN ('censored', 'amateur', 'uncensored', 'fc2', 'western') OR release_family IS NULL),
+  climax_count         INTEGER,              -- 用户维度：高潮次数（1-10，Peach 自定义 0009）
+  is_decoded           INTEGER NOT NULL DEFAULT 0,  -- 无码破解（任一 file 为 leaked/uncensored）
+  user_rating          INTEGER,              -- 用户 1-5 星
   -- 状态
   is_favorite          INTEGER NOT NULL DEFAULT 0,
   is_watched           INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +134,7 @@ CREATE TABLE IF NOT EXISTS media_file (
   file_name         TEXT NOT NULL,
   -- 解析结果
   parsed_number     TEXT,
+  edition           TEXT CHECK (edition IN ('leaked', 'uncensored', 'regular') OR edition IS NULL),  -- 文件属性：版本
   parse_error       TEXT,
   match_status      TEXT NOT NULL DEFAULT 'unmatched' CHECK (match_status IN ('matched', 'unmatched', 'ignored')),
   -- ffprobe 画像（扫描时探一次）
@@ -152,6 +156,7 @@ CREATE TABLE IF NOT EXISTS media_file (
   episode_range     TEXT,                                 -- JSON [1,2,3]
   -- 有效性
   valid             INTEGER NOT NULL DEFAULT 1,
+  probe_error       TEXT,                                 -- 空/NULL = 成功或未探
   probed_at         TEXT,
   created_at        TEXT NOT NULL,
   UNIQUE (library_id, relative_path)

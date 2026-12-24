@@ -45,6 +45,8 @@ type server struct {
 
 	newQR func() qrProvider
 
+	scanMu sync.Mutex
+
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
 }
@@ -63,6 +65,12 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/115/status", s.handle115Status)
 	mux.HandleFunc("GET /api/115/qr", s.handle115QR)
 	mux.HandleFunc("POST /api/115/qr/poll", s.handle115QRPoll)
+	mux.HandleFunc("GET /api/libraries", s.handleListLibraries)
+	mux.HandleFunc("POST /api/libraries", s.handleCreateLibrary)
+	mux.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
+	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
+	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
 	return logRequests(mux)
 }
 
@@ -121,6 +129,11 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 	s := newServer(q, db)
 	if err := s.load115Cookie(ctx); err != nil {
 		slog.Warn("115 cookie not usable", "err", err)
+	}
+	// Jobs left running by a previous process can never finish; mark them
+	// interrupted so the UI can offer a retry.
+	if err := q.MarkJobsInterrupted(ctx, nsStr(model.Now())); err != nil {
+		slog.Warn("mark interrupted jobs", "err", err)
 	}
 
 	httpSrv := &http.Server{

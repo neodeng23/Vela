@@ -126,6 +126,13 @@ func c115Login(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("二维码登录超时（5 分钟）")
 		}
+		// 115's /get/status/ answers immediately (not a long poll), so pace
+		// the polling instead of hammering the endpoint.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 		st, msg, err := q.Poll(ctx, s)
 		if err != nil {
 			if ctx.Err() != nil {

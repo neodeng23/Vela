@@ -81,6 +81,9 @@ func (q *QRLogin) do(ctx context.Context, method, u string, params, form url.Val
 		return nil, newError(KindRequest, "115 QR login response read failed")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusMethodNotAllowed {
+			return nil, &Error{Kind: KindRisk, Msg: "115 QR login risk control (HTTP 405)", RetryAfter: riskBackoff}
+		}
 		return nil, newError(KindRequest, "115 QR login request failed (HTTP "+strconv.Itoa(resp.StatusCode)+")")
 	}
 	payload, err := decodeJSONObject(raw)

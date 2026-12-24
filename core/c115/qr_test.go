@@ -105,3 +105,12 @@ func TestQRImageRejectsNonPNG(t *testing.T) {
 		t.Fatal("JSON response should not be accepted as an image")
 	}
 }
+
+func TestQRRiskControlMapping(t *testing.T) {
+	q := newTestQR(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+	if _, err := q.Start(context.Background()); !IsKind(err, KindRisk) {
+		t.Fatalf("HTTP 405 should map to risk_control, got %v", err)
+	}
+}

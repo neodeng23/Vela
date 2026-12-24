@@ -15,6 +15,10 @@ const (
 
 // RangeReader is a seekable io.ReadSeeker / io.ReaderAt over a 115 file,
 // backed by HTTP Range requests against the resolved CDN URL.
+//
+// Concurrency: ReadAt is safe for concurrent use (the block cache is locked).
+// Read and Seek mutate a shared read position and must not be used from
+// multiple goroutines at once.
 type RangeReader struct {
 	c        *Client
 	ctx      context.Context

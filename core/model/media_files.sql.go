@@ -28,6 +28,52 @@ func (q *Queries) DeleteMediaStreams(ctx context.Context, mediaFileID int64) err
 	return err
 }
 
+const getMediaFile = `-- name: GetMediaFile :one
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE id = ?
+`
+
+func (q *Queries) GetMediaFile(ctx context.Context, id int64) (MediaFile, error) {
+	row := q.db.QueryRowContext(ctx, getMediaFile, id)
+	var i MediaFile
+	err := row.Scan(
+		&i.ID,
+		&i.LibraryID,
+		&i.WorkID,
+		&i.FileKind,
+		&i.Cid,
+		&i.Pickcode,
+		&i.ParentCid,
+		&i.MtimeNs,
+		&i.Sha1,
+		&i.SizeBytes,
+		&i.RelativePath,
+		&i.FileName,
+		&i.ParsedNumber,
+		&i.Edition,
+		&i.ParseError,
+		&i.MatchStatus,
+		&i.Container,
+		&i.VideoCodec,
+		&i.AudioCodec,
+		&i.PixelFormat,
+		&i.Width,
+		&i.Height,
+		&i.Bitrate,
+		&i.Fps,
+		&i.HasBframesNoCtts,
+		&i.DurationSec,
+		&i.Projection,
+		&i.DiscIndex,
+		&i.DiscIndexPinned,
+		&i.EpisodeRange,
+		&i.Valid,
+		&i.ProbeError,
+		&i.ProbedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertFileEpisode = `-- name: InsertFileEpisode :exec
 INSERT OR IGNORE INTO file_episode (media_file_id, episode_work_id) VALUES (?, ?)
 `

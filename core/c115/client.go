@@ -86,6 +86,14 @@ func WithHTTPClient(hc *http.Client) Option {
 	}
 }
 
+// WithoutLimiter detaches the client from the account-wide pacer and its
+// risk-control backoff. Playback uses it (SakuraMedia's pace_webapi=False):
+// start-of-play direct-URL resolution must never queue behind a scan or batch
+// pacing slot.
+func WithoutLimiter() Option {
+	return func(c *Client) { c.lim = nil }
+}
+
 func WithLimiter(l *Limiter) Option {
 	return func(c *Client) {
 		if l != nil {
@@ -206,6 +214,19 @@ type apiRequest struct {
 	headers map[string]string
 }
 
+func (c *Client) wait(ctx context.Context) error {
+	if c.lim == nil {
+		return nil
+	}
+	return c.lim.Wait(ctx)
+}
+
+func (c *Client) blockRisk(d time.Duration) {
+	if c.lim != nil {
+		c.lim.Block(d)
+	}
+}
+
 // do sends one API request with pacing, retry (idempotent methods only) and
 // status handling. Callers own the returned body.
 func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
@@ -225,7 +246,7 @@ func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
 
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		if err := c.lim.Wait(ctx); err != nil {
+		if err := c.wait(ctx); err != nil {
 			return nil, err
 		}
 		var body io.Reader
@@ -270,7 +291,7 @@ func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
 			return nil, newError(KindAuth, "115 login expired (HTTP "+fmt.Sprint(resp.StatusCode)+")")
 		case resp.StatusCode == http.StatusMethodNotAllowed:
 			resp.Body.Close()
-			c.lim.Block(riskBackoff)
+			c.blockRisk(riskBackoff)
 			return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405) host=" + urlHost(u), RetryAfter: riskBackoff}
 		case resp.StatusCode == http.StatusBadRequest:
 			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -279,7 +300,7 @@ func (c *Client) do(ctx context.Context, r apiRequest) (*http.Response, error) {
 				return nil, newError(KindRequest, "115 cookie header too large")
 			}
 			if strings.HasPrefix(u, c.ep.webapi) {
-				c.lim.Block(riskBackoff)
+				c.blockRisk(riskBackoff)
 				return nil, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 400) host=" + urlHost(u), RetryAfter: riskBackoff}
 			}
 			return nil, newError(KindRequest, "115 request rejected (HTTP 400)")
@@ -467,7 +488,7 @@ func urlHost(u string) string {
 
 // CheckAlive probes the login state via my.115.com (no redirects followed).
 func (c *Client) CheckAlive(ctx context.Context) (bool, error) {
-	if err := c.lim.Wait(ctx); err != nil {
+	if err := c.wait(ctx); err != nil {
 		return false, err
 	}
 	hc := *c.hc
@@ -491,7 +512,7 @@ func (c *Client) CheckAlive(ctx context.Context) (bool, error) {
 	case http.StatusFound, http.StatusUnauthorized, http.StatusForbidden:
 		return false, nil
 	case http.StatusMethodNotAllowed:
-		c.lim.Block(riskBackoff)
+		c.blockRisk(riskBackoff)
 		return false, &Error{Kind: KindRisk, Msg: "115 risk control (HTTP 405) host=" + urlHost(u), RetryAfter: riskBackoff}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

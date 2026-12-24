@@ -405,3 +405,23 @@ func TestSetCookieMerge(t *testing.T) {
 		t.Fatalf("non-essential set-cookie merged")
 	}
 }
+
+func TestWithoutLimiterBypassesPacer(t *testing.T) {
+	l := NewLimiter(time.Second, time.Second, 0, 0, 0)
+	l.Block(time.Hour)
+	cookie := "UID=12345_R1_abc; CID=c1; SEID=s1; KID=k1"
+	paced, err := New(cookie, WithLimiter(l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paced.wait(context.Background()); !IsKind(err, KindRisk) {
+		t.Fatalf("paced client should be blocked, got %v", err)
+	}
+	play, err := New(cookie, WithLimiter(l), WithoutLimiter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := play.wait(context.Background()); err != nil {
+		t.Fatalf("playback client must bypass limiter: %v", err)
+	}
+}

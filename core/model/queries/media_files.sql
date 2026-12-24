@@ -50,3 +50,6 @@ DELETE FROM media_stream WHERE media_file_id = ?;
 -- name: InsertMediaStream :exec
 INSERT INTO media_stream (media_file_id, "index", kind, codec, language, title, channels, is_default, forced)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetMediaFile :one
+SELECT * FROM media_file WHERE id = ?;

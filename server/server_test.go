@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -314,5 +316,61 @@ func TestScrapeWorkURLValidation(t *testing.T) {
 	}
 	if rec := doRequest(h, http.MethodPost, "/api/works/999999/scrape", `{"url":"https://www.javbus.com/SSIS-589"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown work = %d", rec.Code)
+	}
+}
+
+func TestMediaPlanAndStream(t *testing.T) {
+	s, db := newTestServer(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "movie.mp4"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := "2026-12-24T00:00:00Z"
+	libRes, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('local mv', 'movie', 'local', ?, ?)`, dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := libRes.LastInsertId()
+	fRes, err := db.Exec(`INSERT INTO media_file (library_id, file_kind, size_bytes, relative_path, file_name, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, valid, created_at)
+	                      VALUES (?, 'video', 16, 'movie.mp4', 'movie.mp4', 'matched', 'mp4', 'h264', 'aac', 'yuv420p', 1920, 1080, 4000000, 1, ?)`, libID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, _ := fRes.LastInsertId()
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	rec := doRequest(h, http.MethodGet, base+"/plan?decode=hevc,hevc10&maxBitrate=8000000&maxWidth=1920", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plan = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"level":1`) || !strings.Contains(body, `"protocol":"range"`) || !strings.Contains(body, `"src":"`+base+`/stream"`) {
+		t.Fatalf("plan body = %s", body)
+	}
+	rec = doRequest(h, http.MethodGet, base+"/plan?maxWidth=1280", "")
+	if !strings.Contains(rec.Body.String(), `"level":5`) || !strings.Contains(rec.Body.String(), `"protocol":"transcode"`) {
+		t.Fatalf("exceeded plan = %s", rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodGet, base+"/plan?maxBitrate=nope", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad maxBitrate = %d", rec.Code)
+	}
+
+	rec = doRequest(h, http.MethodGet, base+"/stream", "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "0123456789abcdef" || rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("stream = %d %q headers=%v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	req := httptest.NewRequest(http.MethodGet, base+"/stream", nil)
+	req.Header.Set("Range", "bytes=4-7")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusPartialContent || rr.Body.String() != "4567" || rr.Header().Get("Content-Range") != "bytes 4-7/16" {
+		t.Fatalf("range stream = %d %q %v", rr.Code, rr.Body.String(), rr.Header())
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/999999/plan", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing file plan = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/999999/stream", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing file stream = %d", rec.Code)
 	}
 }

@@ -9,7 +9,7 @@ var routesByKind = map[Kind][]string{
 	KindSeries:        {"tmdb"},
 	KindJAVCensored:   {"r18dev", "dmm", "javdb"},
 	KindJAVAmateur:    {"javdb"},
-	KindJAVUncensored: {"javdb"},
+	KindJAVUncensored: {"1pondo", "caribbeancom", "javdb"},
 	KindFC2:           {"javdb", "fc2cmadb"},
 	KindJAVWestern:    nil,
 }
@@ -37,9 +37,31 @@ var priorityByKind = map[Kind]map[string][]string{
 		"tags":           {"javdb", "dmm", "r18dev"},
 	},
 	KindJAVAmateur:    javdbOnly(),
-	KindJAVUncensored: javdbOnly(),
+	KindJAVUncensored: uncensoredPriority(),
 	KindFC2:           fc2Priority(),
 	KindJAVWestern:    {},
+}
+
+// uncensoredPriority is the uncensored settlement order: the official studio
+// JSON (1pondo for "_" codes, Caribbeancom for "-" codes) first, then JavDB
+// (02-architecture §5: 官方 > javdb).
+func uncensoredPriority() map[string][]string {
+	official := []string{"1pondo", "caribbeancom", "javdb"}
+	return map[string][]string{
+		"title":          official,
+		"original_title": {"javdb"},
+		"cover":          official,
+		"release_date":   official,
+		"duration_sec":   official,
+		"maker":          official,
+		"label":          official,
+		"series_name":    official,
+		"director":       official,
+		"synopsis":       official,
+		"critic_rating":  {"javdb"},
+		"actors":         official,
+		"tags":           official,
+	}
 }
 
 // fc2Priority is the FC2 settlement order: JavDB first, then fc2cmadb

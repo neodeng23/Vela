@@ -61,7 +61,6 @@ var (
 	fc2ThumbnailWrap = regexp.MustCompile(`(?i)^https?://contents-thumbnail\d*\.fc2\.com/w\d+/(storage[\w.-]+\.fc2\.com/.+)$`)
 	fc2NoImage       = regexp.MustCompile(`(?i)/no-image\.\w+$`)
 	fc2InertiaScript = regexp.MustCompile(`(?s)<script[^>]*type="application/json"[^>]*>(.*?)</script>`)
-	fc2DurationRe    = regexp.MustCompile(`^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$`)
 	fc2TitleCodeRe   = regexp.MustCompile(`(?i)^\s*\[?\s*FC2[-_. ]?(?:PPV)?[-_. ]?%s\s*\]?\s*[-—:：]?\s*`)
 )
 
@@ -93,22 +92,6 @@ func fc2StorageOriginal(u string) string {
 		return "https://" + m[1]
 	}
 	return u
-}
-
-// fc2DurationSec parses "01:13:57" / "41:50" into seconds.
-func fc2DurationSec(s string) int64 {
-	m := fc2DurationRe.FindStringSubmatch(strings.TrimSpace(s))
-	if m == nil {
-		return 0
-	}
-	h, _ := strconv.Atoi(m[1])
-	mi, _ := strconv.Atoi(m[2])
-	sec, _ := strconv.Atoi(m[3])
-	total := int64(h)*3600 + int64(mi)*60 + int64(sec)
-	if total <= 0 {
-		return 0
-	}
-	return total
 }
 
 // fc2StripTitleCode drops a leading "FC2-PPV-<id>" from a title.
@@ -268,7 +251,7 @@ func (f *FC2CMADB) Fetch(ctx context.Context, c Candidate) (*Draft, error) {
 		URL:         pageURL,
 		Title:       fc2StripTitleCode(art.Title, want),
 		ReleaseDate: strings.TrimSpace(art.ReleaseDate),
-		DurationSec: fc2DurationSec(art.Duration),
+		DurationSec: parseClockSeconds(art.Duration),
 		Maker:       "FC2-PPV",
 		CoverURL:    fc2StorageOriginal(art.ImageURL),
 		ExternalIDs: map[string]string{"fc2": want},

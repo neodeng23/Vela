@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/text/encoding/japanese"
+
 	"github.com/neodeng23/Vela/core/model"
 )
 
@@ -938,7 +940,7 @@ func TestFC2CMADBHelpers(t *testing.T) {
 	if fc2VideoID("ABC-123") != "" {
 		t.Fatal("fc2VideoID accepted a non-FC2 code")
 	}
-	if fc2DurationSec("01:13:57") != 4437 || fc2DurationSec("41:50") != 2510 || fc2DurationSec("bad") != 0 {
+	if parseClockSeconds("01:13:57") != 4437 || parseClockSeconds("41:50") != 2510 || parseClockSeconds("bad") != 0 {
 		t.Fatal("fc2DurationSec wrong")
 	}
 	if got := fc2StripTitleCode("FC2-PPV-5006406 标题", "5006406"); got != "标题" {
@@ -952,5 +954,148 @@ func TestFC2CMADBHelpers(t *testing.T) {
 	}
 	if route := Route(KindFC2); len(route) != 2 || route[0] != "javdb" || route[1] != "fc2cmadb" {
 		t.Fatalf("fc2 route = %v", route)
+	}
+}
+
+func TestOnePondoFetch(t *testing.T) {
+	const work = `{"MovieID":"112312_478","Title":"裸演奏 〜第5回演奏会・ホルン〜","Desc":"あらすじ","Release":"2012-11-23","Duration":3874,"Series":"裸演奏","ActressesJa":["飯岡かなこ"],"ActressesEn":["Kanako Iioka"],"UCNAME":["AV女優","スレンダー","中出し"],"ThumbUltra":"https://www.1pondo.tv/moviepages/112312_478/images/str.jpg","ThumbHigh":"","ThumbMed":"","ThumbLow":"","MovieThumb":""}`
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		if r.URL.Path != "/dyn/phpauto/movie_details/movie_id/112312_478.json" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, work)
+	}))
+	defer srv.Close()
+	o := NewOnePondo(t.TempDir())
+	o.HTTP = srv.Client()
+	o.Base = srv.URL
+	o.slot = NewSlot("", "1pondo-test", 0)
+	ctx := context.Background()
+
+	if cands, _ := o.Search(ctx, Query{Kind: KindJAVUncensored, Number: "011320-001"}); len(cands) != 0 {
+		t.Fatalf("search accepted a dash code: %+v", cands)
+	}
+	cands, err := o.Search(ctx, Query{Kind: KindJAVUncensored, Number: "112312_478"})
+	if err != nil || len(cands) != 1 || cands[0].ID != "112312_478" {
+		t.Fatalf("search = %+v %v", cands, err)
+	}
+	d, err := o.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "裸演奏 〜第5回演奏会・ホルン〜" || d.ReleaseDate != "2012-11-23" || d.DurationSec != 3874 {
+		t.Fatalf("fields = %+v", d)
+	}
+	if d.SeriesName != "裸演奏" || d.Maker != "一本道" || d.Synopsis != "あらすじ" {
+		t.Fatalf("series/maker/synopsis = %+v", d)
+	}
+	if d.CoverURL != "https://www.1pondo.tv/moviepages/112312_478/images/str.jpg" {
+		t.Fatalf("cover = %q", d.CoverURL)
+	}
+	if len(d.Actors) != 1 || d.Actors[0].Name != "飯岡かなこ" || d.Actors[0].Gender != "female" {
+		t.Fatalf("actors = %+v", d.Actors)
+	}
+	if len(d.Tags) != 3 || d.Tags[0] != "AV女優" {
+		t.Fatalf("tags = %v", d.Tags)
+	}
+	// another date code answered with this work's MovieID is not this work.
+	if _, err := o.Fetch(ctx, Candidate{Source: "1pondo", ID: "020124_001"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	status = http.StatusForbidden
+	var rl *RateLimitError
+	if _, err := o.Fetch(ctx, cands[0]); !errors.As(err, &rl) || rl.Status != 403 {
+		t.Fatalf("forbidden = %v", err)
+	}
+}
+
+const caribHTMLUTF8 = `<!DOCTYPE html><html lang="ja"><head><meta charset="euc-jp"></head><body>
+<h1>洗練された大人のいやし亭 やわらかさに自信のある胸で包み込んで差し上げます</h1>
+<script>var data = {"movie_id":"011320-001","movie_seq":"29691"};</script>
+<ul>
+<li class="movie-spec"><span class="spec-title">出演</span><span class="spec-content"><a href="/search_act/7328/1.html">ゆうき美羽</a></span></li>
+<li class="movie-spec"><span class="spec-title">再生時間</span><span class="spec-content">01:03:40</span></li>
+<li class="movie-spec"><span class="spec-title">シリーズ</span><span class="spec-content"><a href="/series/960/index.html">洗練された大人のいやし亭</a></span></li>
+<li class="movie-spec"><span class="spec-title">タグ</span><span class="spec-content"><a class="spec-item" href="/listpages/original1.htm">オリジナル動画</a><a class="spec-item" href="/listpages/chijyo1.htm">痴女</a><a class="spec-item" href="/listpages/creampie1.htm">中出し</a></span></li>
+</ul>
+<img src="/moviepages/011320-001/images/l_l.jpg">
+</body></html>`
+
+func TestCaribbeancomFetch(t *testing.T) {
+	euc, err := japanese.EUCJP.NewEncoder().Bytes([]byte(caribHTMLUTF8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		if r.URL.Path != "/moviepages/011320-001/index.html" && r.URL.Path != "/moviepages/011320-002/index.html" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=euc-jp")
+		w.Write(euc)
+	}))
+	defer srv.Close()
+	cb := NewCaribbeancom(t.TempDir())
+	cb.HTTP = srv.Client()
+	cb.Base = srv.URL
+	cb.slot = NewSlot("", "carib-test", 0)
+	ctx := context.Background()
+
+	if cands, _ := cb.Search(ctx, Query{Kind: KindJAVUncensored, Number: "011320_001"}); len(cands) != 0 {
+		t.Fatalf("search accepted an underscore code: %+v", cands)
+	}
+	cands, err := cb.Search(ctx, Query{Kind: KindJAVUncensored, Number: "011320-001"})
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("search = %+v %v", cands, err)
+	}
+	d, err := cb.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "洗練された大人のいやし亭 やわらかさに自信のある胸で包み込んで差し上げます" {
+		t.Fatalf("title = %q", d.Title)
+	}
+	if d.ReleaseDate != "2020-01-13" || d.DurationSec != 3820 || d.SeriesName != "洗練された大人のいやし亭" || d.Maker != "カリビアンコム" {
+		t.Fatalf("fields = %+v", d)
+	}
+	if len(d.Actors) != 1 || d.Actors[0].Name != "ゆうき美羽" || d.Actors[0].Gender != "female" {
+		t.Fatalf("actors = %+v", d.Actors)
+	}
+	if len(d.Tags) != 3 || d.Tags[0] != "オリジナル動画" || d.Tags[2] != "中出し" {
+		t.Fatalf("tags = %v", d.Tags)
+	}
+	wantCover := srv.URL + "/moviepages/011320-001/images/l_l.jpg"
+	if d.CoverURL != wantCover {
+		t.Fatalf("cover = %q want %q", d.CoverURL, wantCover)
+	}
+	// page for 011320-001 served for code 011320-002 must not be accepted.
+	if _, err := cb.Fetch(ctx, Candidate{Source: "caribbeancom", ID: "011320-002"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	status = http.StatusForbidden
+	var rl *RateLimitError
+	if _, err := cb.Fetch(ctx, cands[0]); !errors.As(err, &rl) || rl.Status != 403 {
+		t.Fatalf("forbidden = %v", err)
+	}
+}
+
+func TestUncensoredRoute(t *testing.T) {
+	route := Route(KindJAVUncensored)
+	if len(route) != 3 || route[0] != "1pondo" || route[1] != "caribbeancom" || route[2] != "javdb" {
+		t.Fatalf("uncensored route = %v", route)
+	}
+	if got := fieldOrder(KindJAVUncensored, route, "release_date"); got[0] != "1pondo" {
+		t.Fatalf("release_date order = %v", got)
 	}
 }

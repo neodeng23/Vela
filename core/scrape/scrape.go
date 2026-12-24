@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -200,6 +201,24 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 		return t.Sub(now)
 	}
 	return 0
+}
+
+var clockRe = regexp.MustCompile(`^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$`)
+
+// parseClockSeconds turns "HH:MM:SS" / "MM:SS" into seconds (0 when malformed).
+func parseClockSeconds(s string) int64 {
+	m := clockRe.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0
+	}
+	h, _ := strconv.Atoi(m[1])
+	mi, _ := strconv.Atoi(m[2])
+	sec, _ := strconv.Atoi(m[3])
+	total := int64(h)*3600 + int64(mi)*60 + int64(sec)
+	if total <= 0 {
+		return 0
+	}
+	return total
 }
 
 // newSourceHTTPClient is the shared client shape sources start from; each

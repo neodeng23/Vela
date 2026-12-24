@@ -164,7 +164,16 @@ func numberKey(s string) string {
 	return out.String()
 }
 
+var javdbWorkURLRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*javdb\.com/v/([A-Za-z0-9]+)`)
+
 func (j *JavDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		m := javdbWorkURLRe.FindStringSubmatch(u)
+		if m == nil {
+			return nil, nil
+		}
+		return []Candidate{{Source: "javdb", ID: m[1], Title: m[1]}}, nil
+	}
 	if strings.TrimSpace(q.Number) == "" {
 		return nil, nil
 	}

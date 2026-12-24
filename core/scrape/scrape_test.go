@@ -1099,3 +1099,176 @@ func TestUncensoredRoute(t *testing.T) {
 		t.Fatalf("release_date order = %v", got)
 	}
 }
+
+func TestJavDBURLSearch(t *testing.T) {
+	j := &JavDB{} // URL search resolves from the URL itself, no HTTP
+	ctx := context.Background()
+	cands, err := j.Search(ctx, Query{Kind: KindJAVCensored, URL: "https://javdb.com/v/33VQ3?from=search"})
+	if err != nil || len(cands) != 1 || cands[0].ID != "33VQ3" {
+		t.Fatalf("url search = %+v %v", cands, err)
+	}
+	if c, _ := j.Search(ctx, Query{Kind: KindJAVCensored, URL: "https://javdb.com/"}); len(c) != 0 {
+		t.Fatalf("homepage url became candidate: %+v", c)
+	}
+}
+
+const javbusHTML = `<html><head><title>SSIS-589 - JavBus</title></head><body>
+<h3>SSIS-589 三上悠亜の素顔</h3>
+<a class="bigImage" href="/pics/cover/abc_b.jpg"><img src="/pics/cover/abc.jpg"></a>
+<div class="star-name"><a href="/star/xyz">三上悠亜</a></div>
+<p><span class="header">識別碼:</span> <span>SSIS-589</span></p>
+<p><span class="header">長度:</span> <span>120分鐘</span></p>
+<p><span class="header">製作商:</span> <a href="/studio/1">S1 NO.1 STYLE</a></p>
+<p><span class="header">發行商:</span> <a href="/label/2">S1 NO.1 STYLE</a></p>
+<p><span class="header">系列:</span> <a href="/series/3">測試系列</a></p>
+<p><span class="header">導演:</span> <a href="/director/4">監督A</a></p>
+<p><span class="header">發行日期:</span> 2019-05-16</p>
+</body></html>`
+
+func TestJavBusSearchAndFetch(t *testing.T) {
+	mode := "ok"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/SSIS-589" && r.URL.Path != "/SSIS-590" {
+			http.NotFound(w, r)
+			return
+		}
+		switch mode {
+		case "age":
+			io.WriteString(w, `<html><head><title>Age Verification JavBus</title></head><body>Age Verification</body></html>`)
+		case "403":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			if r.URL.Path == "/SSIS-590" {
+				// same page (identifies as SSIS-589) served for another code
+				io.WriteString(w, javbusHTML)
+				return
+			}
+			if r.Header.Get("Cookie") != "existmag=mag" {
+				t.Errorf("cookie not sent: %q", r.Header.Get("Cookie"))
+			}
+			io.WriteString(w, javbusHTML)
+		}
+	}))
+	defer srv.Close()
+	jb := NewJavBus(t.TempDir(), func(context.Context) string { return "existmag=mag" })
+	jb.HTTP = srv.Client()
+	jb.Base = srv.URL
+	jb.slot = NewSlot("", "javbus-test", 0)
+	ctx := context.Background()
+
+	cands, err := jb.Search(ctx, Query{Kind: KindJAVCensored, URL: "https://www.javbus.com/SSIS-589"})
+	if err != nil || len(cands) != 1 || cands[0].ID != "SSIS-589" {
+		t.Fatalf("url search = %+v %v", cands, err)
+	}
+	if cands, _ := jb.Search(ctx, Query{Kind: KindJAVCensored, Number: "ssis-589"}); len(cands) != 1 || cands[0].ID != "SSIS-589" {
+		t.Fatalf("number search = %+v", cands)
+	}
+	d, err := jb.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "三上悠亜の素顔" || d.ReleaseDate != "2019-05-16" || d.DurationSec != 7200 {
+		t.Fatalf("fields = %+v", d)
+	}
+	if d.Maker != "S1 NO.1 STYLE" || d.Label != "S1 NO.1 STYLE" || d.SeriesName != "測試系列" || d.Director != "監督A" {
+		t.Fatalf("studio fields = %+v", d)
+	}
+	if d.CoverURL != srv.URL+"/pics/cover/abc_b.jpg" {
+		t.Fatalf("cover = %q", d.CoverURL)
+	}
+	if len(d.Actors) != 1 || d.Actors[0].Name != "三上悠亜" || d.Actors[0].Gender != "female" {
+		t.Fatalf("actors = %+v", d.Actors)
+	}
+	// page identifying as SSIS-589 served for SSIS-590 is not that work.
+	if _, err := jb.Fetch(ctx, Candidate{Source: "javbus", ID: "SSIS-590"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	mode = "age"
+	if _, err := jb.Fetch(ctx, Candidate{Source: "javbus", ID: "SSIS-589"}); err == nil || !strings.Contains(err.Error(), "age gate") {
+		t.Fatalf("age gate = %v", err)
+	}
+	mode = "403"
+	var rl *RateLimitError
+	if _, err := jb.Fetch(ctx, Candidate{Source: "javbus", ID: "SSIS-589"}); !errors.As(err, &rl) || rl.Status != 403 {
+		t.Fatalf("403 = %v", err)
+	}
+}
+
+func TestScrapeURLLink(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	res, err := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'SSIS-589', 'SSIS-589', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workID, _ := res.LastInsertId()
+
+	svc := NewService(q, db, dir)
+	var gotURL string
+	svc.SetSource(&fakeScraper{name: "javdb",
+		search: func(ctx context.Context, q Query) ([]Candidate, error) {
+			gotURL = q.URL
+			return []Candidate{{Source: "javdb", ID: "33VQ3"}}, nil
+		},
+		draft: &Draft{Source: "javdb", SourceID: "33VQ3", Title: "链接刮削标题", ReleaseDate: "2019-05-16"},
+	})
+	out, err := svc.ScrapeURL(ctx, workID, "https://javdb.com/v/33VQ3")
+	if err != nil {
+		t.Fatalf("scrape url: %v", err)
+	}
+	if out.Status != "ok" || gotURL != "https://javdb.com/v/33VQ3" {
+		t.Fatalf("result = %+v, url seen = %q", out, gotURL)
+	}
+	if len(out.Sources) != 1 || out.Sources[0].Source != "javdb" || out.Sources[0].Status != "ok" {
+		t.Fatalf("sources = %+v", out.Sources)
+	}
+	w, err := q.GetWork(ctx, workID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Title != "链接刮削标题" || !strings.Contains(w.FieldOwners, `"title":"scrape:javdb"`) {
+		t.Fatalf("work = %+v", w)
+	}
+	if _, err := svc.ScrapeURL(ctx, workID, "https://example.com/v/x"); !errors.Is(err, ErrUnsupportedURL) {
+		t.Fatalf("unsupported = %v", err)
+	}
+}
+
+func TestServiceRoutingOverride(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := q.SetSetting(ctx, model.SetSettingParams{
+		Key:       "scrape.routing",
+		Value:     `{"routes":{"jav_censored":["dmm","bogus","r18dev"]},"priorities":{"jav_uncensored":{"title":["caribbeancom","1pondo"]}}}`,
+		UpdatedAt: "2026-12-24T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(q, db, dir)
+	route := svc.Route(KindJAVCensored)
+	if len(route) != 2 || route[0] != "dmm" || route[1] != "r18dev" {
+		t.Fatalf("overridden route = %v", route)
+	}
+	if got := svc.Priority(KindJAVUncensored)["title"]; len(got) != 2 || got[0] != "caribbeancom" || got[1] != "1pondo" {
+		t.Fatalf("overridden priority = %v", got)
+	}
+	// fieldOrder appends a link source that is not in the priority table.
+	got := fieldOrder(KindJAVCensored, []string{"javbus"}, "title")
+	if got[0] != "javdb" || got[len(got)-1] != "javbus" {
+		t.Fatalf("link field order = %v", got)
+	}
+	// unknown kind is ignored -> defaults remain.
+	if r := svc.Route(KindFC2); len(r) != 2 || r[0] != "javdb" || r[1] != "fc2cmadb" {
+		t.Fatalf("fc2 default route = %v", r)
+	}
+}

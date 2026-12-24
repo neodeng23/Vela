@@ -79,3 +79,6 @@ SELECT * FROM image WHERE work_id = ? ORDER BY id;
 
 -- name: ListMediaFilesByWork :many
 SELECT * FROM media_file WHERE work_id = ? AND valid = 1 ORDER BY id;
+
+-- name: ListSourceCooldowns :many
+SELECT * FROM source_cooldown ORDER BY source;

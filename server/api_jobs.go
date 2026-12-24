@@ -82,7 +82,7 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 
 	s.scanMu.Lock()
 	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
-	running, err := s.q.HasRunningScanForLibrary(ctx, libID)
+	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scan", LibraryID: libID})
 	if err != nil {
 		s.scanMu.Unlock()
 		writeError(w, http.StatusInternalServerError, err.Error())

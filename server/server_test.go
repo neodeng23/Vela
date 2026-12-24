@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -234,5 +235,84 @@ func Test115QRStartFailure(t *testing.T) {
 	rec := doRequest(s.routes(), http.MethodGet, "/api/115/qr", "")
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("start failure = %d", rec.Code)
+	}
+}
+
+func TestScrapeRoutingAndSourcesAPI(t *testing.T) {
+	s, db := newTestServer(t)
+	h := s.routes()
+
+	rec := doRequest(h, http.MethodGet, "/api/scrape/routing", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get routing = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"kind":"jav_censored"`, `"1pondo"`, `"default_route"`, `"sources"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("routing body missing %s: %.300s", want, body)
+		}
+	}
+
+	if rec := doRequest(h, http.MethodPut, "/api/scrape/routing", `{"routes":{"nope":["tmdb"]}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown kind = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPut, "/api/scrape/routing", `{"routes":{"jav_censored":["nosuch"]}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown source = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodPut, "/api/scrape/routing", `{"routes":{"jav_censored":["dmm","r18dev"]}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"kind":"jav_censored","route":["dmm","r18dev"]`) {
+		t.Fatalf("put routing = %d %s", rec.Code, rec.Body.String())
+	}
+	raw, err := s.q.GetSetting(context.Background(), "scrape.routing")
+	if err != nil || !strings.Contains(raw, `"jav_censored":["dmm","r18dev"]`) {
+		t.Fatalf("saved setting = %q %v", raw, err)
+	}
+	// reset to defaults
+	if rec := doRequest(h, http.MethodPut, "/api/scrape/routing", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("reset routing = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/scrape/routing", "")
+	if !strings.Contains(rec.Body.String(), `"kind":"jav_censored","route":["r18dev","dmm","javdb"]`) {
+		t.Fatalf("default route not restored: %.300s", rec.Body.String())
+	}
+
+	rec = doRequest(h, http.MethodGet, "/api/scrape/sources", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"tmdb"`) || !strings.Contains(rec.Body.String(), `"name":"javdb"`) {
+		t.Fatalf("sources = %d %s", rec.Code, rec.Body.String())
+	}
+	// active cooldown shows up in the source list
+	if _, err := db.Exec(`INSERT INTO source_cooldown (source, reason, until, strikes, updated_at) VALUES ('javdb','403','2999-01-01T00:00:00Z',3,'2026-12-24T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/scrape/sources", "")
+	if !strings.Contains(rec.Body.String(), `"source":"javdb","active":true`) || !strings.Contains(rec.Body.String(), `"strikes":3`) {
+		t.Fatalf("cooldown not visible: %.400s", rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodDelete, "/api/scrape/sources/nosuch/cooldown", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("clear unknown source = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodDelete, "/api/scrape/sources/javdb/cooldown", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("clear cooldown = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/scrape/sources", "")
+	if strings.Contains(rec.Body.String(), `"active":true`) {
+		t.Fatalf("cooldown still active: %.400s", rec.Body.String())
+	}
+}
+
+func TestScrapeWorkURLValidation(t *testing.T) {
+	s, db := newTestServer(t)
+	res, err := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'SSIS-589', 'SSIS-589', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wid, _ := res.LastInsertId()
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/works/"+strconv.FormatInt(wid, 10)+"/scrape", `{"url":"https://example.com/v/x"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported url = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/works/999999/scrape", `{"url":"https://www.javbus.com/SSIS-589"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown work = %d", rec.Code)
 	}
 }

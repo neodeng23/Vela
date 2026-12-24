@@ -72,11 +72,16 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/libraries", s.handleListLibraries)
 	mux.HandleFunc("POST /api/libraries", s.handleCreateLibrary)
 	mux.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
+	mux.HandleFunc("POST /api/libraries/{id}/scrape", s.handleScrapeLibrary)
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
+	mux.HandleFunc("GET /api/scrape/sources", s.handleScrapeSources)
+	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
+	mux.HandleFunc("GET /api/scrape/routing", s.handleGetScrapeRouting)
+	mux.HandleFunc("PUT /api/scrape/routing", s.handlePutScrapeRouting)
 	return logRequests(mux)
 }
 

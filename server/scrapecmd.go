@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -13,10 +14,11 @@ import (
 // runScrape is the CLI entry for metadata scraping:
 //
 //	vela-server scrape work <work_id> [work_id...]
+//	vela-server scrape url <work_id> <javdb|javbus work-page URL>
 //	vela-server scrape lib <library_id> [--kind movie|jav|...] [--limit N]
 func runScrape(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape lib <library_id> [--kind K] [--limit N]")
+		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N]")
 	}
 	db, q, err := openModel()
 	if err != nil {
@@ -51,6 +53,27 @@ func runScrape(ctx context.Context, args []string) error {
 		}
 		if rc != 0 {
 			return fmt.Errorf("some works were not scraped")
+		}
+		return nil
+	case "url":
+		if len(args) < 3 {
+			return fmt.Errorf("usage: vela-server scrape url <work_id> <url>")
+		}
+		id, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid work id %q", args[1])
+		}
+		res, err := svc.ScrapeURL(ctx, id, args[2])
+		if errors.Is(err, scrape.ErrUnsupportedURL) {
+			return fmt.Errorf("unsupported url: only javdb.com and javbus.com work pages")
+		}
+		if err != nil {
+			return err
+		}
+		b, _ := json.Marshal(res)
+		fmt.Printf("%s\n", b)
+		if res.Status != "ok" {
+			return fmt.Errorf("link scrape status %s", res.Status)
 		}
 		return nil
 	case "lib":

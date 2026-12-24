@@ -130,14 +130,42 @@ func javdbOnly() map[string][]string {
 	return m
 }
 
-// Route returns the query order for kind.
+// allKinds is the stable list of routing kinds.
+var allKinds = []Kind{KindMovie, KindSeries, KindJAVCensored, KindJAVAmateur, KindJAVUncensored, KindFC2, KindJAVWestern}
+
+// AllKinds returns every routing kind in stable order.
+func AllKinds() []Kind { return append([]Kind(nil), allKinds...) }
+
+// Route returns the default query order for kind.
 func Route(kind Kind) []string { return routesByKind[kind] }
 
-// fieldOrder returns the settlement order for one field: the explicit
-// priority list, falling back to the route order.
-func fieldOrder(kind Kind, route []string, field string) []string {
-	if order, ok := priorityByKind[kind][field]; ok {
-		return order
+// DefaultPriority returns a copy of kind's default per-field settlement order.
+func DefaultPriority(kind Kind) map[string][]string {
+	out := map[string][]string{}
+	for f, order := range priorityByKind[kind] {
+		out[f] = append([]string(nil), order...)
 	}
-	return route
+	return out
+}
+
+// fieldOrder returns the settlement order for one field: the explicit
+// priority list first, then any route source the list did not mention (link
+// scrape sources are queried without being in the default priority table).
+func fieldOrder(kind Kind, route []string, field string) []string {
+	order, ok := priorityByKind[kind][field]
+	if !ok || len(order) == 0 {
+		return route
+	}
+	out := append([]string(nil), order...)
+	seen := map[string]bool{}
+	for _, src := range out {
+		seen[src] = true
+	}
+	for _, src := range route {
+		if !seen[src] {
+			out = append(out, src)
+			seen[src] = true
+		}
+	}
+	return out
 }

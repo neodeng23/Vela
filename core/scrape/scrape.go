@@ -36,6 +36,9 @@ var ErrNotFound = errors.New("scrape: not found")
 // budget (Policy.MaxRequests) without a conclusive answer.
 var ErrBudgetExceeded = errors.New("scrape: request budget exceeded")
 
+// ErrUnsupportedURL means a link scrape URL is not a JavDB or JavBus work page.
+var ErrUnsupportedURL = errors.New("scrape: unsupported link url")
+
 // RateLimitError is a source refusal that starts/extends that source's own
 // cooldown: HTTP 403 or an anti-bot page (refusal) or HTTP 429 (rate limit).
 type RateLimitError struct {
@@ -79,6 +82,7 @@ type Query struct {
 	Number string // JAV number (identity key; keeps the casing stored in DB)
 	Title  string
 	Year   int
+	URL    string // link scrape: the work page URL supplied by the user
 }
 
 // Actor is one cast / crew entry in a Draft.

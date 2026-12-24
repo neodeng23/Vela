@@ -17,6 +17,6 @@ SELECT * FROM job ORDER BY id DESC LIMIT ?;
 -- name: MarkJobsInterrupted :exec
 UPDATE job SET status = 'interrupted', finished_at = ? WHERE status IN ('queued', 'running');
 
--- name: HasRunningScanForLibrary :one
+-- name: HasRunningJobForLibrary :one
 SELECT COUNT(*) FROM job
-WHERE type = 'scan' AND library_id = ? AND status IN ('queued', 'running');
+WHERE type = ? AND library_id = ? AND status IN ('queued', 'running');

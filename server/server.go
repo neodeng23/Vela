@@ -12,6 +12,7 @@ import (
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/scrape"
+	"github.com/neodeng23/Vela/core/transcode"
 )
 
 // setting115Cookie is the setting key holding the persisted 115 cookie string.
@@ -51,7 +52,11 @@ type server struct {
 	scanMu sync.Mutex
 
 	dataDir string
+	port    int
 	scrape  *scrape.Service
+
+	transMu sync.Mutex
+	trans   *transcode.Manager
 
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
@@ -82,6 +87,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
 	mux.HandleFunc("GET /api/files/{id}/plan", s.handleMediaPlan)
 	mux.HandleFunc("GET /api/files/{id}/stream", s.handleMediaStream)
+	mux.HandleFunc("GET /api/files/{id}/hls/{name}", s.handleMediaHLS)
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
 	mux.HandleFunc("GET /api/scrape/sources", s.handleScrapeSources)
 	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
@@ -160,6 +166,8 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 
 	s := newServer(q, db)
 	s.dataDir = dataDir
+	s.port = port
+	cleanPlaybackCache(dataDir, 24*time.Hour)
 	if err := s.load115Cookie(ctx); err != nil {
 		slog.Warn("115 cookie not usable", "err", err)
 	}

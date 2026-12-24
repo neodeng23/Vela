@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,7 +22,10 @@ import (
 
 	"github.com/neodeng23/Vela/core/media"
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/transcode"
 )
+
+const hlsSegmentSeconds = 6.0
 
 // relayHTTPClient streams 115 CDN bodies: no overall Client.Timeout (a film
 // lasts hours; the request context cancels it), response headers bounded.
@@ -118,11 +124,53 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		MaxBitrate: maxBitrate,
 		MaxWidth:   maxWidth,
 	}
+	lib, libErr := s.q.GetLibrary(r.Context(), f.LibraryID)
+	if libErr != nil {
+		writeError(w, http.StatusInternalServerError, libErr.Error())
+		return
+	}
 	plan := media.Decide(mediaProfile(f), caps)
-	if plan.Protocol == "range" {
-		src := fmt.Sprintf("/api/files/%d/stream", f.ID)
-		plan.Src = src
-		plan.OriginalSrc = src
+	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
+	hlsSrc := func() string {
+		q := url.Values{}
+		if caps.MaxWidth > 0 {
+			q.Set("w", strconv.Itoa(caps.MaxWidth))
+		}
+		if caps.MaxBitrate > 0 {
+			q.Set("b", strconv.FormatInt(caps.MaxBitrate, 10))
+		}
+		u := fmt.Sprintf("/api/files/%d/hls/index.m3u8", f.ID)
+		if len(q) > 0 {
+			u += "?" + q.Encode()
+		}
+		return u
+	}
+	switch plan.Level {
+	case 1:
+		plan.Src = streamSrc
+		plan.OriginalSrc = streamSrc
+	case 2, 4:
+		ready, rerr := s.ensureRemux(f, lib)
+		if rerr != nil {
+			plan.Protocol = "hls"
+			plan.Src = hlsSrc()
+			plan.Processing = false
+			plan.Reason += "; remux unavailable: " + rerr.Error()
+		} else {
+			plan.Protocol = "range"
+			plan.Src = streamSrc + "?remux=1"
+			plan.Processing = !ready
+			if ready {
+				plan.Reason = "remuxed fMP4 cached"
+			} else {
+				plan.Reason += "; remux processing"
+			}
+		}
+	default:
+		// level 3 (rebuild-header) shares the transcode pipeline; level 5 too.
+		plan.Protocol = "hls"
+		plan.Src = hlsSrc()
+		plan.Processing = false
 	}
 	writeJSON(w, http.StatusOK, plan)
 }
@@ -150,6 +198,10 @@ func (s *server) handleMediaStream(w http.ResponseWriter, r *http.Request) {
 	lib, err := s.q.GetLibrary(r.Context(), f.LibraryID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if r.URL.Query().Get("remux") == "1" {
+		s.serveRemux(w, r, f)
 		return
 	}
 	switch lib.Source {
@@ -280,4 +332,249 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 			return
 		}
 	}
+}
+
+func (s *server) transcodeManager() *transcode.Manager {
+	s.transMu.Lock()
+	defer s.transMu.Unlock()
+	if s.trans == nil {
+		s.trans = transcode.NewManager("")
+	}
+	return s.trans
+}
+
+func (s *server) internalBase() string {
+	port := s.port
+	if port == 0 {
+		port = 7788
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+// mediaInput is what ffmpeg reads: the local file path, or our own relay
+// stream for 115 files (Range + direct-url self-heal + connection gate).
+func (s *server) mediaInput(f model.MediaFile, lib model.Library) string {
+	if lib.Source == "local" {
+		return filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
+	}
+	return fmt.Sprintf("%s/api/files/%d/stream", s.internalBase(), f.ID)
+}
+
+func (s *server) remuxPath(f model.MediaFile) string {
+	return filepath.Join(s.dataDir, "cache", "remux", fmt.Sprintf("f%d_%d.mp4", f.ID, f.SizeBytes))
+}
+
+// ensureRemux starts (once) the whole-file fMP4 remux and reports whether the
+// cached result is ready. Video is stream-copied; incompatible audio becomes AAC.
+func (s *server) ensureRemux(f model.MediaFile, lib model.Library) (bool, error) {
+	if s.dataDir == "" {
+		return false, errors.New("data dir unavailable")
+	}
+	target := s.remuxPath(f)
+	if st, err := os.Stat(target); err == nil && st.Size() > 0 {
+		return true, nil
+	}
+	input := s.mediaInput(f, lib)
+	m := s.transcodeManager()
+	key := fmt.Sprintf("remux:%d:%d", f.ID, f.SizeBytes)
+	done, err := m.Start(key, func() error {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		tmp := target + ".tmp"
+		ctx, cancel := context.WithTimeout(context.Background(), transcode.RemuxTimeout)
+		defer cancel()
+		if err := m.Exec(ctx, transcode.RemuxArgs(input, tmp, f.VideoCodec.String, f.AudioCodec.String)); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return os.Rename(tmp, target)
+	})
+	if err != nil {
+		m.Reset(key)
+		return false, err
+	}
+	return done, nil
+}
+
+func (s *server) serveRemux(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
+	if s.dataDir == "" {
+		writeError(w, http.StatusConflict, "remux not ready")
+		return
+	}
+	target := s.remuxPath(f)
+	file, err := os.Open(target)
+	if err != nil {
+		writeError(w, http.StatusConflict, "remux not ready")
+		return
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil || st.Size() == 0 {
+		writeError(w, http.StatusConflict, "remux not ready")
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp4")
+	http.ServeContent(w, r, filepath.Base(target), st.ModTime(), file)
+}
+
+// handleMediaHLS serves the VOD playlist and its on-demand 6-second segments.
+func (s *server) handleMediaHLS(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid file id")
+		return
+	}
+	f, err := s.q.GetMediaFile(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && f.Valid == 0) {
+		writeError(w, http.StatusNotFound, "media file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := r.PathValue("name")
+	if name == "index.m3u8" {
+		s.serveHLSPlaylist(w, r, f)
+		return
+	}
+	if strings.HasPrefix(name, "seg_") && strings.HasSuffix(name, ".ts") {
+		lib, lerr := s.q.GetLibrary(r.Context(), f.LibraryID)
+		if lerr != nil {
+			writeError(w, http.StatusInternalServerError, lerr.Error())
+			return
+		}
+		s.serveHLSSegment(w, r, f, lib, name)
+		return
+	}
+	writeError(w, http.StatusNotFound, "unknown hls resource")
+}
+
+func (s *server) serveHLSPlaylist(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
+	dur := f.DurationSec.Int64
+	if dur <= 0 {
+		writeError(w, http.StatusBadGateway, "media duration unknown")
+		return
+	}
+	suffix := ""
+	q := url.Values{}
+	for _, k := range []string{"w", "b"} {
+		if v := r.URL.Query().Get(k); v != "" {
+			q.Set(k, v)
+		}
+	}
+	if len(q) > 0 {
+		suffix = "?" + q.Encode()
+	}
+	count := int(math.Ceil(float64(dur) / hlsSegmentSeconds))
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n")
+	for i := 0; i < count; i++ {
+		segDur := hlsSegmentSeconds
+		if rem := float64(dur) - float64(i)*hlsSegmentSeconds; rem < segDur {
+			segDur = rem
+		}
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\nseg_%05d.ts%s\n", segDur, i, suffix)
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = io.WriteString(w, b.String())
+}
+
+func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model.MediaFile, lib model.Library, name string) {
+	var idx int
+	if _, err := fmt.Sscanf(name, "seg_%05d.ts", &idx); err != nil || idx < 0 {
+		writeError(w, http.StatusBadRequest, "invalid segment name")
+		return
+	}
+	durSec := float64(f.DurationSec.Int64)
+	if durSec <= 0 {
+		writeError(w, http.StatusBadGateway, "media duration unknown")
+		return
+	}
+	start := float64(idx) * hlsSegmentSeconds
+	if start >= durSec {
+		writeError(w, http.StatusNotFound, "segment out of range")
+		return
+	}
+	segDur := hlsSegmentSeconds
+	if start+segDur > durSec {
+		segDur = durSec - start
+	}
+	maxWidth, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	maxBitrate, _ := strconv.ParseInt(r.URL.Query().Get("b"), 10, 64)
+	if s.dataDir == "" {
+		writeError(w, http.StatusBadGateway, "data dir unavailable")
+		return
+	}
+	dir := filepath.Join(s.dataDir, "cache", "hls",
+		fmt.Sprintf("f%d_%d_w%d_b%d", f.ID, f.SizeBytes, maxWidth, maxBitrate))
+	target := filepath.Join(dir, name)
+	if st, err := os.Stat(target); err != nil || st.Size() == 0 {
+		input := s.mediaInput(f, lib)
+		m := s.transcodeManager()
+		key := "hls:" + target
+		err := m.Run(key, func() error {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			tmp := target + ".tmp"
+			ctx, cancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
+			defer cancel()
+			srcWidth := int(f.Width.Int64)
+			// Prefer VideoToolbox hardware H.264 (-allow_sw 0: no silent software fallback);
+			// fall back to libx264 when it is unavailable or fails.
+			if err := m.Exec(ctx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "h264_videotoolbox")); err != nil {
+				os.Remove(tmp)
+				if err2 := m.Exec(ctx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "libx264")); err2 != nil {
+					os.Remove(tmp)
+					return err2
+				}
+			}
+			return os.Rename(tmp, target)
+		})
+		if err != nil {
+			m.Reset(key)
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	http.ServeContent(w, r, name, st.ModTime(), file)
+}
+
+// cleanPlaybackCache removes remux/HLS cache entries older than maxAge at
+// server startup (cache lives under <dataDir>/cache; 24h expiry per plan).
+func cleanPlaybackCache(dataDir string, maxAge time.Duration) {
+	if dataDir == "" {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	root := filepath.Join(dataDir, "cache")
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr == nil && info.ModTime().Before(cutoff) {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
 }

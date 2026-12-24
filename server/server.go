@@ -41,8 +41,10 @@ type server struct {
 	q  *model.Queries
 	db *sql.DB
 
-	mu  sync.RWMutex
-	cli client115 // nil = no 115 cookie configured
+	mu        sync.RWMutex
+	cli       client115    // nil = no 115 cookie configured
+	play      *c115.Client // playback client: same cookie, no scan pacing
+	relayGate *keyedSemaphore
 
 	newQR func() qrProvider
 
@@ -61,6 +63,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 		db:         db,
 		newQR:      func() qrProvider { return c115.NewQRLogin() },
 		qrSessions: map[string]*qrSession{},
+		relayGate:  newKeyedSemaphore(2),
 	}
 }
 
@@ -77,6 +80,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
+	mux.HandleFunc("GET /api/files/{id}/plan", s.handleMediaPlan)
+	mux.HandleFunc("GET /api/files/{id}/stream", s.handleMediaStream)
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
 	mux.HandleFunc("GET /api/scrape/sources", s.handleScrapeSources)
 	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
@@ -98,8 +103,13 @@ func (s *server) load115Cookie(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	play, err := c115.New(raw, c115.WithoutLimiter())
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.cli = cli
+	s.play = play
 	s.mu.Unlock()
 	return nil
 }
@@ -110,14 +120,25 @@ func (s *server) save115Cookie(ctx context.Context, cookie string) error {
 	if err != nil {
 		return err
 	}
+	play, err := c115.New(cookie, c115.WithoutLimiter())
+	if err != nil {
+		return err
+	}
 	err = s.q.SetSetting(ctx, model.SetSettingParams{Key: setting115Cookie, Value: cookie, UpdatedAt: model.Now()})
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.cli = cli
+	s.play = play
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *server) playback115() *c115.Client {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.play
 }
 
 func (s *server) current115() client115 {

@@ -349,7 +349,8 @@ func TestMediaPlanAndStream(t *testing.T) {
 		t.Fatalf("plan body = %s", body)
 	}
 	rec = doRequest(h, http.MethodGet, base+"/plan?maxWidth=1280", "")
-	if !strings.Contains(rec.Body.String(), `"level":5`) || !strings.Contains(rec.Body.String(), `"protocol":"transcode"`) {
+	if !strings.Contains(rec.Body.String(), `"level":5`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) ||
+		!strings.Contains(rec.Body.String(), `/hls/index.m3u8?w=1280`) {
 		t.Fatalf("exceeded plan = %s", rec.Body.String())
 	}
 	if rec := doRequest(h, http.MethodGet, base+"/plan?maxBitrate=nope", ""); rec.Code != http.StatusBadRequest {
@@ -372,5 +373,56 @@ func TestMediaPlanAndStream(t *testing.T) {
 	}
 	if rec := doRequest(h, http.MethodGet, "/api/files/999999/stream", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing file stream = %d", rec.Code)
+	}
+}
+
+func TestMediaPlanRemuxAndHLSPlaylist(t *testing.T) {
+	s, db := newTestServer(t)
+	now := "2026-12-24T00:00:00Z"
+	libRes, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('local mv', 'movie', 'local', '/tmp', ?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := libRes.LastInsertId()
+	res, err := db.Exec(`INSERT INTO media_file (library_id, file_kind, size_bytes, relative_path, file_name, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, duration_sec, valid, created_at)
+	                     VALUES (?, 'video', 4000000000, 'dts.mkv', 'dts.mkv', 'matched', 'mkv', 'hevc', 'dts', 'yuv420p10le', 1920, 1080, 8000000, 13, 1, ?)`, libID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, _ := res.LastInsertId()
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	// HEVC 10-bit decodable + incompatible audio (DTS) -> level 2 remux; in the
+	// test server there is no data dir, so it falls back to HLS.
+	rec := doRequest(h, http.MethodGet, base+"/plan?decode=hevc,hevc10", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"level":2`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) {
+		t.Fatalf("level2 fallback plan = %d %s", rec.Code, rec.Body.String())
+	}
+	// without HEVC decoding -> level 5 HLS transcode
+	rec = doRequest(h, http.MethodGet, base+"/plan?decode=", "")
+	if !strings.Contains(rec.Body.String(), `"level":5`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) {
+		t.Fatalf("level5 plan = %s", rec.Body.String())
+	}
+
+	// playlist: 13s at 6s/segment => 3 segments, last 1.000s, query passed on
+	rec = doRequest(h, http.MethodGet, base+"/hls/index.m3u8?w=1280&b=4000000", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "#EXT-X-ENDLIST") {
+		t.Fatalf("playlist = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"#EXT-X-TARGETDURATION:6", "#EXTINF:6.000,\nseg_00000.ts?b=4000000&w=1280", "seg_00001.ts", "#EXTINF:1.000,\nseg_00002.ts"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("playlist missing %q:\n%s", want, body)
+		}
+	}
+	if rec := doRequest(h, http.MethodGet, base+"/hls/seg_00003.ts", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("out of range segment = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodGet, base+"/hls/nope", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown hls resource = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodGet, base+"/stream?remux=1", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("remux not ready = %d", rec.Code)
 	}
 }

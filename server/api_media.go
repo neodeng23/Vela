@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,34 @@ import (
 )
 
 const hlsSegmentSeconds = 6.0
+
+const (
+	// playbackCacheMaxBytes caps <dataDir>/cache (remux + HLS intermediates);
+	// oldest files are evicted when the cache grows past it.
+	playbackCacheMaxBytes = int64(20 << 30)
+	maxHLSSegmentWidth    = 4096
+	maxHLSSegmentBitrate  = int64(100_000_000)
+)
+
+func clampMaxWidth(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > maxHLSSegmentWidth {
+		return maxHLSSegmentWidth
+	}
+	return v
+}
+
+func clampMaxBitrate(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	if v > maxHLSSegmentBitrate {
+		return maxHLSSegmentBitrate
+	}
+	return v
+}
 
 // relayHTTPClient streams 115 CDN bodies: no overall Client.Timeout (a film
 // lasts hours; the request context cancels it), response headers bounded.
@@ -133,11 +162,11 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
 	hlsSrc := func() string {
 		q := url.Values{}
-		if caps.MaxWidth > 0 {
-			q.Set("w", strconv.Itoa(caps.MaxWidth))
+		if w := clampMaxWidth(caps.MaxWidth); w > 0 {
+			q.Set("w", strconv.Itoa(w))
 		}
-		if caps.MaxBitrate > 0 {
-			q.Set("b", strconv.FormatInt(caps.MaxBitrate, 10))
+		if b := clampMaxBitrate(caps.MaxBitrate); b > 0 {
+			q.Set("b", strconv.FormatInt(b, 10))
 		}
 		u := fmt.Sprintf("/api/files/%d/hls/index.m3u8", f.ID)
 		if len(q) > 0 {
@@ -388,7 +417,11 @@ func (s *server) ensureRemux(f model.MediaFile, lib model.Library) (bool, error)
 			os.Remove(tmp)
 			return err
 		}
-		return os.Rename(tmp, target)
+		if err := os.Rename(tmp, target); err != nil {
+			return err
+		}
+		prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
+		return nil
 	})
 	if err != nil {
 		m.Reset(key)
@@ -505,6 +538,8 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	}
 	maxWidth, _ := strconv.Atoi(r.URL.Query().Get("w"))
 	maxBitrate, _ := strconv.ParseInt(r.URL.Query().Get("b"), 10, 64)
+	maxWidth = clampMaxWidth(maxWidth)
+	maxBitrate = clampMaxBitrate(maxBitrate)
 	if s.dataDir == "" {
 		writeError(w, http.StatusBadGateway, "data dir unavailable")
 		return
@@ -521,19 +556,27 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 				return err
 			}
 			tmp := target + ".tmp"
-			ctx, cancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-			defer cancel()
 			srcWidth := int(f.Width.Int64)
-			// Prefer VideoToolbox hardware H.264 (-allow_sw 0: no silent software fallback);
-			// fall back to libx264 when it is unavailable or fails.
-			if err := m.Exec(ctx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "h264_videotoolbox")); err != nil {
+			// Prefer VideoToolbox hardware H.264 (-allow_sw 0: no silent software
+			// fallback); fall back to libx264 with a fresh timeout if it fails.
+			hwCtx, hwCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
+			hwErr := m.Exec(hwCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "h264_videotoolbox"))
+			hwCancel()
+			if hwErr != nil {
 				os.Remove(tmp)
-				if err2 := m.Exec(ctx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "libx264")); err2 != nil {
+				swCtx, swCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
+				swErr := m.Exec(swCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "libx264"))
+				swCancel()
+				if swErr != nil {
 					os.Remove(tmp)
-					return err2
+					return swErr
 				}
 			}
-			return os.Rename(tmp, target)
+			if err := os.Rename(tmp, target); err != nil {
+				return err
+			}
+			prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
+			return nil
 		})
 		if err != nil {
 			m.Reset(key)
@@ -577,4 +620,55 @@ func cleanPlaybackCache(dataDir string, maxAge time.Duration) {
 		}
 		return nil
 	})
+}
+
+var (
+	cachePruneMu   sync.Mutex
+	cachePruneSeen time.Time
+)
+
+// prunePlaybackCache enforces the cache size cap by deleting the oldest files
+// under <dataDir>/cache until the total is at or below maxBytes. It runs at
+// most once every 30 seconds to keep segment generation cheap.
+func prunePlaybackCache(dataDir string, maxBytes int64) {
+	if dataDir == "" || maxBytes <= 0 {
+		return
+	}
+	cachePruneMu.Lock()
+	defer cachePruneMu.Unlock()
+	if time.Since(cachePruneSeen) < 30*time.Second {
+		return
+	}
+	cachePruneSeen = time.Now()
+	type cachedFile struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var files []cachedFile
+	var total int64
+	_ = filepath.WalkDir(filepath.Join(dataDir, "cache"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		total += info.Size()
+		files = append(files, cachedFile{path: p, size: info.Size(), mod: info.ModTime()})
+		return nil
+	})
+	if total <= maxBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	for _, f := range files {
+		if total <= maxBytes {
+			break
+		}
+		if err := os.Remove(f.path); err == nil {
+			total -= f.size
+		}
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
@@ -618,5 +619,182 @@ func TestVRPagesAndWebServing(t *testing.T) {
 	}
 	if rec := doRequest(h, http.MethodGet, "/api/nope", ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Fatalf("api 404 = %d %.200s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakeFiles115 struct {
+	chains map[string]struct {
+		name      string
+		ancestors []c115.PathNode
+	}
+	movedFID string
+	movedTo  string
+}
+
+func (f *fakeFiles115) ListDir(ctx context.Context, cid string, offset, limit int) ([]c115.Entry, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeFiles115) Move(ctx context.Context, fids []string, parentCID string) error {
+	if len(fids) > 0 {
+		f.movedFID = fids[0]
+	}
+	f.movedTo = parentCID
+	return nil
+}
+func (f *fakeFiles115) Delete(ctx context.Context, fids []string, parentCID string) error { return nil }
+func (f *fakeFiles115) Rename(ctx context.Context, fid, newName string) error             { return nil }
+func (f *fakeFiles115) Mkdir(ctx context.Context, parentCID, name string) (string, error) {
+	return "newcid", nil
+}
+func (f *fakeFiles115) CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error) {
+	c, ok := f.chains[cid]
+	if !ok || c.name == "" {
+		return "", nil, errors.New("not found")
+	}
+	return c.name, c.ancestors, nil
+}
+
+func TestWriteOriginGuardAndPlaybackCORS(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+	send := func(method, path, origin, sfs string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		req.Host = "vela.local:7788"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if sfs != "" {
+			req.Header.Set("Sec-Fetch-Site", sfs)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	if rr := send(http.MethodPost, "/api/libraries/1/scan", "http://evil.example", "cross-site"); rr.Code != http.StatusForbidden {
+		t.Fatalf("cross-site origin = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := send(http.MethodDelete, "/api/files/1", "", "cross-site"); rr.Code != http.StatusForbidden {
+		t.Fatalf("cross-site sec-fetch-site = %d", rr.Code)
+	}
+	if rr := send(http.MethodPut, "/api/progress/1", "http://evil.example", ""); rr.Code != http.StatusForbidden {
+		t.Fatalf("evil origin without sfs = %d", rr.Code)
+	}
+	// curl / native clients (no Origin, no Sec-Fetch-Site) reach the handler (library missing -> 404).
+	if rr := send(http.MethodPost, "/api/libraries/1/scan", "", ""); rr.Code == http.StatusForbidden {
+		t.Fatalf("headerless write blocked: %d", rr.Code)
+	}
+	// same-origin browser write passes the guard.
+	if rr := send(http.MethodPost, "/api/libraries/1/scan", "http://vela.local:7788", "same-origin"); rr.Code == http.StatusForbidden {
+		t.Fatalf("same-origin write blocked: %d", rr.Code)
+	}
+	// reads are not guarded
+	if rr := send(http.MethodGet, "/api/libraries", "http://evil.example", "cross-site"); rr.Code != http.StatusOK {
+		t.Fatalf("cross-site read = %d", rr.Code)
+	}
+
+	opt := httptest.NewRequest(http.MethodOptions, "/api/files/1/plan", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, opt)
+	if rr.Code != http.StatusNoContent || rr.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(rr.Header().Get("Access-Control-Allow-Headers"), "Range") {
+		t.Fatalf("options preflight = %d %v", rr.Code, rr.Header())
+	}
+	rec := doRequest(h, http.MethodGet, "/api/files/1/plan", "")
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "Content-Range") {
+		t.Fatalf("plan cors headers = %v", rec.Header())
+	}
+}
+
+func TestMove115RelativePath(t *testing.T) {
+	s, db := newTestServer(t)
+	s.fs = &fakeFiles115{chains: map[string]struct {
+		name      string
+		ancestors []c115.PathNode
+	}{
+		"libcid": {name: "J", ancestors: []c115.PathNode{{ID: "0", Name: "115Root"}}},
+		"subcid": {name: "动作", ancestors: []c115.PathNode{{ID: "0", Name: "115Root"}, {ID: "libcid", Name: "J"}}},
+		"deep":   {name: "2025", ancestors: []c115.PathNode{{ID: "0", Name: "115Root"}, {ID: "libcid", Name: "J"}, {ID: "subcid", Name: "动作"}}},
+	}}
+	now := "2026-12-24T00:00:00Z"
+	libRes, err := db.Exec(`INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J', 'jav', '115', 'libcid', ?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := libRes.LastInsertId()
+	wRes, _ := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'X', 'SSIS-589', ?, ?)`, now, now)
+	workID, _ := wRes.LastInsertId()
+	fRes, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, cid, pickcode, parent_cid, size_bytes, relative_path, file_name, match_status, valid, created_at)
+	                      VALUES (?, ?, 'video', 'fid1', 'pc1', 'oldcid', 100, 'old/x.mp4', 'x.mp4', 'matched', 1, ?)`, libID, workID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, _ := fRes.LastInsertId()
+	h := s.routes()
+
+	rec := doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/move", `{"target_cid":"subcid"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"relative_path":"动作/x.mp4"`) {
+		t.Fatalf("move to subcid = %d %s", rec.Code, rec.Body.String())
+	}
+	fake := s.fs.(*fakeFiles115)
+	if fake.movedFID != "fid1" || fake.movedTo != "subcid" {
+		t.Fatalf("move call = %q -> %q", fake.movedFID, fake.movedTo)
+	}
+	var rel, parent string
+	if err := db.QueryRow(`SELECT relative_path, parent_cid FROM media_file WHERE id = ?`, fid).Scan(&rel, &parent); err != nil {
+		t.Fatal(err)
+	}
+	if rel != "动作/x.mp4" || parent != "subcid" {
+		t.Fatalf("db after move = %q %q", rel, parent)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/move", `{"target_cid":"deep"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"relative_path":"动作/2025/x.mp4"`) {
+		t.Fatalf("move to deep = %d %s", rec.Code, rec.Body.String())
+	}
+	// moving to the library root (empty target cid uses root_cid) -> bare file name
+	rec = doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/move", `{}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"relative_path":"x.mp4"`) || fake.movedTo != "libcid" {
+		t.Fatalf("move to root = %d %s (%q)", rec.Code, rec.Body.String(), fake.movedTo)
+	}
+	// unknown chain falls back to the bare file name
+	rec = doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fid, 10)+"/move", `{"target_cid":"weird"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"relative_path":"x.mp4"`) {
+		t.Fatalf("unknown chain = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlaybackCachePruneAndClamps(t *testing.T) {
+	if clampMaxWidth(-1) != 0 || clampMaxWidth(99999) != maxHLSSegmentWidth {
+		t.Fatalf("width clamp")
+	}
+	if clampMaxBitrate(-5) != 0 || clampMaxBitrate(1<<40) != maxHLSSegmentBitrate {
+		t.Fatalf("bitrate clamp")
+	}
+	dir := t.TempDir()
+	remux := filepath.Join(dir, "cache", "remux")
+	if err := os.MkdirAll(remux, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, size int, age time.Duration) {
+		p := filepath.Join(remux, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tm := time.Now().Add(-age)
+		_ = os.Chtimes(p, tm, tm)
+	}
+	mk("old.bin", 100, 3*time.Hour)
+	mk("mid.bin", 100, 2*time.Hour)
+	mk("new.bin", 100, time.Hour)
+	cachePruneMu.Lock()
+	cachePruneSeen = time.Time{}
+	cachePruneMu.Unlock()
+	prunePlaybackCache(dir, 150)
+	if _, err := os.Stat(filepath.Join(remux, "old.bin")); !os.IsNotExist(err) {
+		t.Fatalf("oldest cache file not evicted")
+	}
+	if _, err := os.Stat(filepath.Join(remux, "mid.bin")); !os.IsNotExist(err) {
+		t.Fatalf("second oldest cache file not evicted")
+	}
+	if _, err := os.Stat(filepath.Join(remux, "new.bin")); err != nil {
+		t.Fatalf("newest cache file was removed: %v", err)
 	}
 }

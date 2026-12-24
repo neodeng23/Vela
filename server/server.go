@@ -32,6 +32,7 @@ type files115 interface {
 	Delete(ctx context.Context, fids []string, parentCID string) error
 	Rename(ctx context.Context, fid, newName string) error
 	Mkdir(ctx context.Context, parentCID, name string) (string, error)
+	CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error)
 }
 
 // qrProvider is the QR login flow the HTTP handlers drive.
@@ -100,15 +101,18 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/continue", s.handleContinueWatching)
 	mux.HandleFunc("PUT /api/progress/{workId}", s.handlePutProgress)
 	mux.HandleFunc("GET /image/{id}", s.handleImage)
-	mux.HandleFunc("GET /api/files/{id}/plan", s.handleMediaPlan)
+	mux.HandleFunc("GET /api/files/{id}/plan", withPlaybackCORS(s.handleMediaPlan))
+	mux.HandleFunc("OPTIONS /api/files/{id}/plan", withPlaybackCORS(s.handleMediaPlan))
 	mux.HandleFunc("POST /api/files/{id}/rename", s.handleFileRename)
 	mux.HandleFunc("POST /api/files/{id}/move", s.handleFileMove)
 	mux.HandleFunc("DELETE /api/files/{id}", s.handleFileDelete)
 	mux.HandleFunc("GET /api/115/browse", s.handle115Browse)
 	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
 	mux.HandleFunc("POST /api/folders", s.handleCreateFolder)
-	mux.HandleFunc("GET /api/files/{id}/stream", s.handleMediaStream)
-	mux.HandleFunc("GET /api/files/{id}/hls/{name}", s.handleMediaHLS)
+	mux.HandleFunc("GET /api/files/{id}/stream", withPlaybackCORS(s.handleMediaStream))
+	mux.HandleFunc("OPTIONS /api/files/{id}/stream", withPlaybackCORS(s.handleMediaStream))
+	mux.HandleFunc("GET /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
+	mux.HandleFunc("OPTIONS /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
 	mux.HandleFunc("GET /api/scrape/sources", s.handleScrapeSources)
 	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
@@ -119,7 +123,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tls/info", s.handleTLSConfig)
 	mux.HandleFunc("GET /api/tls/ca.crt", s.handleTLSConfig)
 	mux.HandleFunc("/", s.handleWeb)
-	return logRequests(mux)
+	return logRequests(guardWrites(mux))
 }
 
 // load115Cookie loads the persisted cookie (if any) and creates the client.

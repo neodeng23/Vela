@@ -27,7 +27,7 @@ type C115 interface {
 	WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error
 	CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error)
 	DirectURLs(ctx context.Context, pickcodes []string) (map[string]c115.DirectURL, error)
-	NewSmallRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error)
+	NewRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error)
 }
 
 // Scanner runs one library scan at a time against a DB.
@@ -495,7 +495,7 @@ func (s *Scanner) probeFile(ctx context.Context, lib model.Library, sf *snapFile
 		if sf.Pickcode == "" {
 			return nil, "no pickcode"
 		}
-		r, err := s.C115.NewSmallRangeReader(ctx, sf.Pickcode)
+		r, err := s.C115.NewRangeReader(ctx, sf.Pickcode)
 		if err != nil {
 			return nil, errMsg(err)
 		}
@@ -665,7 +665,12 @@ func (s *Scanner) processVideo(ctx context.Context, st *scanState, sf *snapFile,
 func (s *Scanner) reprobeRow(ctx context.Context, st *scanState, sf *snapFile, row model.ListMediaFilesByLibraryRow) error {
 	prof, probeErr := s.probeFile(ctx, st.lib, sf)
 	st.countProbe(prof, probeErr)
-	return s.writeProbe(ctx, row.ID, prof, probeErr)
+	if err := s.writeProbe(ctx, row.ID, prof, probeErr); err != nil {
+		return err
+	}
+	st.processed++
+	st.setProgress("probe_retry")
+	return nil
 }
 
 func (s *Scanner) writeProbe(ctx context.Context, id int64, prof *probe.Profile, probeErr string) error {

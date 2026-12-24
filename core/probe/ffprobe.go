@@ -58,6 +58,13 @@ func runFFprobe(ctx context.Context, path string) (*Profile, error) {
 		p.Bitrate = b
 	}
 	for _, s := range doc.Streams {
+		// media_stream only holds video/audio/subtitle; ffprobe also reports
+		// data / attachment tracks which have no home in the schema.
+		switch s.CodecType {
+		case "video", "audio", "subtitle":
+		default:
+			continue
+		}
 		st := Stream{
 			Index:    s.Index,
 			Kind:     s.CodecType,

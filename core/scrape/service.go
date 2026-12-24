@@ -29,8 +29,8 @@ type Service struct {
 	sources map[string]Source
 }
 
-// NewService wires the step-5 sources (TMDB, JavDB, DMM); each source brings
-// its own Policy, HTTP client and host slots.
+// NewService wires the scrape sources; each source brings its own Policy,
+// HTTP client and host slots.
 func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	keyFn := func(ctx context.Context) string {
 		if v, err := q.GetSetting(ctx, "tmdb.api_key"); err == nil && v != "" {
@@ -42,6 +42,7 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	s.sources = map[string]Source{}
 	for _, sc := range []Source{
 		NewTMDB(keyFn, dataDir),
+		NewR18Dev(dataDir),
 		NewJavDB(dataDir),
 		NewDMM(dataDir),
 	} {

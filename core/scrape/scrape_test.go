@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neodeng23/Vela/core/model"
 )
@@ -90,7 +92,11 @@ func TestJavDBSearchAndFetch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	j := &JavDB{HTTP: srv.Client(), Base: srv.URL}
+	j := NewJavDB(t.TempDir())
+	j.HTTP = srv.Client()
+	j.Base = srv.URL
+	j.slot = NewSlot("", "javdb-test", 0)
+	j.searchSlot = NewSlot("", "javdb-search-test", 0)
 	cands, err := j.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "SSIS-589"})
 	if err != nil || len(cands) != 1 || cands[0].ID != "9DGB5X" {
 		t.Fatalf("search: %+v %v (hits %v)", cands, err, hits)
@@ -176,7 +182,10 @@ func TestDMMSearchAndFetch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	d := &DMM{HTTP: srv.Client(), Base: srv.URL}
+	d := NewDMM(t.TempDir())
+	d.HTTP = srv.Client()
+	d.Base = srv.URL
+	d.slot = NewSlot("", "dmm-test", 0)
 	cands, err := d.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "SSIS-589"})
 	if err != nil || len(cands) != 1 || cands[0].ID != "ssis00589" {
 		t.Fatalf("search: %+v %v", cands, err)
@@ -254,9 +263,11 @@ func TestTMDBSearchAndFetch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	tm := &TMDB{HTTP: srv.Client(), Key: func(context.Context) string { return "testkey" }}
+	tm := NewTMDB(func(context.Context) string { return "testkey" }, t.TempDir())
+	tm.HTTP = srv.Client()
 	tm.baseURL = srv.URL
 	tm.imgBase = "https://image.tmdb.org/t/p/original"
+	tm.slot = NewSlot("", "tmdb-test", 0)
 	cands, err := tm.Search(context.Background(), Query{Kind: KindMovie, Title: "搏击俱乐部", Year: 1999})
 	if err != nil || len(cands) != 1 || cands[0].ID != "movie:550" {
 		t.Fatalf("search: %+v %v", cands, err)
@@ -296,16 +307,29 @@ func TestTMDBSearchAndFetch(t *testing.T) {
 
 type fakeScraper struct {
 	name    string
+	policy  Policy
 	draft   *Draft
+	err     error
+	search  func(ctx context.Context, q Query) ([]Candidate, error)
 	fetched int
 }
 
-func (f *fakeScraper) Name() string { return f.name }
+func (f *fakeScraper) Name() string   { return f.name }
+func (f *fakeScraper) Policy() Policy { return f.policy }
 func (f *fakeScraper) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if f.search != nil {
+		return f.search(ctx, q)
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
 	return []Candidate{{Source: f.name, ID: "id1", Title: q.Title}}, nil
 }
 func (f *fakeScraper) Fetch(ctx context.Context, c Candidate) (*Draft, error) {
 	f.fetched++
+	if f.err != nil {
+		return nil, f.err
+	}
 	return f.draft, nil
 }
 
@@ -428,5 +452,256 @@ func TestServiceScrapeSkipsWesternKind(t *testing.T) {
 	out, err := svc.Scrape(ctx, id)
 	if err != nil || out.Status != "skipped" {
 		t.Fatalf("western scrape = %+v %v", out, err)
+	}
+}
+
+func mustCooldown(t *testing.T, q *model.Queries, ctx context.Context, source string, wantStrikes int64, want time.Duration, now time.Time) {
+	t.Helper()
+	cd, err := q.GetSourceCooldown(ctx, source)
+	if err != nil {
+		t.Fatalf("cooldown %s: %v", source, err)
+	}
+	if cd.Strikes != wantStrikes {
+		t.Fatalf("%s strikes = %d, want %d", source, cd.Strikes, wantStrikes)
+	}
+	until, err := time.Parse(time.RFC3339, cd.Until)
+	if err != nil {
+		t.Fatalf("until %q: %v", cd.Until, err)
+	}
+	if got := until.Sub(now); got != want {
+		t.Fatalf("%s pause = %v, want %v", source, got, want)
+	}
+}
+
+func TestNoteRefusalFollowsPolicy(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := NewService(q, db, dir)
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return now }
+	ctx := context.Background()
+
+	refuse := func() {
+		svc.noteRefusal(ctx, "javdb", javdbPolicy, &RateLimitError{Status: http.StatusForbidden, Reason: "javdb HTTP 403"})
+	}
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 1, 15*time.Minute, now)
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 2, 30*time.Minute, now)
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 3, time.Hour, now)
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 4, 2*time.Hour, now)
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 5, 4*time.Hour, now)
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 6, 6*time.Hour, now) // 8h clamped to the 6h cap
+	refuse()
+	mustCooldown(t, q, ctx, "javdb", 7, 6*time.Hour, now)
+
+	// 429 with Retry-After honours it and does not add a strike.
+	svc.noteRefusal(ctx, "javdb", javdbPolicy, &RateLimitError{Status: http.StatusTooManyRequests, RetryAfter: 45 * time.Second, Reason: "javdb HTTP 429"})
+	mustCooldown(t, q, ctx, "javdb", 7, 45*time.Second, now)
+	// 429 without Retry-After uses the policy's RateLimitPause.
+	svc.noteRefusal(ctx, "javdb", javdbPolicy, &RateLimitError{Status: http.StatusTooManyRequests, Reason: "javdb HTTP 429"})
+	mustCooldown(t, q, ctx, "javdb", 7, 15*time.Minute, now)
+
+	// A fresh source starts at its own first pause / cap.
+	svc.noteRefusal(ctx, "tmdb", tmdbPolicy, &RateLimitError{Status: http.StatusForbidden, Reason: "tmdb HTTP 403"})
+	mustCooldown(t, q, ctx, "tmdb", 1, time.Minute, now)
+	svc.noteRefusal(ctx, "tmdb", tmdbPolicy, &RateLimitError{Status: http.StatusForbidden, Reason: "tmdb HTTP 403"})
+	mustCooldown(t, q, ctx, "tmdb", 2, 2*time.Minute, now)
+
+	// A successful request clears the count; the next refusal starts over.
+	svc.clearCooldown(ctx, "tmdb")
+	if _, err := q.GetSourceCooldown(ctx, "tmdb"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("after clear: %v", err)
+	}
+	svc.noteRefusal(ctx, "tmdb", tmdbPolicy, &RateLimitError{Status: http.StatusForbidden, Reason: "tmdb HTTP 403"})
+	mustCooldown(t, q, ctx, "tmdb", 1, time.Minute, now)
+}
+
+func findSource(t *testing.T, out *Result, name string) SourceResult {
+	t.Helper()
+	for _, s := range out.Sources {
+		if s.Source == name {
+			return s
+		}
+	}
+	t.Fatalf("source %s missing in %+v", name, out.Sources)
+	return SourceResult{}
+}
+
+func TestServiceCooldownSkipsSource(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := NewService(q, db, dir)
+	cur := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return cur }
+	ctx := context.Background()
+	res, err := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'SSN-001', 'SSN-001', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+
+	svc.SetSource(&fakeScraper{name: "dmm", search: func(ctx context.Context, q Query) ([]Candidate, error) { return nil, nil }})
+	javSearch := 0
+	svc.SetSource(&fakeScraper{name: "javdb", policy: javdbPolicy, search: func(ctx context.Context, q Query) ([]Candidate, error) {
+		javSearch++
+		return nil, &RateLimitError{Status: http.StatusForbidden, Reason: "javdb HTTP 403"}
+	}})
+
+	out, err := svc.Scrape(ctx, id)
+	if err != nil {
+		t.Fatalf("scrape: %v", err)
+	}
+	if s := findSource(t, out, "javdb"); s.Status != "error" || !strings.Contains(s.Error, "403") {
+		t.Fatalf("javdb result = %+v", s)
+	}
+	if s := findSource(t, out, "dmm"); s.Status != "not_found" {
+		t.Fatalf("dmm result = %+v", s)
+	}
+	cd, err := q.GetSourceCooldown(ctx, "javdb")
+	if err != nil || cd.Strikes != 1 || cd.Until != cur.Add(15*time.Minute).Format(time.RFC3339) {
+		t.Fatalf("cooldown = %+v %v", cd, err)
+	}
+
+	// Inside the cooldown the source is skipped without any request.
+	cur = cur.Add(time.Minute)
+	out, err = svc.Scrape(ctx, id)
+	if err != nil {
+		t.Fatalf("scrape 2: %v", err)
+	}
+	if s := findSource(t, out, "javdb"); s.Status != "skipped" || !strings.Contains(s.Error, "cooldown until") {
+		t.Fatalf("javdb result 2 = %+v", s)
+	}
+	if javSearch != 1 {
+		t.Fatalf("javdb searched %d times during cooldown", javSearch)
+	}
+
+	// Once the cooldown has passed a successful source clears it.
+	cur = cur.Add(20 * time.Minute)
+	svc.SetSource(&fakeScraper{name: "javdb", policy: javdbPolicy, draft: &Draft{Source: "javdb", Title: "SSN-001"}})
+	out, err = svc.Scrape(ctx, id)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("scrape 3: %+v %v", out, err)
+	}
+	if _, err := q.GetSourceCooldown(ctx, "javdb"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("cooldown after success: %v", err)
+	}
+}
+
+func TestRequestBudget(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := NewService(q, db, dir)
+	ctx := context.Background()
+	res, err := db.Exec(`INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie', '预算片', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+
+	spendTwo := func(ctx context.Context, q Query) ([]Candidate, error) {
+		if err := spendRequest(ctx); err != nil {
+			return nil, err
+		}
+		if err := spendRequest(ctx); err != nil {
+			return nil, err
+		}
+		return []Candidate{{Source: "tmdb", ID: "movie:1", Title: q.Title}}, nil
+	}
+	svc.SetSource(&fakeScraper{name: "tmdb", policy: Policy{MaxRequests: 1}, search: spendTwo,
+		draft: &Draft{Source: "tmdb", Title: "预算片", ReleaseDate: "2020-01-01"}})
+	out, err := svc.Scrape(ctx, id)
+	if err != nil {
+		t.Fatalf("scrape: %v", err)
+	}
+	if s := findSource(t, out, "tmdb"); s.Status != "error" || !strings.Contains(s.Error, "budget exceeded") {
+		t.Fatalf("budget result = %+v", s)
+	}
+	if w, _ := q.GetWork(ctx, id); w.Title != "预算片" {
+		t.Fatalf("work written under exceeded budget: %q", w.Title)
+	}
+
+	svc.SetSource(&fakeScraper{name: "tmdb", policy: Policy{MaxRequests: 2}, search: spendTwo,
+		draft: &Draft{Source: "tmdb", Title: "已刮到", ReleaseDate: "2020-01-01"}})
+	out, err = svc.Scrape(ctx, id)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("within budget: %+v %v", out, err)
+	}
+	if w, _ := q.GetWork(ctx, id); w.Title != "已刮到" {
+		t.Fatalf("title = %q", w.Title)
+	}
+}
+
+func TestSlotSharedThroughDataDir(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	a := NewSlot(dir, "host.test", 150*time.Millisecond)
+	b := NewSlot(dir, "host.test", 150*time.Millisecond)
+	start := time.Now()
+	if err := a.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := time.Since(start)
+	if first > 100*time.Millisecond {
+		t.Fatalf("first reservation waited %v", first)
+	}
+	if err := b.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 120*time.Millisecond {
+		t.Fatalf("shared slot not enforced across instances: %v", elapsed)
+	}
+
+	c := NewSlot(dir, "cancel.test", 5*time.Second)
+	if err := c.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Millisecond)
+	defer cancel()
+	if err := c.Wait(cctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want deadline exceeded, got %v", err)
+	}
+}
+
+func TestJavDBSourceRefusalAndRetryAfter(t *testing.T) {
+	mode := http.StatusForbidden
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "45")
+		}
+		w.WriteHeader(mode)
+	}))
+	defer srv.Close()
+	j := NewJavDB(t.TempDir())
+	j.HTTP = srv.Client()
+	j.Base = srv.URL
+	j.slot = NewSlot("", "jb-refusal", 0)
+	j.searchSlot = NewSlot("", "jb-refusal-search", 0)
+
+	_, err := j.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "SSN-001"})
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.Status != 403 || rl.RetryAfter != 0 {
+		t.Fatalf("403 error = %v", err)
+	}
+	mode = http.StatusTooManyRequests
+	_, err = j.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "SSN-001"})
+	if !errors.As(err, &rl) || rl.Status != 429 || rl.RetryAfter != 45*time.Second {
+		t.Fatalf("429 error = %v", err)
 	}
 }

@@ -10,17 +10,46 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
+// javdbPolicy is javdb.com's own pacing, following what Peach measured:
+// 3s between pages on javdb.com, searches are counted harder (12s between
+// searches), a 403 / anti-bot refusal cools down from 15 minutes doubling up
+// to 6 hours, a 429 pauses 15 minutes (or Retry-After), and one work gets
+// 4 requests (search + detail + slack).
+var javdbPolicy = Policy{
+	HostInterval:   3 * time.Second,
+	SearchInterval: 12 * time.Second,
+	RefusePause:    15 * time.Minute,
+	RefuseCap:      6 * time.Hour,
+	RateLimitPause: 15 * time.Minute,
+	MaxRequests:    4,
+}
+
 // JavDB scrapes javdb.com's server-rendered pages (search + detail), no
-// cookie needed. host is rate-limited hard (03-sakuramedia/Peach ADR notes:
-// 403 means a long block), so the Service cooldown sits in front of it.
+// cookie needed. host is rate-limited hard (Peach ADR notes: 403 means a 3–7
+// day block counted per exit IP), so the source cools down through its policy.
 type JavDB struct {
-	HTTP *http.Client
-	Base string // default https://javdb.com
+	HTTP       *http.Client
+	Base       string // default https://javdb.com
+	slot       *Slot  // javdb.com page cadence
+	searchSlot *Slot  // extra cadence for search pages only
+}
+
+// NewJavDB builds the JavDB source; its slots are shared through dataDir so
+// the server and CLI keep one cadence on javdb.com.
+func NewJavDB(dataDir string) *JavDB {
+	return &JavDB{
+		HTTP:       newSourceHTTPClient(),
+		slot:       NewSlot(dataDir, "javdb.com", javdbPolicy.HostInterval),
+		searchSlot: NewSlot(dataDir, "javdb.com-search", javdbPolicy.SearchInterval),
+	}
 }
 
 func (j *JavDB) Name() string { return "javdb" }
+
+func (j *JavDB) Policy() Policy { return javdbPolicy }
 
 func (j *JavDB) base() string {
 	if j.Base != "" {
@@ -29,7 +58,7 @@ func (j *JavDB) base() string {
 	return "https://javdb.com"
 }
 
-func (j *JavDB) get(ctx context.Context, path string) (string, error) {
+func (j *JavDB) get(ctx context.Context, path string, search bool) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, j.base()+path, nil)
 	if err != nil {
 		return "", err
@@ -37,6 +66,17 @@ func (j *JavDB) get(ctx context.Context, path string) (string, error) {
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if err := spendRequest(ctx); err != nil {
+		return "", err
+	}
+	if search {
+		if err := j.searchSlot.Wait(ctx); err != nil {
+			return "", err
+		}
+	}
+	if err := j.slot.Wait(ctx); err != nil {
+		return "", err
+	}
 	resp, err := j.HTTP.Do(req)
 	if err != nil {
 		return "", err
@@ -47,17 +87,21 @@ func (j *JavDB) get(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	text := string(body)
-	if resp.StatusCode == http.StatusNotFound {
+	switch resp.StatusCode {
+	case http.StatusNotFound:
 		return "", ErrNotFound
-	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return "", fmt.Errorf("%w: javdb HTTP %d", ErrRateLimited, resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return "", &RateLimitError{
+			Status:     resp.StatusCode,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			Reason:     fmt.Sprintf("javdb HTTP %d", resp.StatusCode),
+		}
+	case http.StatusOK:
+	default:
 		return "", fmt.Errorf("javdb HTTP %d", resp.StatusCode)
 	}
 	if strings.Contains(text, "Just a moment") || strings.Contains(text, "cf-challenge") {
-		return "", fmt.Errorf("%w: javdb anti-bot page", ErrRateLimited)
+		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb anti-bot page"}
 	}
 	return text, nil
 }
@@ -124,7 +168,7 @@ func (j *JavDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
 	if strings.TrimSpace(q.Number) == "" {
 		return nil, nil
 	}
-	page, err := j.get(ctx, "/search?"+url.Values{"q": {q.Number}, "f": {"all"}}.Encode())
+	page, err := j.get(ctx, "/search?"+url.Values{"q": {q.Number}, "f": {"all"}}.Encode(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +185,7 @@ func (j *JavDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
 }
 
 func (j *JavDB) Fetch(ctx context.Context, c Candidate) (*Draft, error) {
-	page, err := j.get(ctx, "/v/"+url.PathEscape(c.ID))
+	page, err := j.get(ctx, "/v/"+url.PathEscape(c.ID), false)
 	if err != nil {
 		return nil, err
 	}

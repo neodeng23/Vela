@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,18 @@ import (
 	"time"
 )
 
+// dmmPolicy is DMM's own pacing: 2s between GraphQL requests (Peach's
+// default for DMM), a refusal cools down from 15 minutes doubling to 24
+// hours, a 429 pauses 15 minutes (or Retry-After), and one work gets 6
+// requests (guessed cid, search fallback, and a couple of detail checks).
+var dmmPolicy = Policy{
+	HostInterval:   2 * time.Second,
+	RefusePause:    15 * time.Minute,
+	RefuseCap:      24 * time.Hour,
+	RateLimitPause: 15 * time.Minute,
+	MaxRequests:    6,
+}
+
 // DMM queries the public FANZA/video GraphQL endpoint
 // (api.video.dmm.co.jp/graphql). Protocol facts (endpoint, query fields,
 // cid layout, search fallback) follow Peach's dmm-graphql source notes; no
@@ -22,12 +35,24 @@ import (
 type DMM struct {
 	HTTP *http.Client
 	Base string
+	slot *Slot
 
 	mu    sync.Mutex
 	cache map[string]*dmmContent
 }
 
+// NewDMM builds the DMM source; each instance owns its HTTP client and host
+// slot (shared through dataDir across processes).
+func NewDMM(dataDir string) *DMM {
+	return &DMM{
+		HTTP: newSourceHTTPClient(),
+		slot: NewSlot(dataDir, "api.video.dmm.co.jp", dmmPolicy.HostInterval),
+	}
+}
+
 func (d *DMM) Name() string { return "dmm" }
+
+func (d *DMM) Policy() Policy { return dmmPolicy }
 
 func (d *DMM) base() string {
 	if d.Base != "" {
@@ -156,15 +181,26 @@ func (d *DMM) graphql(ctx context.Context, query string, vars map[string]any) (m
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if err := spendRequest(ctx); err != nil {
+		return nil, err
+	}
+	if err := d.slot.Wait(ctx); err != nil {
+		return nil, err
+	}
 	resp, err := d.HTTP.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return nil, fmt.Errorf("%w: dmm HTTP %d", ErrRateLimited, resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return nil, &RateLimitError{
+			Status:     resp.StatusCode,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			Reason:     fmt.Sprintf("dmm HTTP %d", resp.StatusCode),
+		}
+	case http.StatusOK:
+	default:
 		return nil, fmt.Errorf("dmm HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -290,7 +326,7 @@ func (d *DMM) Search(ctx context.Context, q Query) ([]Candidate, error) {
 }
 
 func isNotFound(err error) bool {
-	return err == ErrNotFound || (err != nil && strings.Contains(err.Error(), ErrNotFound.Error()))
+	return errors.Is(err, ErrNotFound)
 }
 
 func (d *DMM) Fetch(ctx context.Context, c Candidate) (*Draft, error) {

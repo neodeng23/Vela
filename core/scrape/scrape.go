@@ -1,12 +1,16 @@
-// Package scrape implements Vela's metadata scraping pipeline: a small source
-// framework (route order + per-field settlement priority + source cooldown)
-// and the first sources — TMDB (movies / series), JavDB and DMM (JAV).
+// Package scrape implements Vela's metadata scraping pipeline: per-source
+// sources (each with its own pacing, cooldown policy and request budget), a
+// route order per kind, per-field settlement priority, and persistence.
 package scrape
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -27,9 +31,46 @@ const (
 // ErrNotFound means the source does not know this work.
 var ErrNotFound = errors.New("scrape: not found")
 
-// ErrRateLimited means the source answered with 403/429 or an anti-bot page;
-// the source cools down (2^strikes minutes, capped at 24h).
-var ErrRateLimited = errors.New("scrape: rate limited")
+// ErrBudgetExceeded means one work's query has spent the source's request
+// budget (Policy.MaxRequests) without a conclusive answer.
+var ErrBudgetExceeded = errors.New("scrape: request budget exceeded")
+
+// RateLimitError is a source refusal that starts/extends that source's own
+// cooldown: HTTP 403 or an anti-bot page (refusal) or HTTP 429 (rate limit).
+type RateLimitError struct {
+	Status     int           // HTTP status; an anti-bot page served with 200 is recorded as 403
+	RetryAfter time.Duration // server's Retry-After when it sent one
+	Reason     string
+}
+
+func (e *RateLimitError) Error() string {
+	if e.RetryAfter > 0 {
+		return fmt.Sprintf("%s (retry after %s)", e.Reason, e.RetryAfter)
+	}
+	return e.Reason
+}
+
+// Policy is one source's own politeness rules. Every source declares its own
+// Policy; the framework holds no per-source pacing or cooldown table.
+type Policy struct {
+	// HostInterval is the minimum gap between two requests to the source's
+	// host (shared across goroutines and processes through a slot).
+	HostInterval time.Duration
+	// SearchInterval, when > 0, is a second minimum gap for search requests
+	// only (some sites count searches harder than detail pages).
+	SearchInterval time.Duration
+	// RefusePause is the first cooldown after a refusal (403 / anti-bot
+	// page); every consecutive refusal doubles it up to RefuseCap. A
+	// successful request resets the count.
+	RefusePause time.Duration
+	RefuseCap   time.Duration
+	// RateLimitPause is the cooldown for HTTP 429 when the response carries
+	// no Retry-After.
+	RateLimitPause time.Duration
+	// MaxRequests is the budget of HTTP requests one query (one work's
+	// Search + Fetch) may spend on this source.
+	MaxRequests int
+}
 
 // Query is the lookup key derived from a work.
 type Query struct {
@@ -101,11 +142,70 @@ type Candidate struct {
 	Year   int
 }
 
-// Scraper is one metadata source.
-type Scraper interface {
+// Source is one metadata source. Each source governs its own transport:
+// host pacing (its own slots), refusal/429 classification into
+// *RateLimitError, and budget spending via spendRequest.
+type Source interface {
 	Name() string
+	Policy() Policy
 	Search(ctx context.Context, q Query) ([]Candidate, error)
 	Fetch(ctx context.Context, c Candidate) (*Draft, error)
+}
+
+// ---- request budget ---------------------------------------------------------
+
+type budgetKey struct{}
+
+type queryBudget struct {
+	max  int
+	used int
+}
+
+// withRequestBudget bounds the HTTP requests one query (a work's Search +
+// Fetch on one source) may spend.
+func withRequestBudget(ctx context.Context, max int) context.Context {
+	if max <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, budgetKey{}, &queryBudget{max: max})
+}
+
+// spendRequest consumes one request from the budget carried by ctx. Sources
+// call it right before sending an HTTP request.
+func spendRequest(ctx context.Context) error {
+	b, _ := ctx.Value(budgetKey{}).(*queryBudget)
+	if b == nil {
+		return nil
+	}
+	if b.used >= b.max {
+		return ErrBudgetExceeded
+	}
+	b.used++
+	return nil
+}
+
+// parseRetryAfter reads a Retry-After header value (delta seconds or HTTP date).
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
+// newSourceHTTPClient is the shared client shape sources start from; each
+// source owns its own instance.
+func newSourceHTTPClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 // normalizeName folds a person or tag name to its lookup key:

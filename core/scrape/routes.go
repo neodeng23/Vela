@@ -1,12 +1,13 @@
 package scrape
 
 // routesByKind is the query order per kind (cheap sources first; JavDB last
-// because javdb.com rate-limits the hardest). Step 5 registers only
-// tmdb / javdb / dmm; the remaining sources join these lists in step 6.
+// because javdb.com rate-limits the hardest). Step 6 adds r18dev in front of
+// dmm for censored works; makers / mgstage / fc2 / official JSON / link
+// join their kinds below as they land.
 var routesByKind = map[Kind][]string{
 	KindMovie:         {"tmdb"},
 	KindSeries:        {"tmdb"},
-	KindJAVCensored:   {"dmm", "javdb"},
+	KindJAVCensored:   {"r18dev", "dmm", "javdb"},
 	KindJAVAmateur:    {"javdb"},
 	KindJAVUncensored: {"javdb"},
 	KindFC2:           {"javdb"},
@@ -14,24 +15,26 @@ var routesByKind = map[Kind][]string{
 }
 
 // priorityByKind is the per-field settlement order (most authoritative
-// first; 02-architecture §5 / 10-dev-plan B5).
+// first; 02-architecture §5 / 10-dev-plan B5). r18.dev's cover mirrors DMM's
+// and its Japanese title mirrors DMM's, so it sits next to dmm; its release
+// date is ahead of DMM (官网 > r18.dev > DMM > JavDB).
 var priorityByKind = map[Kind]map[string][]string{
 	KindMovie:  singleSource("tmdb"),
 	KindSeries: singleSource("tmdb"),
 	KindJAVCensored: {
-		"title":          {"javdb", "dmm"},
-		"original_title": {"javdb", "dmm"},
-		"cover":          {"dmm", "javdb"},
-		"release_date":   {"dmm", "javdb"},
-		"duration_sec":   {"javdb", "dmm"},
-		"maker":          {"javdb", "dmm"},
-		"label":          {"javdb", "dmm"},
-		"series_name":    {"javdb", "dmm"},
-		"director":       {"javdb", "dmm"},
+		"title":          {"javdb", "dmm", "r18dev"},
+		"original_title": {"javdb", "dmm", "r18dev"},
+		"cover":          {"dmm", "r18dev", "javdb"},
+		"release_date":   {"r18dev", "dmm", "javdb"},
+		"duration_sec":   {"javdb", "dmm", "r18dev"},
+		"maker":          {"javdb", "dmm", "r18dev"},
+		"label":          {"javdb", "dmm", "r18dev"},
+		"series_name":    {"javdb", "dmm", "r18dev"},
+		"director":       {"javdb", "dmm", "r18dev"},
 		"synopsis":       {"dmm", "javdb"},
 		"critic_rating":  {"javdb"},
-		"actors":         {"javdb", "dmm"},
-		"tags":           {"javdb", "dmm"},
+		"actors":         {"javdb", "dmm", "r18dev"},
+		"tags":           {"javdb", "dmm", "r18dev"},
 	},
 	KindJAVAmateur:    javdbOnly(),
 	KindJAVUncensored: javdbOnly(),

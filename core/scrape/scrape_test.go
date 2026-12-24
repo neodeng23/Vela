@@ -553,6 +553,7 @@ func TestServiceCooldownSkipsSource(t *testing.T) {
 	}
 	id, _ := res.LastInsertId()
 
+	svc.SetSource(&fakeScraper{name: "r18dev", search: func(ctx context.Context, q Query) ([]Candidate, error) { return nil, nil }})
 	svc.SetSource(&fakeScraper{name: "dmm", search: func(ctx context.Context, q Query) ([]Candidate, error) { return nil, nil }})
 	javSearch := 0
 	svc.SetSource(&fakeScraper{name: "javdb", policy: javdbPolicy, search: func(ctx context.Context, q Query) ([]Candidate, error) {
@@ -703,5 +704,142 @@ func TestJavDBSourceRefusalAndRetryAfter(t *testing.T) {
 	_, err = j.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "SSN-001"})
 	if !errors.As(err, &rl) || rl.Status != 429 || rl.RetryAfter != 45*time.Second {
 		t.Fatalf("429 error = %v", err)
+	}
+}
+
+const r18DetailJSON = `{"content_id":"cawd00189","title":"English machine title","release_date":"2021-02-25","runtime_minutes":146,"director":"TAKE-D","maker":{"name":"kawaii"},"label":{"name":"kawaii"},"series":{"name":"A Kawaii* Debut"},"actresses":[{"name":"Tsugumi Makoto"}],"categories":[{"name":"Maid"},{"name":"Big Tits"}],"images":{"jacket_image":{"large":" ","large2":"https://pics.dmm.co.jp/digital/video/cawd00189/cawd00189pl.jpg"}}}`
+
+const r18CombinedJSON = `{"content_id":"cawd00189","title_ja":"まんまるくて可愛い！古着屋の超ボーイッシュ美少女","series_name_ja":"kawaii*デビュー","directors":[{"name_kanji":"TAKE-D"}],"actresses":[{"name_kanji":"真琴つぐみ"}],"actors":[{"name_kanji":"男優A"}],"categories":[{"name_ja":"メイド","name_en":"Maid"},{"name_ja":"巨乳","name_en":"Big Tits"}]}`
+
+func TestR18DevFetch(t *testing.T) {
+	var uas []string
+	mode := "ok"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uas = append(uas, r.Header.Get("User-Agent"))
+		switch {
+		case r.URL.Path == "/videos/vod/movies/detail/-/dvd_id=CAWD-189/json":
+			io.WriteString(w, r18DetailJSON)
+		case r.URL.Path == "/videos/vod/movies/detail/-/combined=cawd00189/json":
+			if mode == "no-combined" {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			if mode == "other-combined" {
+				io.WriteString(w, `{"content_id":"other00001","title_ja":"别的片"}`)
+				return
+			}
+			io.WriteString(w, r18CombinedJSON)
+		case r.URL.Path == "/videos/vod/movies/detail/-/dvd_id=MISS-404/json":
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	r := NewR18Dev(t.TempDir())
+	r.HTTP = srv.Client()
+	r.Base = srv.URL
+	r.slot = NewSlot("", "r18-test", 0)
+	ctx := context.Background()
+
+	cands, err := r.Search(ctx, Query{Kind: KindJAVCensored, Number: "CAWD-189"})
+	if err != nil || len(cands) != 1 || cands[0].ID != "CAWD-189" {
+		t.Fatalf("search = %+v %v", cands, err)
+	}
+	d, err := r.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "まんまるくて可愛い！古着屋の超ボーイッシュ美少女" || d.SeriesName != "kawaii*デビュー" {
+		t.Fatalf("ja fields = %q %q", d.Title, d.SeriesName)
+	}
+	if d.ReleaseDate != "2021-02-25" || d.DurationSec != 146*60 || d.Maker != "kawaii" || d.Label != "kawaii" || d.Director != "TAKE-D" {
+		t.Fatalf("detail fields = %+v", d)
+	}
+	if d.CoverURL != "https://pics.dmm.co.jp/digital/video/cawd00189/cawd00189pl.jpg" || d.SourceID != "cawd00189" {
+		t.Fatalf("cover/id = %q %q", d.CoverURL, d.SourceID)
+	}
+	if len(d.Tags) != 2 || d.Tags[0] != "メイド" || d.Tags[1] != "巨乳" {
+		t.Fatalf("tags = %v", d.Tags)
+	}
+	if len(d.Actors) != 2 || d.Actors[0].Name != "真琴つぐみ" || d.Actors[0].Gender != "female" || d.Actors[1].Name != "男優A" || d.Actors[1].Gender != "male" {
+		t.Fatalf("actors = %+v", d.Actors)
+	}
+	for _, ua := range uas {
+		if ua != r18devUA {
+			t.Fatalf("r18dev UA = %q, want %q", ua, r18devUA)
+		}
+	}
+
+	// combined unavailable: English-only fields stay, Japanese-only fields stay empty.
+	mode = "no-combined"
+	d, err = r.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch no-combined: %v", err)
+	}
+	if d.Title != "" || d.SeriesName != "" || len(d.Actors) != 0 {
+		t.Fatalf("ja fields leaked from English side: %+v", d)
+	}
+	if d.ReleaseDate != "2021-02-25" || d.Maker != "kawaii" || d.CoverURL == "" || len(d.Tags) != 2 || d.Tags[0] != "Maid" {
+		t.Fatalf("detail fields lost: %+v", d)
+	}
+
+	// combined for another work is treated as unavailable, not as this work's.
+	mode = "other-combined"
+	d, err = r.Fetch(ctx, cands[0])
+	if err != nil || d.Title != "" || len(d.Actors) != 0 {
+		t.Fatalf("mismatched combined: %+v %v", d, err)
+	}
+
+	// unknown code -> ErrNotFound; a differing content_id is an error, not not-found.
+	if _, err := r.Fetch(ctx, Candidate{Source: "r18dev", ID: "MISS-404"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("404 = %v", err)
+	}
+}
+
+func TestR18DevErrors(t *testing.T) {
+	mode := "mismatch"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "mismatch":
+			io.WriteString(w, `{"content_id":"other00001","title":"x"}`)
+		case "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		case "ratelimit":
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	r := NewR18Dev(t.TempDir())
+	r.HTTP = srv.Client()
+	r.Base = srv.URL
+	r.slot = NewSlot("", "r18-err", 0)
+	ctx := context.Background()
+
+	_, err := r.Fetch(ctx, Candidate{Source: "r18dev", ID: "CAWD-189"})
+	if err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	mode = "forbidden"
+	_, err = r.Fetch(ctx, Candidate{Source: "r18dev", ID: "CAWD-189"})
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.Status != 403 {
+		t.Fatalf("forbidden = %v", err)
+	}
+	mode = "ratelimit"
+	_, err = r.Fetch(ctx, Candidate{Source: "r18dev", ID: "CAWD-189"})
+	if !errors.As(err, &rl) || rl.Status != 429 || rl.RetryAfter != 30*time.Second {
+		t.Fatalf("ratelimit = %v", err)
+	}
+}
+
+func TestCensoredRouteStartsWithR18Dev(t *testing.T) {
+	route := Route(KindJAVCensored)
+	if len(route) < 3 || route[0] != "r18dev" || route[len(route)-1] != "javdb" {
+		t.Fatalf("censored route = %v", route)
+	}
+	if got := fieldOrder(KindJAVCensored, route, "release_date"); len(got) == 0 || got[0] != "r18dev" {
+		t.Fatalf("release_date order = %v", got)
 	}
 }

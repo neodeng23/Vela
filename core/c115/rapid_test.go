@@ -70,6 +70,11 @@ func uploadMetaHandlers(t *testing.T, w http.ResponseWriter, r *http.Request) bo
 		writeJSON(w, map[string]any{"state": true, "data": map[string]any{"userkey": "uk-1"}})
 		return true
 	case "/1.0/web/1.0/api/getMultiVer":
+		// The app-version lookup is intentionally cookie-less (Python sends
+		// headers={"Cookie": ""}); assert the account cookie is not leaked here.
+		if ck := r.Header.Get("Cookie"); ck != "" {
+			t.Errorf("app version request carried cookie")
+		}
 		writeJSON(w, map[string]any{"data": map[string]any{"Android": map[string]any{"version_code": "11.0.0.0"}}})
 		return true
 	}

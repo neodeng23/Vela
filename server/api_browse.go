@@ -1,0 +1,240 @@
+package main
+
+import (
+	"database/sql"
+	"errors"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/neodeng23/Vela/core/model"
+)
+
+type workCardJSON struct {
+	ID            int64   `json:"id"`
+	Kind          string  `json:"kind"`
+	Title         string  `json:"title"`
+	Year          int64   `json:"year,omitempty"`
+	JavNumber     string  `json:"jav_number,omitempty"`
+	Rating        float64 `json:"rating,omitempty"`
+	ReleaseFamily string  `json:"release_family,omitempty"`
+	DurationSec   int64   `json:"duration_sec,omitempty"`
+	PosterID      int64   `json:"poster_id,omitempty"`
+	Poster        string  `json:"poster,omitempty"`
+	PositionSec   int64   `json:"position_sec,omitempty"`
+	ProgressDur   int64   `json:"progress_duration,omitempty"`
+	Finished      bool    `json:"finished,omitempty"`
+}
+
+func posterURL(id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	return "/image/" + strconv.FormatInt(id, 10)
+}
+
+// handleListWorks lists works for the browse UI: optional library, kind,
+// text search (title / JAV number), sort (recent|title|year|rating) and
+// paging. Cards carry poster id and the saved play progress.
+func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	libID, _ := strconv.ParseInt(q.Get("library"), 10, 64)
+	kind := strings.TrimSpace(q.Get("kind"))
+	search := strings.TrimSpace(q.Get("q"))
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 60
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	where := []string{"1=1"}
+	var args []any
+	if libID > 0 {
+		where = append(where, "EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id = ?)")
+		args = append(args, libID)
+	}
+	if kind != "" {
+		where = append(where, "w.kind = ?")
+		args = append(args, kind)
+	}
+	if search != "" {
+		where = append(where, "(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)")
+		args = append(args, "%"+search+"%", "%"+search+"%")
+	}
+	order := "w.updated_at DESC, w.id DESC"
+	switch q.Get("sort") {
+	case "title":
+		order = "w.title COLLATE NOCASE ASC, w.id ASC"
+	case "year":
+		order = "COALESCE(w.year, 0) DESC, w.id DESC"
+	case "rating":
+		order = "COALESCE(w.critic_rating, 0) DESC, w.id DESC"
+	}
+	whereSQL := strings.Join(where, " AND ")
+	var total int64
+	if err := s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM work w WHERE "+whereSQL, args...).Scan(&total); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	listArgs := append(append([]any{}, args...), limit, (page-1)*limit)
+	rows, err := s.db.QueryContext(r.Context(), `
+SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.duration_sec,
+       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
+       COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0)
+FROM work w LEFT JOIN play_progress p ON p.work_id = w.id
+WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := []workCardJSON{}
+	for rows.Next() {
+		var it workCardJSON
+		var year, dur, pos, pdur, finished sql.NullInt64
+		var rating sql.NullFloat64
+		var jav, fam sql.NullString
+		var posterID int64
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &pos, &pdur, &finished); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		it.Year = year.Int64
+		it.JavNumber = jav.String
+		it.Rating = rating.Float64
+		it.ReleaseFamily = fam.String
+		it.DurationSec = dur.Int64
+		it.PosterID = posterID
+		it.Poster = posterURL(posterID)
+		it.PositionSec = pos.Int64
+		it.ProgressDur = pdur.Int64
+		it.Finished = finished.Int64 != 0
+		items = append(items, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page, "limit": limit})
+}
+
+// handleImage serves a stored image (poster/backdrop/still). ?w<=480 uses the
+// thumbnail path when one exists; otherwise the original path is served.
+func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image id")
+		return
+	}
+	im, err := s.q.GetImage(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "image not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	rel := im.Path
+	if wv, _ := strconv.Atoi(r.URL.Query().Get("w")); wv > 0 && wv <= 480 && im.ThumbPath.Valid && im.ThumbPath.String != "" {
+		rel = im.ThumbPath.String
+	}
+	root := s.dataDir
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if root == "" || !strings.HasPrefix(filepath.Clean(full), filepath.Clean(root)+string(os.PathSeparator)) {
+		writeError(w, http.StatusNotFound, "image not found")
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "image not found")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		writeError(w, http.StatusNotFound, "image not found")
+		return
+	}
+	if ct := mime.TypeByExtension(filepath.Ext(full)); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
+}
+
+type progressRequest struct {
+	MediaFileID int64 `json:"media_file_id"`
+	PositionSec int64 `json:"position_sec"`
+	DurationSec int64 `json:"duration_sec"`
+	Finished    bool  `json:"finished"`
+}
+
+// handlePutProgress saves the play position for one work.
+func (s *server) handlePutProgress(w http.ResponseWriter, r *http.Request) {
+	workID, err := strconv.ParseInt(r.PathValue("workId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid work id")
+		return
+	}
+	var req progressRequest
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.PositionSec < 0 || req.DurationSec < 0 {
+		writeError(w, http.StatusBadRequest, "position_sec and duration_sec must be >= 0")
+		return
+	}
+	if _, err := s.q.GetWork(r.Context(), workID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "work not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	fileID := sql.NullInt64{}
+	if req.MediaFileID > 0 {
+		fileID = sql.NullInt64{Int64: req.MediaFileID, Valid: true}
+	}
+	if err := s.q.UpsertPlayProgress(r.Context(), model.UpsertPlayProgressParams{
+		WorkID: workID, MediaFileID: fileID,
+		PositionSec: req.PositionSec, DurationSec: sql.NullInt64{Int64: req.DurationSec, Valid: req.DurationSec > 0},
+		Finished: boolInt(req.Finished), UpdatedAt: model.Now(),
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// handleContinueWatching lists unfinished plays (position > 5s) for the home row.
+func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.q.ListContinueWatching(r.Context(), 20)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		item := map[string]any{
+			"work_id": row.WorkID, "title": row.Title, "kind": row.Kind,
+			"position_sec": row.PositionSec, "duration_sec": row.DurationSec.Int64,
+			"updated_at": row.UpdatedAt, "poster": posterURL(row.PosterID),
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}

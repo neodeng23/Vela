@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.vela.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/denglinfeng/code/Vela/bin/vela-server</string>
+    <string>--port</string>
+    <string>7788</string>
+    <string>--data</string>
+    <string>/Users/denglinfeng/code/vela-data</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/denglinfeng/code/vela-data/vela-server.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/denglinfeng/code/vela-data/vela-server.err.log</string>
+</dict>
+</plist>

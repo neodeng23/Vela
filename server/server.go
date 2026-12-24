@@ -24,6 +24,16 @@ type client115 interface {
 	SpaceUsage(ctx context.Context) (*c115.SpaceUsage, error)
 }
 
+// files115 is the subset of the 115 client used for file operations
+// (move / delete / rename / mkdir / browse).
+type files115 interface {
+	ListDir(ctx context.Context, cid string, offset, limit int) ([]c115.Entry, int, error)
+	Move(ctx context.Context, fids []string, parentCID string) error
+	Delete(ctx context.Context, fids []string, parentCID string) error
+	Rename(ctx context.Context, fid, newName string) error
+	Mkdir(ctx context.Context, parentCID, name string) (string, error)
+}
+
 // qrProvider is the QR login flow the HTTP handlers drive.
 type qrProvider interface {
 	Start(ctx context.Context) (*c115.QRSession, error)
@@ -44,6 +54,7 @@ type server struct {
 
 	mu        sync.RWMutex
 	cli       client115    // nil = no 115 cookie configured
+	fs        files115     // file operations client (same cookie)
 	play      *c115.Client // playback client: same cookie, no scan pacing
 	relayGate *keyedSemaphore
 
@@ -84,8 +95,18 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
+	mux.HandleFunc("GET /api/works", s.handleListWorks)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
+	mux.HandleFunc("GET /api/continue", s.handleContinueWatching)
+	mux.HandleFunc("PUT /api/progress/{workId}", s.handlePutProgress)
+	mux.HandleFunc("GET /image/{id}", s.handleImage)
 	mux.HandleFunc("GET /api/files/{id}/plan", s.handleMediaPlan)
+	mux.HandleFunc("POST /api/files/{id}/rename", s.handleFileRename)
+	mux.HandleFunc("POST /api/files/{id}/move", s.handleFileMove)
+	mux.HandleFunc("DELETE /api/files/{id}", s.handleFileDelete)
+	mux.HandleFunc("GET /api/115/browse", s.handle115Browse)
+	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
+	mux.HandleFunc("POST /api/folders", s.handleCreateFolder)
 	mux.HandleFunc("GET /api/files/{id}/stream", s.handleMediaStream)
 	mux.HandleFunc("GET /api/files/{id}/hls/{name}", s.handleMediaHLS)
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
@@ -93,6 +114,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
 	mux.HandleFunc("GET /api/scrape/routing", s.handleGetScrapeRouting)
 	mux.HandleFunc("PUT /api/scrape/routing", s.handlePutScrapeRouting)
+	mux.HandleFunc("GET /vr", s.handleVRList)
+	mux.HandleFunc("GET /vr/{id}", s.handleVRDetail)
+	mux.HandleFunc("GET /api/tls/info", s.handleTLSConfig)
+	mux.HandleFunc("GET /api/tls/ca.crt", s.handleTLSConfig)
+	mux.HandleFunc("/", s.handleWeb)
 	return logRequests(mux)
 }
 
@@ -115,6 +141,7 @@ func (s *server) load115Cookie(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.cli = cli
+	s.fs = cli
 	s.play = play
 	s.mu.Unlock()
 	return nil
@@ -136,9 +163,16 @@ func (s *server) save115Cookie(ctx context.Context, cookie string) error {
 	}
 	s.mu.Lock()
 	s.cli = cli
+	s.fs = cli
 	s.play = play
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *server) files115() files115 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.fs
 }
 
 func (s *server) playback115() *c115.Client {
@@ -177,10 +211,27 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 		slog.Warn("mark interrupted jobs", "err", err)
 	}
 
+	handler := s.routes()
 	httpSrv := &http.Server{
 		Addr:              listenAddr(port),
-		Handler:           s.routes(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	var httpsSrv *http.Server
+	if certFile, keyFile, caFile, terr := ensureTLS(dataDir); terr != nil {
+		slog.Warn("tls disabled", "err", terr)
+	} else {
+		httpsSrv = &http.Server{
+			Addr:              listenAddr(port + 1),
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			if err := httpsSrv.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Warn("https listener stopped", "err", err)
+			}
+		}()
+		slog.Info("https listening", "port", port+1, "ca", caFile)
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.ListenAndServe() }()
@@ -191,6 +242,9 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)
+		if httpsSrv != nil {
+			_ = httpsSrv.Shutdown(shutdownCtx)
+		}
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {

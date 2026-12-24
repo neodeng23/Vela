@@ -840,6 +840,10 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 					fam = ns("fc2")
 				case "western":
 					fam = ns("western")
+				case "amateur":
+					fam = ns("amateur")
+				case "uncensored":
+					fam = ns("uncensored")
 				}
 				decoded := int64(0)
 				if p.Edition == "leaked" || p.Edition == "uncensored" {

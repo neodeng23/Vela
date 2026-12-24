@@ -23,7 +23,7 @@ const (
 type Parsed struct {
 	Kind        string // jav | movie | episode | "" (unparsable)
 	Number      string // JAV number lookup key (e.g. ABP-557, FC2-123, 010126_100)
-	Family      string // fc2 | western | "" (family unknown until scrape)
+	Family      string // fc2 | amateur | uncensored | western | "" (family unknown until scrape)
 	Edition     string // leaked | uncensored | regular | ""
 	DiscIndex   int    // 0 = not a multi-disc part
 	QualityTag  string // 4k | 1080p | 720p | ""

@@ -43,6 +43,8 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	for _, sc := range []Source{
 		NewTMDB(keyFn, dataDir),
 		NewR18Dev(dataDir),
+		NewOnePondo(dataDir),
+		NewCaribbeancom(dataDir),
 		NewJavDB(dataDir),
 		NewDMM(dataDir),
 		NewFC2CMADB(dataDir),

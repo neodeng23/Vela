@@ -45,6 +45,7 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		NewR18Dev(dataDir),
 		NewJavDB(dataDir),
 		NewDMM(dataDir),
+		NewFC2CMADB(dataDir),
 	} {
 		s.sources[sc.Name()] = sc
 	}

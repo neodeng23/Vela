@@ -843,3 +843,114 @@ func TestCensoredRouteStartsWithR18Dev(t *testing.T) {
 		t.Fatalf("release_date order = %v", got)
 	}
 }
+
+const fc2cmadbHTML = `<!doctype html><html><head></head><body><div id="app"></div>
+<script data-page="app" type="application/json">{"component":"Articles\/Show","version":"v123","props":{"article":{"id":893602,"video_id":5006406,"title":"初アナル♡モデル彼女のマシュマロボディ","release_date":"2026-11-10","duration":"01:13:57","image_url":"https://contents-thumbnail2.fc2.com/w276/storage202000.contents.fc2.com/file/379/37807540/1794238741.33.jpg","writer":{"id":5906,"slug":"netori","name":"いちゃヌキハメリアル"},"tags":[{"name":"ハメ撮り"},{"name":"素人"}]}}}</script></body></html>`
+
+const fc2cmadbActressesJSON = `{"component":"Articles\/Show","props":{"actresses":[{"id":8842,"name":"姫路ありあ","alias_name":"ひめじありあ 秋川姫菜"},{"id":9000,"name":"姫路ありあ"},{"id":9001,"name":" "}]}}`
+
+func TestFC2CMADBFetch(t *testing.T) {
+	var partialHeaders http.Header
+	mode := "ok"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/articles/5006406" && r.URL.Path != "/articles/999999" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("X-Inertia") == "true" {
+			partialHeaders = r.Header.Clone()
+			if mode == "partial-fail" {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			io.WriteString(w, fc2cmadbActressesJSON)
+			return
+		}
+		if r.URL.Path == "/articles/999999" {
+			io.WriteString(w, fc2cmadbHTML) // video_id 5006406, mismatched with 999999
+			return
+		}
+		if mode == "forbidden" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		io.WriteString(w, fc2cmadbHTML)
+	}))
+	defer srv.Close()
+	f := NewFC2CMADB(t.TempDir())
+	f.HTTP = srv.Client()
+	f.Base = srv.URL
+	f.slot = NewSlot("", "fc2c-test", 0)
+	ctx := context.Background()
+
+	cands, err := f.Search(ctx, Query{Kind: KindFC2, Number: "FC2-5006406"})
+	if err != nil || len(cands) != 1 || cands[0].ID != "5006406" {
+		t.Fatalf("search = %+v %v", cands, err)
+	}
+	d, err := f.Fetch(ctx, cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "初アナル♡モデル彼女のマシュマロボディ" || d.ReleaseDate != "2026-11-10" || d.DurationSec != 4437 {
+		t.Fatalf("fields = %+v", d)
+	}
+	if d.Maker != "FC2-PPV" || d.Label != "いちゃヌキハメリアル" {
+		t.Fatalf("maker/label = %q %q", d.Maker, d.Label)
+	}
+	if d.CoverURL != "https://storage202000.contents.fc2.com/file/379/37807540/1794238741.33.jpg" {
+		t.Fatalf("cover = %q", d.CoverURL)
+	}
+	if len(d.Tags) != 2 || d.Tags[0] != "ハメ撮り" || len(d.Actors) != 1 || d.Actors[0].Name != "姫路ありあ" || d.Actors[0].Gender != "female" {
+		t.Fatalf("tags/actors = %+v %+v", d.Tags, d.Actors)
+	}
+	if partialHeaders.Get("X-Inertia-Version") != "v123" || partialHeaders.Get("X-Inertia-Partial-Data") != "actresses" || partialHeaders.Get("X-Inertia-Partial-Component") != "Articles/Show" {
+		t.Fatalf("partial headers = %+v", partialHeaders)
+	}
+	if partialHeaders.Get("User-Agent") != browserUA {
+		t.Fatalf("UA = %q", partialHeaders.Get("User-Agent"))
+	}
+
+	// partial reload failing keeps the draft without actresses.
+	mode = "partial-fail"
+	d, err = f.Fetch(ctx, cands[0])
+	if err != nil || len(d.Actors) != 0 || d.Title == "" {
+		t.Fatalf("partial fail: %+v %v", d, err)
+	}
+
+	// article page for another video_id is not this work.
+	if _, err := f.Fetch(ctx, Candidate{Source: "fc2cmadb", ID: "999999"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	// 403 becomes a refusal.
+	mode = "forbidden"
+	var rl *RateLimitError
+	if _, err := f.Fetch(ctx, cands[0]); !errors.As(err, &rl) || rl.Status != 403 {
+		t.Fatalf("forbidden = %v", err)
+	}
+}
+
+func TestFC2CMADBHelpers(t *testing.T) {
+	for _, c := range []string{"FC2-5006406", "FC2-PPV-5006406", "fc2_ppv_5006406", "5006406"} {
+		if got := fc2VideoID(c); got != "5006406" {
+			t.Fatalf("fc2VideoID(%q) = %q", c, got)
+		}
+	}
+	if fc2VideoID("ABC-123") != "" {
+		t.Fatal("fc2VideoID accepted a non-FC2 code")
+	}
+	if fc2DurationSec("01:13:57") != 4437 || fc2DurationSec("41:50") != 2510 || fc2DurationSec("bad") != 0 {
+		t.Fatal("fc2DurationSec wrong")
+	}
+	if got := fc2StripTitleCode("FC2-PPV-5006406 标题", "5006406"); got != "标题" {
+		t.Fatalf("strip title = %q", got)
+	}
+	if got := fc2StorageOriginal("https://fc2cmadb.com/storage/images/article/no-image.jpg"); got != "" {
+		t.Fatalf("placeholder cover = %q", got)
+	}
+	if got := fc2StorageOriginal("https://storage1.contents.fc2.com/a.jpg"); got != "https://storage1.contents.fc2.com/a.jpg" {
+		t.Fatalf("direct cover = %q", got)
+	}
+	if route := Route(KindFC2); len(route) != 2 || route[0] != "javdb" || route[1] != "fc2cmadb" {
+		t.Fatalf("fc2 route = %v", route)
+	}
+}

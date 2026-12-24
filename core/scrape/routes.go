@@ -10,7 +10,7 @@ var routesByKind = map[Kind][]string{
 	KindJAVCensored:   {"r18dev", "dmm", "javdb"},
 	KindJAVAmateur:    {"javdb"},
 	KindJAVUncensored: {"javdb"},
-	KindFC2:           {"javdb"},
+	KindFC2:           {"javdb", "fc2cmadb"},
 	KindJAVWestern:    nil,
 }
 
@@ -38,8 +38,29 @@ var priorityByKind = map[Kind]map[string][]string{
 	},
 	KindJAVAmateur:    javdbOnly(),
 	KindJAVUncensored: javdbOnly(),
-	KindFC2:           javdbOnly(),
+	KindFC2:           fc2Priority(),
 	KindJAVWestern:    {},
+}
+
+// fc2Priority is the FC2 settlement order: JavDB first, then fc2cmadb
+// (02-architecture §5: javdb > fc2cmadb).
+func fc2Priority() map[string][]string {
+	m := map[string][]string{
+		"title":          {"javdb", "fc2cmadb"},
+		"original_title": {"javdb"},
+		"cover":          {"javdb", "fc2cmadb"},
+		"release_date":   {"javdb", "fc2cmadb"},
+		"duration_sec":   {"javdb", "fc2cmadb"},
+		"maker":          {"javdb", "fc2cmadb"},
+		"label":          {"javdb", "fc2cmadb"},
+		"series_name":    {"javdb"},
+		"director":       {"javdb"},
+		"synopsis":       {"javdb"},
+		"critic_rating":  {"javdb"},
+		"actors":         {"javdb", "fc2cmadb"},
+		"tags":           {"javdb", "fc2cmadb"},
+	}
+	return m
 }
 
 func singleSource(source string) map[string][]string {

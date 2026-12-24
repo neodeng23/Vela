@@ -158,11 +158,12 @@ CREATE TABLE IF NOT EXISTS media_file (
   valid             INTEGER NOT NULL DEFAULT 1,
   probe_error       TEXT,                                 -- 空/NULL = 成功或未探
   probed_at         TEXT,
-  created_at        TEXT NOT NULL,
-  UNIQUE (library_id, relative_path)
+  created_at        TEXT NOT NULL
 );
 
+-- 115 库允许同目录同名文件（身份 = cid，见下方 media_file_cid）；local 库身份才是 relative_path。
 CREATE UNIQUE INDEX IF NOT EXISTS media_file_cid ON media_file(library_id, cid) WHERE cid IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS media_file_local_path ON media_file(library_id, relative_path) WHERE cid IS NULL;
 CREATE INDEX IF NOT EXISTS media_file_work ON media_file(work_id);
 CREATE INDEX IF NOT EXISTS media_file_sha1 ON media_file(sha1);
 CREATE INDEX IF NOT EXISTS media_file_parent ON media_file(library_id, parent_cid);

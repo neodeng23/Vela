@@ -46,17 +46,6 @@ func runC115(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown c115 subcommand %q", args[0])
 }
 
-func defaultDataDir() string {
-	if v := os.Getenv("VELA_DATA_DIR"); v != "" {
-		return v
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "vela-data"
-	}
-	return filepath.Join(home, "code", "vela-data")
-}
-
 func openModel() (*sql.DB, *model.Queries, error) {
 	dir := defaultDataDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

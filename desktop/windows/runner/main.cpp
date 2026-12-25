@@ -2,11 +2,33 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <filesystem>
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Keep every runtime write (Flutter engine temp, libmpv cache-on-disk,
+  // child vela-server.exe) inside <exe dir>\data\tmp instead of C:\Users\...\Temp.
+  {
+    wchar_t exe_path[MAX_PATH];
+    const DWORD len = ::GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+      std::error_code ec;
+      const auto tmp_dir =
+          std::filesystem::path(exe_path).parent_path() / L"data" / L"tmp";
+      std::filesystem::create_directories(tmp_dir, ec);
+      if (!ec) {
+        const auto tmp_value = tmp_dir.wstring();
+        ::SetEnvironmentVariableW(L"TMP", tmp_value.c_str());
+        ::SetEnvironmentVariableW(L"TEMP", tmp_value.c_str());
+        ::SetEnvironmentVariableW(L"TMPDIR", tmp_value.c_str());
+      }
+    }
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

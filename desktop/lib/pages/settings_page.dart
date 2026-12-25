@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../app_paths.dart';
 import '../config.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -52,7 +53,7 @@ class SettingsPage extends StatelessWidget {
               _row('服务器地址', base),
               if (config.isStandalone) ...[
                 const SizedBox(height: 8),
-                _row('数据目录', '%APPDATA%\\Vela'),
+                _row('数据目录', toolDataDir()),
                 const SizedBox(height: 8),
                 _row('依赖文件', 'vela-server.exe、ffmpeg.exe 与 vela.exe 同目录'),
               ],

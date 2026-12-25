@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'api.dart';
+import 'app_paths.dart';
 import 'config.dart';
 
 /// Raised when the bundled server cannot be started in standalone mode.
@@ -17,8 +18,9 @@ class StandaloneError implements Exception {
 /// Manages the bundled `vela-server.exe` process for standalone mode.
 ///
 /// The binary and `ffmpeg.exe` are expected next to `vela.exe`
-/// (Flutter's Windows Release output folder). Data lives in
-/// `%APPDATA%\Vela`; the server log is `vela-server.log` there.
+/// (Flutter's Windows Release output folder). All data lives in
+/// `<exe dir>\data` (never under %APPDATA%/C:); the server log is
+/// `<exe dir>\data\vela-server.log`.
 class StandaloneServer {
   static Process? _process;
   static bool _spawnedByUs = false;
@@ -47,18 +49,14 @@ class StandaloneServer {
     }
 
     final sep = Platform.pathSeparator;
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final exeDir = toolDirectory();
     final serverExe = '$exeDir${sep}vela-server.exe';
     if (!File(serverExe).existsSync()) {
       throw StandaloneError(
         '未找到 vela-server.exe。请把它与 vela.exe 放在同一目录（独立模式随包带 vela-server.exe 和 ffmpeg.exe）。',
       );
     }
-    final appData =
-        Platform.environment['APPDATA'] ??
-        Platform.environment['USERPROFILE'] ??
-        Directory.current.path;
-    final dataDir = '$appData${sep}Vela';
+    final dataDir = toolDataDir();
     await Directory(dataDir).create(recursive: true);
     final logPath = '$dataDir${sep}vela-server.log';
     final logSink = File(logPath).openWrite(mode: FileMode.append);

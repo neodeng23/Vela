@@ -1,4 +1,7 @@
-import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+import 'dart:io';
+
+import 'app_paths.dart';
 
 enum AppMode { connect, standalone }
 
@@ -6,7 +9,7 @@ enum AppMode { connect, standalone }
 ///
 /// - [AppMode.connect]: talk to the Mac backend at [baseUrl].
 /// - [AppMode.standalone]: spawn the bundled `vela-server.exe` on
-///   `127.0.0.1:7788` with data under `%APPDATA%\Vela`.
+///   `127.0.0.1:7788` with data under `<exe dir>\data`.
 class AppConfig {
   const AppConfig({required this.mode, required this.baseUrl});
 
@@ -29,23 +32,25 @@ class AppConfig {
   }
 }
 
-/// Persists the mode behind SharedPreferences (`%APPDATA%` on Windows).
+/// Persists the mode + backend URL in `<exe dir>\data\desktop.json` (never in
+/// AppData / C:).
 class ConfigStore {
-  static const _modeKey = 'vela.mode';
-  static const _urlKey = 'vela.base_url';
+  static File _file() => File(desktopConfigPath());
 
   static Future<AppConfig?> load() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final rawMode = prefs.getString(_modeKey);
-      if (rawMode == null) return null;
+      final file = _file();
+      if (!await file.exists()) return null;
+      final doc = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final rawMode = doc['mode'];
       if (rawMode == AppMode.standalone.name) {
         return const AppConfig(
           mode: AppMode.standalone,
           baseUrl: AppConfig.standaloneBase,
         );
       }
-      final url = prefs.getString(_urlKey) ?? '';
+      if (rawMode != AppMode.connect.name) return null;
+      final url = doc['base_url'] as String? ?? '';
       if (url.isEmpty) return null;
       return AppConfig(mode: AppMode.connect, baseUrl: url);
     } catch (_) {
@@ -54,14 +59,18 @@ class ConfigStore {
   }
 
   static Future<void> save(AppConfig config) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_modeKey, config.mode.name);
-    await prefs.setString(_urlKey, config.baseUrl);
+    final file = _file();
+    await file.parent.create(recursive: true);
+    await file.writeAsString(
+      jsonEncode({'mode': config.mode.name, 'base_url': config.baseUrl}),
+      flush: true,
+    );
   }
 
   static Future<void> clear() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_modeKey);
-    await prefs.remove(_urlKey);
+    try {
+      final file = _file();
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 }

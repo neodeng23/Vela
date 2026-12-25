@@ -40,6 +40,7 @@ export type WorkFile = {
   file_name: string
   size_bytes: number
   valid: number
+  projection?: string
 }
 
 export type WorkDetail = {
@@ -158,4 +159,46 @@ export function fmtDuration(sec?: number): string {
   const h = Math.floor(s / 3600)
   const m = Math.floor((s % 3600) / 60)
   return h > 0 ? `${h}h ${m}m` : `${m}m`
+}
+
+export type Person = { id: number; name: string; kind?: string; image_id?: number; work_count?: number }
+export type Tag = { id: number; name: string; work_count?: number }
+
+export type AudioTrack = {
+  ordinal: number
+  index: number
+  codec: string
+  language?: string
+  title?: string
+  channels?: number
+  default?: boolean
+}
+
+export type SubtitleTrack = {
+  key: string
+  source: 'embedded' | 'external'
+  ordinal: number
+  index?: number
+  codec: string
+  language?: string
+  title?: string
+  default?: boolean
+  file_name?: string
+  convertible: boolean
+  url?: string
+}
+
+export type Tracks = {
+  audio: AudioTrack[]
+  subtitles: SubtitleTrack[]
+}
+
+export function fmtClock(sec?: number): string {
+  if (!sec || !isFinite(sec) || sec < 0) return '0:00'
+  const s = Math.floor(sec)
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  const two = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${two(m)}:${two(r)}` : `${m}:${two(r)}`
 }

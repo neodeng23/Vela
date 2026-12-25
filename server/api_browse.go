@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/transcode"
 )
 
 type workCardJSON struct {
@@ -44,6 +50,8 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	libID, _ := strconv.ParseInt(q.Get("library"), 10, 64)
 	kind := strings.TrimSpace(q.Get("kind"))
 	search := strings.TrimSpace(q.Get("q"))
+	personID, _ := strconv.ParseInt(q.Get("person_id"), 10, 64)
+	tagID, _ := strconv.ParseInt(q.Get("tag_id"), 10, 64)
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
@@ -68,6 +76,14 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	if search != "" {
 		where = append(where, "(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)")
 		args = append(args, "%"+search+"%", "%"+search+"%")
+	}
+	if personID > 0 {
+		where = append(where, "EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.person_id = ?)")
+		args = append(args, personID)
+	}
+	if tagID > 0 {
+		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id = ?)")
+		args = append(args, tagID)
 	}
 	order := "w.updated_at DESC, w.id DESC"
 	switch q.Get("sort") {
@@ -139,11 +155,33 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	rel := im.Path
-	if wv, _ := strconv.Atoi(r.URL.Query().Get("w")); wv > 0 && wv <= 480 && im.ThumbPath.Valid && im.ThumbPath.String != "" {
-		rel = im.ThumbPath.String
-	}
 	root := s.dataDir
+	origFull := filepath.Join(root, filepath.FromSlash(im.Path))
+	if root == "" || !strings.HasPrefix(filepath.Clean(origFull), filepath.Clean(root)+string(os.PathSeparator)) {
+		writeError(w, http.StatusNotFound, "image not found")
+		return
+	}
+	rel := im.Path
+	if wv, _ := strconv.Atoi(r.URL.Query().Get("w")); wv > 0 && wv <= 480 {
+		if im.ThumbPath.Valid && im.ThumbPath.String != "" {
+			rel = im.ThumbPath.String
+		} else {
+			thumbRel := "images/thumbs/" + strconv.FormatInt(id, 10) + ".jpg"
+			thumbFull := filepath.Join(root, filepath.FromSlash(thumbRel))
+			if _, err := os.Stat(thumbFull); err != nil {
+				if err := os.MkdirAll(filepath.Dir(thumbFull), 0o755); err == nil {
+					if gerr := generateImageThumb(r.Context(), origFull, thumbFull, wv); gerr == nil {
+						rel = thumbRel
+						_ = s.q.SetImageThumbPath(r.Context(), model.SetImageThumbPathParams{
+							ThumbPath: sql.NullString{String: thumbRel, Valid: true}, ID: id,
+						})
+					}
+				}
+			} else {
+				rel = thumbRel
+			}
+		}
+	}
 	full := filepath.Join(root, filepath.FromSlash(rel))
 	if root == "" || !strings.HasPrefix(filepath.Clean(full), filepath.Clean(root)+string(os.PathSeparator)) {
 		writeError(w, http.StatusNotFound, "image not found")
@@ -165,6 +203,21 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
+}
+
+// generateImageThumb lazily scales a poster down to width px via ffmpeg.
+func generateImageThumb(ctx context.Context, src, dst string, width int) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
+		"-vf", fmt.Sprintf("scale=%d:-2", width), "-frames:v", "1", "-q:v", "4", dst}
+	cmd := exec.CommandContext(ctx, transcode.NewManager("").FFmpegPath, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("generate thumb: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 type progressRequest struct {

@@ -243,6 +243,9 @@ function AccountTab() {
         <a href="/vr" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
           打开 VR 轻量页
         </a>
+        <a href="/api/backup" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
+          下载数据库备份
+        </a>
       </div>
     </div>
   )

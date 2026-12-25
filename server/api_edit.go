@@ -1,0 +1,343 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/neodeng23/Vela/core/model"
+)
+
+type personJSON struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	ImageID   int64  `json:"image_id,omitempty"`
+	WorkCount int64  `json:"work_count,omitempty"`
+}
+
+type tagJSON struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	WorkCount int64  `json:"work_count,omitempty"`
+}
+
+func queryLimit(r *http.Request, def, max int) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if n <= 0 {
+		n = def
+	}
+	if n > max {
+		n = max
+	}
+	return n
+}
+
+func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.q.ListPersonsWithCounts(r.Context(), int64(queryLimit(r, 200, 2000)))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]personJSON, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, personJSON{
+			ID: row.ID, Name: row.Name, Kind: row.Kind,
+			ImageID: row.ImageID.Int64, WorkCount: row.WorkCount,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	row, err := s.q.GetPersonByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, personJSON{
+		ID: row.ID, Name: row.Name, Kind: row.Kind, ImageID: row.ImageID.Int64,
+	})
+}
+
+func (s *server) handleListTags(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.q.ListTagsWithCounts(r.Context(), int64(queryLimit(r, 500, 5000)))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]tagJSON, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, tagJSON{ID: row.ID, Name: row.Name, WorkCount: row.WorkCount})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (s *server) handleGetTag(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid tag id")
+		return
+	}
+	row, err := s.q.GetTagByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "tag not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, tagJSON{ID: row.ID, Name: row.Name})
+}
+
+// workPatchRequest is a partial manual edit. Every set field becomes owned by
+// "user" in field_owners so scrapers never overwrite it.
+type workPatchRequest struct {
+	Title         *string  `json:"title"`
+	OriginalTitle *string  `json:"original_title"`
+	Year          *int64   `json:"year"`
+	ReleaseDate   *string  `json:"release_date"`
+	Synopsis      *string  `json:"synopsis"`
+	JavNumber     *string  `json:"jav_number"`
+	Maker         *string  `json:"maker"`
+	Label         *string  `json:"label"`
+	Director      *string  `json:"director"`
+	SeriesName    *string  `json:"series_name"`
+	ReleaseFamily *string  `json:"release_family"`
+	CriticRating  *float64 `json:"critic_rating"`
+}
+
+func nullStr(v string) sql.NullString {
+	if v == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: v, Valid: true}
+}
+
+func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid work id")
+		return
+	}
+	var req workPatchRequest
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	ctx := r.Context()
+	wk, err := s.q.GetWork(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "work not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	owners := map[string]string{}
+	if wk.FieldOwners != "" {
+		_ = json.Unmarshal([]byte(wk.FieldOwners), &owners)
+	}
+	changed := map[string]bool{}
+	params := model.UpdateWorkManualParams{
+		Title: wk.Title, OriginalTitle: wk.OriginalTitle,
+		Year: wk.Year, ReleaseDate: wk.ReleaseDate, Synopsis: wk.Synopsis,
+		JavNumber: wk.JavNumber, Maker: wk.Maker, Label: wk.Label,
+		Director: wk.Director, SeriesName: wk.SeriesName,
+		ReleaseFamily: wk.ReleaseFamily, CriticRating: wk.CriticRating,
+		UpdatedAt: model.Now(), ID: id,
+	}
+	if req.Title != nil {
+		v := strings.TrimSpace(*req.Title)
+		if v == "" {
+			writeError(w, http.StatusBadRequest, "title cannot be empty")
+			return
+		}
+		params.Title = v
+		changed["title"] = true
+	}
+	if req.OriginalTitle != nil {
+		params.OriginalTitle = nullStr(strings.TrimSpace(*req.OriginalTitle))
+		changed["original_title"] = true
+	}
+	if req.Year != nil {
+		if *req.Year < 0 || *req.Year > 3000 {
+			writeError(w, http.StatusBadRequest, "invalid year")
+			return
+		}
+		if *req.Year == 0 {
+			params.Year = sql.NullInt64{}
+		} else {
+			params.Year = sql.NullInt64{Int64: *req.Year, Valid: true}
+		}
+		changed["year"] = true
+	}
+	if req.ReleaseDate != nil {
+		v := strings.TrimSpace(*req.ReleaseDate)
+		if v != "" {
+			if _, err := time.Parse("2006-01-02", v); err != nil {
+				writeError(w, http.StatusBadRequest, "release_date must be YYYY-MM-DD")
+				return
+			}
+		}
+		params.ReleaseDate = nullStr(v)
+		changed["release_date"] = true
+	}
+	if req.Synopsis != nil {
+		params.Synopsis = nullStr(*req.Synopsis)
+		changed["synopsis"] = true
+	}
+	if req.JavNumber != nil {
+		params.JavNumber = nullStr(strings.TrimSpace(*req.JavNumber))
+		changed["jav_number"] = true
+	}
+	if req.Maker != nil {
+		params.Maker = nullStr(strings.TrimSpace(*req.Maker))
+		changed["maker"] = true
+	}
+	if req.Label != nil {
+		params.Label = nullStr(strings.TrimSpace(*req.Label))
+		changed["label"] = true
+	}
+	if req.Director != nil {
+		params.Director = nullStr(strings.TrimSpace(*req.Director))
+		changed["director"] = true
+	}
+	if req.SeriesName != nil {
+		params.SeriesName = nullStr(strings.TrimSpace(*req.SeriesName))
+		changed["series_name"] = true
+	}
+	if req.ReleaseFamily != nil {
+		v := strings.TrimSpace(*req.ReleaseFamily)
+		switch v {
+		case "", "censored", "amateur", "uncensored", "fc2", "western":
+		default:
+			writeError(w, http.StatusBadRequest, "invalid release_family")
+			return
+		}
+		params.ReleaseFamily = nullStr(v)
+		changed["release_family"] = true
+	}
+	if req.CriticRating != nil {
+		if *req.CriticRating < 0 || *req.CriticRating > 10 {
+			writeError(w, http.StatusBadRequest, "critic_rating must be 0-10")
+			return
+		}
+		if *req.CriticRating == 0 {
+			params.CriticRating = sql.NullFloat64{}
+		} else {
+			params.CriticRating = sql.NullFloat64{Float64: *req.CriticRating, Valid: true}
+		}
+		changed["critic_rating"] = true
+	}
+	if len(changed) == 0 {
+		writeError(w, http.StatusBadRequest, "no editable fields provided")
+		return
+	}
+	for f := range changed {
+		owners[f] = "user"
+	}
+	encoded, err := json.Marshal(owners)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	params.FieldOwners = string(encoded)
+	if err := s.q.UpdateWorkManual(ctx, params); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user_fields": changed})
+}
+
+func (s *server) handlePatchProjection(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid file id")
+		return
+	}
+	var req struct {
+		Projection string `json:"projection"`
+	}
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	switch req.Projection {
+	case "flat", "equirect180", "equirect360", "stereo_sbs", "stereo_tb":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid projection (flat|equirect180|equirect360|stereo_sbs|stereo_tb)")
+		return
+	}
+	f, err := s.q.GetMediaFile(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && f.Valid == 0) {
+		writeError(w, http.StatusNotFound, "media file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.q.UpdateMediaFileProjection(r.Context(), model.UpdateMediaFileProjectionParams{
+		Projection: req.Projection, ID: id,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "projection": req.Projection})
+}
+
+// handleBackup produces a consistent SQLite snapshot (VACUUM INTO) and streams
+// it as a download named vela-backup-YYYYMMDD-HHMMSS.db.
+func (s *server) handleBackup(w http.ResponseWriter, r *http.Request) {
+	if s.dataDir == "" {
+		writeError(w, http.StatusInternalServerError, "data dir unavailable")
+		return
+	}
+	dir := filepath.Join(s.dataDir, "cache")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	stamp := time.Now().Format("20060102-150405")
+	tmp := filepath.Join(dir, fmt.Sprintf("backup-%d.db", time.Now().UnixNano()))
+	defer os.Remove(tmp)
+	escaped := strings.ReplaceAll(tmp, "'", "''")
+	if _, err := s.db.ExecContext(r.Context(), "VACUUM INTO '"+escaped+"'"); err != nil {
+		writeError(w, http.StatusInternalServerError, "backup failed: "+err.Error())
+		return
+	}
+	f, err := os.Open(tmp)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := "vela-backup-" + stamp + ".db"
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	http.ServeContent(w, r, name, st.ModTime(), f)
+}

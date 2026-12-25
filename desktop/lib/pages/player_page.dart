@@ -35,6 +35,8 @@ class _PlayerPageState extends State<PlayerPage> {
   late final VideoController _controller;
   Timer? _progressTimer;
   Timer? _retryTimer;
+  StreamSubscription<Tracks>? _tracksSub;
+  Tracks? _tracks;
   bool _opened = false;
   bool _disposed = false;
   String _status = '正在准备播放…';
@@ -45,6 +47,9 @@ class _PlayerPageState extends State<PlayerPage> {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
+    _tracksSub = _player.stream.tracks.listen((t) {
+      if (!_disposed && mounted) setState(() => _tracks = t);
+    });
     _loadPlan();
     _progressTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -57,6 +62,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _disposed = true;
     _retryTimer?.cancel();
     _progressTimer?.cancel();
+    _tracksSub?.cancel();
     unawaited(_saveProgress());
     unawaited(_player.dispose());
     super.dispose();
@@ -127,6 +133,90 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  String _audioLabel(AudioTrack t) {
+    if (t.id == 'auto') return '音轨：自动';
+    if (t.id == 'no') return '音轨：关闭';
+    final parts = <String>[
+      if (t.language != null && t.language!.isNotEmpty) t.language!,
+      if (t.title != null && t.title!.isNotEmpty) t.title!,
+      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
+      if (t.channels != null && t.channels!.isNotEmpty) t.channels!,
+    ];
+    return parts.isEmpty ? '音轨 ${t.id}' : parts.join(' · ');
+  }
+
+  String _subtitleLabel(SubtitleTrack t) {
+    if (t.id == 'auto') return '字幕：自动';
+    if (t.id == 'no') return '字幕：关闭';
+    final parts = <String>[
+      if (t.language != null && t.language!.isNotEmpty) t.language!,
+      if (t.title != null && t.title!.isNotEmpty) t.title!,
+      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
+    ];
+    return parts.isEmpty ? '字幕 ${t.id}' : parts.join(' · ');
+  }
+
+  Widget? _buildTrackMenus() {
+    final t = _tracks;
+    if (t == null) return null;
+    final hasAudio = t.audio.length > 2;
+    final hasSubs = t.subtitle.length > 2;
+    if (!hasAudio && !hasSubs) return null;
+    final currentAudio = _player.state.track.audio.id;
+    final currentSub = _player.state.track.subtitle.id;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasAudio)
+          PopupMenuButton<AudioTrack>(
+            tooltip: '音轨',
+            onSelected: (track) => unawaited(_player.setAudioTrack(track)),
+            itemBuilder: (_) => [
+              for (final a in t.audio)
+                PopupMenuItem(
+                  value: a,
+                  child: Text(
+                    a.id == currentAudio
+                        ? '● ${_audioLabel(a)}'
+                        : _audioLabel(a),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Icon(Icons.audiotrack, size: 18, color: VelaColors.muted),
+            ),
+          ),
+        if (hasSubs)
+          PopupMenuButton<SubtitleTrack>(
+            tooltip: '字幕',
+            onSelected: (track) => unawaited(_player.setSubtitleTrack(track)),
+            itemBuilder: (_) => [
+              for (final sub in t.subtitle)
+                PopupMenuItem(
+                  value: sub,
+                  child: Text(
+                    sub.id == currentSub
+                        ? '● ${_subtitleLabel(sub)}'
+                        : _subtitleLabel(sub),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Icon(
+                Icons.subtitles_outlined,
+                size: 18,
+                color: VelaColors.muted,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -137,6 +227,7 @@ class _PlayerPageState extends State<PlayerPage> {
             title: widget.title,
             subtitle: _status.isEmpty ? null : _status,
             leading: const VelaBackButton(),
+            trailing: _buildTrackMenus(),
           ),
           Expanded(
             child: Stack(

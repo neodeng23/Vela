@@ -160,7 +160,14 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan := media.Decide(mediaProfile(f), caps)
 	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
-	hlsSrc := func() string {
+	audioOrd, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("audio")))
+	if audioOrd < 0 {
+		audioOrd = 0
+	}
+	if audioOrd > 63 {
+		audioOrd = 63
+	}
+	hlsSrc := func(audio int) string {
 		q := url.Values{}
 		if w := clampMaxWidth(caps.MaxWidth); w > 0 {
 			q.Set("w", strconv.Itoa(w))
@@ -168,11 +175,40 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		if b := clampMaxBitrate(caps.MaxBitrate); b > 0 {
 			q.Set("b", strconv.FormatInt(b, 10))
 		}
+		if audio > 0 {
+			q.Set("a", strconv.Itoa(audio))
+		}
 		u := fmt.Sprintf("/api/files/%d/hls/index.m3u8", f.ID)
 		if len(q) > 0 {
 			u += "?" + q.Encode()
 		}
 		return u
+	}
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "transcode") && audioOrd == 0 {
+		plan.Level = 5
+		plan.Protocol = "hls"
+		plan.Src = hlsSrc(0)
+		plan.FallbackSrc = ""
+		plan.OriginalSrc = ""
+		plan.Segments = nil
+		plan.Processing = false
+		plan.Reason = "forced transcode"
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if audioOrd > 0 {
+		// Selecting a non-default audio track goes through the transcode
+		// pipeline (the ffmpeg segment args map 0:a:<audio>).
+		plan.Level = 5
+		plan.Protocol = "hls"
+		plan.Src = hlsSrc(audioOrd)
+		plan.FallbackSrc = ""
+		plan.OriginalSrc = ""
+		plan.Segments = nil
+		plan.Processing = false
+		plan.Reason = fmt.Sprintf("audio track %d selected; transcode", audioOrd)
+		writeJSON(w, http.StatusOK, plan)
+		return
 	}
 	switch plan.Level {
 	case 1:
@@ -182,7 +218,7 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		ready, rerr := s.ensureRemux(f, lib)
 		if rerr != nil {
 			plan.Protocol = "hls"
-			plan.Src = hlsSrc()
+			plan.Src = hlsSrc(audioOrd)
 			plan.Processing = false
 			plan.Reason += "; remux unavailable: " + rerr.Error()
 		} else {
@@ -198,7 +234,7 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	default:
 		// level 3 (rebuild-header) shares the transcode pipeline; level 5 too.
 		plan.Protocol = "hls"
-		plan.Src = hlsSrc()
+		plan.Src = hlsSrc(audioOrd)
 		plan.Processing = false
 	}
 	writeJSON(w, http.StatusOK, plan)
@@ -492,7 +528,7 @@ func (s *server) serveHLSPlaylist(w http.ResponseWriter, r *http.Request, f mode
 	}
 	suffix := ""
 	q := url.Values{}
-	for _, k := range []string{"w", "b"} {
+	for _, k := range []string{"w", "b", "a"} {
 		if v := r.URL.Query().Get(k); v != "" {
 			q.Set(k, v)
 		}
@@ -540,12 +576,22 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	maxBitrate, _ := strconv.ParseInt(r.URL.Query().Get("b"), 10, 64)
 	maxWidth = clampMaxWidth(maxWidth)
 	maxBitrate = clampMaxBitrate(maxBitrate)
+	audioOrd, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("a")))
+	if audioOrd < 0 {
+		audioOrd = 0
+	}
+	if audioOrd > 63 {
+		audioOrd = 63
+	}
 	if s.dataDir == "" {
 		writeError(w, http.StatusBadGateway, "data dir unavailable")
 		return
 	}
-	dir := filepath.Join(s.dataDir, "cache", "hls",
-		fmt.Sprintf("f%d_%d_w%d_b%d", f.ID, f.SizeBytes, maxWidth, maxBitrate))
+	dirName := fmt.Sprintf("f%d_%d_w%d_b%d", f.ID, f.SizeBytes, maxWidth, maxBitrate)
+	if audioOrd > 0 {
+		dirName += fmt.Sprintf("_a%d", audioOrd)
+	}
+	dir := filepath.Join(s.dataDir, "cache", "hls", dirName)
 	target := filepath.Join(dir, name)
 	if st, err := os.Stat(target); err != nil || st.Size() == 0 {
 		input := s.mediaInput(f, lib)
@@ -560,12 +606,12 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 			// Prefer VideoToolbox hardware H.264 (-allow_sw 0: no silent software
 			// fallback); fall back to libx264 with a fresh timeout if it fails.
 			hwCtx, hwCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-			hwErr := m.Exec(hwCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "h264_videotoolbox"))
+			hwErr := m.Exec(hwCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, "h264_videotoolbox"))
 			hwCancel()
 			if hwErr != nil {
 				os.Remove(tmp)
 				swCtx, swCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-				swErr := m.Exec(swCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, "libx264"))
+				swErr := m.Exec(swCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, "libx264"))
 				swCancel()
 				if swErr != nil {
 					os.Remove(tmp)

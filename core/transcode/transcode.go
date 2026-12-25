@@ -141,13 +141,13 @@ func RemuxArgs(input, output, videoCodec, audioCodec string) []string {
 // "h264_videotoolbox" (with -allow_sw 0: never silently fall back to software)
 // or "libx264". maxWidth scales down only when srcWidth exceeds it; maxBitrate
 // caps the video bitrate when set.
-func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, encoder string) []string {
+func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, encoder string) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
 	args = append(args, "-i", input, "-t", strconv.FormatFloat(dur, 'f', 3, 64),
-		"-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn")
+		"-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", audioOrdinal), "-sn", "-dn")
 	switch encoder {
 	case "h264_videotoolbox":
 		args = append(args, "-c:v", "h264_videotoolbox", "-allow_sw", "0")

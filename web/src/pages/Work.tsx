@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
+import { useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from '@tanstack/react-router'
 import { api, fmtDuration, type Library, type WorkDetail, type WorkList } from '../api'
 import { PosterGrid } from '../components'
 
@@ -51,6 +51,8 @@ export function WorkPage() {
   })
   const files = detail.data?.files ?? []
   const [activeFile, setActiveFile] = useState<number | null>(null)
+  const [editing, setEditing] = useState(false)
+  const qc = useQueryClient()
 
   if (detail.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
@@ -71,7 +73,24 @@ export function WorkPage() {
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold leading-snug md:text-3xl">{w.title}</h1>
+            <div className="flex flex-wrap items-start gap-2">
+              <h1 className="min-w-0 flex-1 text-xl font-bold leading-snug md:text-3xl">{w.title}</h1>
+              <button
+                onClick={() => setEditing((v) => !v)}
+                className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-muted hover:text-fg"
+              >
+                {editing ? '取消编辑' : '编辑字段'}
+              </button>
+            </div>
+            {editing ? (
+              <WorkEditForm
+                work={w}
+                onDone={() => {
+                  setEditing(false)
+                  qc.invalidateQueries({ queryKey: ['work', workId] })
+                }}
+              />
+            ) : null}
             {w.original_title ? <div className="mt-1 text-sm text-muted">{w.original_title}</div> : null}
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
               {w.jav_number ? <span>{w.jav_number}</span> : null}
@@ -86,18 +105,28 @@ export function WorkPage() {
             {w.tags && w.tags.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {w.tags.map((t) => (
-                  <span key={t.id} className="rounded-full bg-surface2 px-2.5 py-1 text-xs text-muted">
+                  <Link
+                    key={t.id}
+                    to="/tag/$id"
+                    params={{ id: String(t.id) }}
+                    className="rounded-full bg-surface2 px-2.5 py-1 text-xs text-muted hover:text-fg"
+                  >
                     {t.name}
-                  </span>
+                  </Link>
                 ))}
               </div>
             ) : null}
             {w.persons && w.persons.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-muted">
                 {w.persons.map((p) => (
-                  <span key={p.person_id + p.role} className="rounded bg-surface2 px-2 py-1">
+                  <Link
+                    key={p.person_id + p.role}
+                    to="/person/$id"
+                    params={{ id: String(p.person_id) }}
+                    className="rounded bg-surface2 px-2 py-1 hover:text-fg"
+                  >
                     {p.name}
-                  </span>
+                  </Link>
                 ))}
               </div>
             ) : null}
@@ -116,6 +145,28 @@ export function WorkPage() {
                   {f.relative_path} · {(f.size_bytes / (1 << 20)).toFixed(0)} MB
                 </div>
               </div>
+              <select
+                value={f.projection || 'flat'}
+                onChange={async (e) => {
+                  try {
+                    await api(`/api/files/${f.id}/projection`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ projection: e.target.value }),
+                    })
+                    qc.invalidateQueries({ queryKey: ['work', workId] })
+                  } catch (err) {
+                    alert(String(err))
+                  }
+                }}
+                title="VR 投影"
+                className="h-7 rounded border border-white/10 bg-bg px-1.5 text-xs text-muted"
+              >
+                <option value="flat">平面</option>
+                <option value="equirect180">球面 180</option>
+                <option value="equirect360">球面 360</option>
+                <option value="stereo_sbs">3D 左右</option>
+                <option value="stereo_tb">3D 上下</option>
+              </select>
               <a
                 href={`/watch/${w.id}?file=${f.id}`}
                 className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white"
@@ -135,6 +186,91 @@ export function WorkPage() {
       </div>
 
       <ScrapeBox workId={w.id} records={w.scrape_records ?? []} />
+    </div>
+  )
+}
+
+function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }) {
+  const [form, setForm] = useState({
+    title: work.title ?? '',
+    original_title: work.original_title ?? '',
+    year: work.year ? String(work.year) : '',
+    release_date: work.release_date ?? '',
+    synopsis: work.synopsis ?? '',
+    jav_number: work.jav_number ?? '',
+    maker: work.maker ?? '',
+    label: work.label ?? '',
+    director: work.director ?? '',
+    series_name: work.series_name ?? '',
+    release_family: work.release_family ?? '',
+    critic_rating: work.critic_rating ? String(work.critic_rating) : '',
+  })
+  const initial = useRef(form)
+  const [msg, setMsg] = useState('')
+  const [saving, setSaving] = useState(false)
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }))
+  const save = async () => {
+    const body: Record<string, unknown> = {}
+    for (const k of Object.keys(form) as (keyof typeof form)[]) {
+      if (form[k] === initial.current[k]) continue
+      if (k === 'year') body[k] = form.year ? Number(form.year) : 0
+      else if (k === 'critic_rating') body[k] = form.critic_rating ? Number(form.critic_rating) : 0
+      else body[k] = form[k]
+    }
+    if (Object.keys(body).length === 0) {
+      setMsg('没有改动')
+      return
+    }
+    setSaving(true)
+    setMsg('')
+    try {
+      await api(`/api/works/${work.id}`, { method: 'PATCH', body: JSON.stringify(body) })
+      onDone()
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const inputCls = 'h-8 w-full rounded border border-white/10 bg-bg px-2 text-sm'
+  const labelCls = 'text-xs text-muted'
+  return (
+    <div className="mt-3 rounded-lg border border-white/10 bg-bg/60 p-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1"><div className={labelCls}>标题</div><input className={inputCls} value={form.title} onChange={set('title')} /></label>
+        <label className="space-y-1"><div className={labelCls}>原名</div><input className={inputCls} value={form.original_title} onChange={set('original_title')} /></label>
+        <label className="space-y-1"><div className={labelCls}>番号</div><input className={inputCls} value={form.jav_number} onChange={set('jav_number')} /></label>
+        <label className="space-y-1"><div className={labelCls}>年份</div><input className={inputCls} value={form.year} onChange={set('year')} inputMode="numeric" /></label>
+        <label className="space-y-1"><div className={labelCls}>发行日期（YYYY-MM-DD）</div><input className={inputCls} value={form.release_date} onChange={set('release_date')} /></label>
+        <label className="space-y-1"><div className={labelCls}>评分（0-10）</div><input className={inputCls} value={form.critic_rating} onChange={set('critic_rating')} inputMode="decimal" /></label>
+        <label className="space-y-1"><div className={labelCls}>制作商</div><input className={inputCls} value={form.maker} onChange={set('maker')} /></label>
+        <label className="space-y-1"><div className={labelCls}>厂牌</div><input className={inputCls} value={form.label} onChange={set('label')} /></label>
+        <label className="space-y-1"><div className={labelCls}>导演</div><input className={inputCls} value={form.director} onChange={set('director')} /></label>
+        <label className="space-y-1"><div className={labelCls}>系列</div><input className={inputCls} value={form.series_name} onChange={set('series_name')} /></label>
+        <label className="space-y-1">
+          <div className={labelCls}>分类 family</div>
+          <select className={inputCls} value={form.release_family} onChange={set('release_family')}>
+            <option value="">未设置</option>
+            <option value="censored">有码</option>
+            <option value="amateur">素人</option>
+            <option value="uncensored">无码</option>
+            <option value="fc2">FC2</option>
+            <option value="western">欧美</option>
+          </select>
+        </label>
+        <label className="space-y-1 sm:col-span-2">
+          <div className={labelCls}>简介</div>
+          <textarea rows={3} className="w-full rounded border border-white/10 bg-bg px-2 py-1.5 text-sm" value={form.synopsis} onChange={set('synopsis')} />
+        </label>
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <button onClick={save} disabled={saving} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40">
+          {saving ? '保存中…' : '保存字段'}
+        </button>
+        <span className="text-xs text-muted">修改过的字段会标记为用户所有，刮削不会覆盖</span>
+        {msg ? <span className="text-xs text-red-400">{msg}</span> : null}
+      </div>
     </div>
   )
 }

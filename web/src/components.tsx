@@ -54,19 +54,25 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
   return <h2 className="mb-3 mt-8 text-base font-semibold tracking-wide text-fg first:mt-0">{children}</h2>
 }
 
-export function PosterCard({ work }: { work: WorkCard }) {
+export function PosterCard({
+  work,
+  selectable = false,
+  selected = false,
+  onToggle,
+}: {
+  work: WorkCard
+  selectable?: boolean
+  selected?: boolean
+  onToggle?: () => void
+}) {
   const posterW = getDeviceProfile().posterWidth
   const progress =
     work.position_sec && work.progress_duration && work.progress_duration > 0
       ? Math.min(100, Math.round((work.position_sec / work.progress_duration) * 100))
       : 0
-  return (
-    <Link
-      to="/work/$workId"
-      params={{ workId: String(work.id) }}
-      className="group block min-w-0 content-vis"
-    >
-      <div className="relative overflow-hidden rounded">
+  const body = (
+    <>
+      <div className={`relative overflow-hidden rounded ${selected ? 'ring-2 ring-accent' : ''}`}>
         {work.poster ? (
           <img
             src={work.poster + '?w=' + posterW}
@@ -80,6 +86,15 @@ export function PosterCard({ work }: { work: WorkCard }) {
             {work.title.slice(0, 18)}
           </div>
         )}
+        {selectable ? (
+          <span
+            className={`absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded border text-[11px] ${
+              selected ? 'border-accent bg-accent text-white' : 'border-white/40 bg-black/60 text-transparent'
+            }`}
+          >
+            ✓
+          </span>
+        ) : null}
         {work.rating ? (
           <span className="absolute right-1 top-1 rounded bg-black/75 px-1 text-[11px] font-medium text-amber-400">
             ★ {work.rating.toFixed(1)}
@@ -102,6 +117,18 @@ export function PosterCard({ work }: { work: WorkCard }) {
       <div className="truncate text-xs text-muted">
         {work.jav_number || (work.year ? String(work.year) : '')}
       </div>
+    </>
+  )
+  if (selectable) {
+    return (
+      <button type="button" onClick={onToggle} className="group block min-w-0 content-vis text-left">
+        {body}
+      </button>
+    )
+  }
+  return (
+    <Link to="/work/$workId" params={{ workId: String(work.id) }} className="group block min-w-0 content-vis">
+      {body}
     </Link>
   )
 }

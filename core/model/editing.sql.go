@@ -10,6 +10,38 @@ import (
 	"database/sql"
 )
 
+const deleteConflictingAliases = `-- name: DeleteConflictingAliases :exec
+DELETE FROM person_alias WHERE person_alias.person_id = ? AND normalized_alias IN (SELECT pa.normalized_alias FROM person_alias pa WHERE pa.person_id = ?)
+`
+
+type DeleteConflictingAliasesParams struct {
+	PersonID   int64 `json:"person_id"`
+	PersonID_2 int64 `json:"person_id_2"`
+}
+
+func (q *Queries) DeleteConflictingAliases(ctx context.Context, arg DeleteConflictingAliasesParams) error {
+	_, err := q.db.ExecContext(ctx, deleteConflictingAliases, arg.PersonID, arg.PersonID_2)
+	return err
+}
+
+const deleteImageByID = `-- name: DeleteImageByID :exec
+DELETE FROM image WHERE id = ?
+`
+
+func (q *Queries) DeleteImageByID(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteImageByID, id)
+	return err
+}
+
+const deleteWorkPersonsByPerson = `-- name: DeleteWorkPersonsByPerson :exec
+DELETE FROM work_person WHERE person_id = ?
+`
+
+func (q *Queries) DeleteWorkPersonsByPerson(ctx context.Context, personID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkPersonsByPerson, personID)
+	return err
+}
+
 const getPersonByID = `-- name: GetPersonByID :one
 SELECT id, name, kind, image_id FROM person WHERE id = ? AND merged_into IS NULL
 `
@@ -33,6 +65,42 @@ func (q *Queries) GetPersonByID(ctx context.Context, id int64) (GetPersonByIDRow
 	return i, err
 }
 
+const getPersonRaw = `-- name: GetPersonRaw :one
+SELECT id, name, normalized_name, kind, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ?
+`
+
+func (q *Queries) GetPersonRaw(ctx context.Context, id int64) (Person, error) {
+	row := q.db.QueryRowContext(ctx, getPersonRaw, id)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.Kind,
+		&i.TmdbID,
+		&i.Gender,
+		&i.Birthday,
+		&i.HeightCm,
+		&i.BustCm,
+		&i.WaistCm,
+		&i.HipsCm,
+		&i.Cup,
+		&i.Birthplace,
+		&i.BloodType,
+		&i.Kana,
+		&i.Romaji,
+		&i.DebutYear,
+		&i.ImageID,
+		&i.ImageOverrideID,
+		&i.DisplayNameOverride,
+		&i.MergedInto,
+		&i.FieldOwners,
+		&i.UpdatedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getTagByID = `-- name: GetTagByID :one
 SELECT id, name FROM tag WHERE id = ?
 `
@@ -47,6 +115,155 @@ func (q *Queries) GetTagByID(ctx context.Context, id int64) (GetTagByIDRow, erro
 	var i GetTagByIDRow
 	err := row.Scan(&i.ID, &i.Name)
 	return i, err
+}
+
+const insertPersonAvatar = `-- name: InsertPersonAvatar :execresult
+INSERT INTO image (kind, person_id, path, source_url, source, created_at)
+VALUES ('avatar', ?, ?, ?, ?, ?)
+`
+
+type InsertPersonAvatarParams struct {
+	PersonID  sql.NullInt64  `json:"person_id"`
+	Path      string         `json:"path"`
+	SourceUrl sql.NullString `json:"source_url"`
+	Source    sql.NullString `json:"source"`
+	CreatedAt string         `json:"created_at"`
+}
+
+func (q *Queries) InsertPersonAvatar(ctx context.Context, arg InsertPersonAvatarParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, insertPersonAvatar,
+		arg.PersonID,
+		arg.Path,
+		arg.SourceUrl,
+		arg.Source,
+		arg.CreatedAt,
+	)
+}
+
+const listActivePersonsRaw = `-- name: ListActivePersonsRaw :many
+SELECT id, name, normalized_name, kind, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE merged_into IS NULL ORDER BY id
+`
+
+func (q *Queries) ListActivePersonsRaw(ctx context.Context) ([]Person, error) {
+	rows, err := q.db.QueryContext(ctx, listActivePersonsRaw)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Person{}
+	for rows.Next() {
+		var i Person
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.NormalizedName,
+			&i.Kind,
+			&i.TmdbID,
+			&i.Gender,
+			&i.Birthday,
+			&i.HeightCm,
+			&i.BustCm,
+			&i.WaistCm,
+			&i.HipsCm,
+			&i.Cup,
+			&i.Birthplace,
+			&i.BloodType,
+			&i.Kana,
+			&i.Romaji,
+			&i.DebutYear,
+			&i.ImageID,
+			&i.ImageOverrideID,
+			&i.DisplayNameOverride,
+			&i.MergedInto,
+			&i.FieldOwners,
+			&i.UpdatedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllImages = `-- name: ListAllImages :many
+SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, mid_path, created_at FROM image ORDER BY id
+`
+
+func (q *Queries) ListAllImages(ctx context.Context) ([]Image, error) {
+	rows, err := q.db.QueryContext(ctx, listAllImages)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Image{}
+	for rows.Next() {
+		var i Image
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.WorkID,
+			&i.PersonID,
+			&i.MediaFileID,
+			&i.Path,
+			&i.SourceUrl,
+			&i.Source,
+			&i.Width,
+			&i.Height,
+			&i.ThumbPath,
+			&i.MidPath,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllPersonAliases = `-- name: ListAllPersonAliases :many
+SELECT id, person_id, alias, normalized_alias, source FROM person_alias ORDER BY person_id, id
+`
+
+func (q *Queries) ListAllPersonAliases(ctx context.Context) ([]PersonAlias, error) {
+	rows, err := q.db.QueryContext(ctx, listAllPersonAliases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PersonAlias{}
+	for rows.Next() {
+		var i PersonAlias
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.Alias,
+			&i.NormalizedAlias,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMediaStreamsByFile = `-- name: ListMediaStreamsByFile :many
@@ -135,6 +352,68 @@ func (q *Queries) ListPersonsWithCounts(ctx context.Context, limit int64) ([]Lis
 	return items, nil
 }
 
+const listSubtitleFilesByWork = `-- name: ListSubtitleFilesByWork :many
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE work_id = ? AND file_kind = 'subtitle' AND valid = 1 ORDER BY file_name
+`
+
+func (q *Queries) ListSubtitleFilesByWork(ctx context.Context, workID sql.NullInt64) ([]MediaFile, error) {
+	rows, err := q.db.QueryContext(ctx, listSubtitleFilesByWork, workID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MediaFile{}
+	for rows.Next() {
+		var i MediaFile
+		if err := rows.Scan(
+			&i.ID,
+			&i.LibraryID,
+			&i.WorkID,
+			&i.FileKind,
+			&i.Cid,
+			&i.Pickcode,
+			&i.ParentCid,
+			&i.MtimeNs,
+			&i.Sha1,
+			&i.SizeBytes,
+			&i.RelativePath,
+			&i.FileName,
+			&i.ParsedNumber,
+			&i.Edition,
+			&i.ParseError,
+			&i.MatchStatus,
+			&i.Container,
+			&i.VideoCodec,
+			&i.AudioCodec,
+			&i.PixelFormat,
+			&i.Width,
+			&i.Height,
+			&i.Bitrate,
+			&i.Fps,
+			&i.HasBframesNoCtts,
+			&i.DurationSec,
+			&i.Projection,
+			&i.DiscIndex,
+			&i.DiscIndexPinned,
+			&i.EpisodeRange,
+			&i.Valid,
+			&i.ProbeError,
+			&i.ProbedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTagsWithCounts = `-- name: ListTagsWithCounts :many
 SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
 FROM tag t
@@ -173,6 +452,64 @@ func (q *Queries) ListTagsWithCounts(ctx context.Context, limit int64) ([]ListTa
 	return items, nil
 }
 
+const mergeWorkPersonRows = `-- name: MergeWorkPersonRows :exec
+INSERT OR IGNORE INTO work_person (work_id, person_id, role, character_name, order_index)
+SELECT wp.work_id, ?, wp.role, wp.character_name, wp.order_index FROM work_person wp WHERE wp.person_id = ?
+`
+
+type MergeWorkPersonRowsParams struct {
+	PersonID   int64 `json:"person_id"`
+	PersonID_2 int64 `json:"person_id_2"`
+}
+
+func (q *Queries) MergeWorkPersonRows(ctx context.Context, arg MergeWorkPersonRowsParams) error {
+	_, err := q.db.ExecContext(ctx, mergeWorkPersonRows, arg.PersonID, arg.PersonID_2)
+	return err
+}
+
+const movePersonAliases = `-- name: MovePersonAliases :exec
+UPDATE person_alias SET person_id = ?, source = ? WHERE person_id = ?
+`
+
+type MovePersonAliasesParams struct {
+	PersonID   int64  `json:"person_id"`
+	Source     string `json:"source"`
+	PersonID_2 int64  `json:"person_id_2"`
+}
+
+func (q *Queries) MovePersonAliases(ctx context.Context, arg MovePersonAliasesParams) error {
+	_, err := q.db.ExecContext(ctx, movePersonAliases, arg.PersonID, arg.Source, arg.PersonID_2)
+	return err
+}
+
+const movePersonImages = `-- name: MovePersonImages :exec
+UPDATE image SET person_id = ? WHERE person_id = ?
+`
+
+type MovePersonImagesParams struct {
+	PersonID   sql.NullInt64 `json:"person_id"`
+	PersonID_2 sql.NullInt64 `json:"person_id_2"`
+}
+
+func (q *Queries) MovePersonImages(ctx context.Context, arg MovePersonImagesParams) error {
+	_, err := q.db.ExecContext(ctx, movePersonImages, arg.PersonID, arg.PersonID_2)
+	return err
+}
+
+const setImageMidPath = `-- name: SetImageMidPath :exec
+UPDATE image SET mid_path = ? WHERE id = ?
+`
+
+type SetImageMidPathParams struct {
+	MidPath sql.NullString `json:"mid_path"`
+	ID      int64          `json:"id"`
+}
+
+func (q *Queries) SetImageMidPath(ctx context.Context, arg SetImageMidPathParams) error {
+	_, err := q.db.ExecContext(ctx, setImageMidPath, arg.MidPath, arg.ID)
+	return err
+}
+
 const setImageThumbPath = `-- name: SetImageThumbPath :exec
 UPDATE image SET thumb_path = ? WHERE id = ?
 `
@@ -187,6 +524,36 @@ func (q *Queries) SetImageThumbPath(ctx context.Context, arg SetImageThumbPathPa
 	return err
 }
 
+const setPersonImage = `-- name: SetPersonImage :exec
+UPDATE person SET image_id = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPersonImageParams struct {
+	ImageID   sql.NullInt64 `json:"image_id"`
+	UpdatedAt string        `json:"updated_at"`
+	ID        int64         `json:"id"`
+}
+
+func (q *Queries) SetPersonImage(ctx context.Context, arg SetPersonImageParams) error {
+	_, err := q.db.ExecContext(ctx, setPersonImage, arg.ImageID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setPersonMergedInto = `-- name: SetPersonMergedInto :exec
+UPDATE person SET merged_into = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPersonMergedIntoParams struct {
+	MergedInto sql.NullInt64 `json:"merged_into"`
+	UpdatedAt  string        `json:"updated_at"`
+	ID         int64         `json:"id"`
+}
+
+func (q *Queries) SetPersonMergedInto(ctx context.Context, arg SetPersonMergedIntoParams) error {
+	_, err := q.db.ExecContext(ctx, setPersonMergedInto, arg.MergedInto, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updateMediaFileProjection = `-- name: UpdateMediaFileProjection :exec
 UPDATE media_file SET projection = ? WHERE id = ?
 `
@@ -198,6 +565,76 @@ type UpdateMediaFileProjectionParams struct {
 
 func (q *Queries) UpdateMediaFileProjection(ctx context.Context, arg UpdateMediaFileProjectionParams) error {
 	_, err := q.db.ExecContext(ctx, updateMediaFileProjection, arg.Projection, arg.ID)
+	return err
+}
+
+const updatePersonProfile = `-- name: UpdatePersonProfile :exec
+UPDATE person SET
+  kana = ?, romaji = ?, gender = ?, birthday = ?, height_cm = ?, bust_cm = ?, waist_cm = ?,
+  hips_cm = ?, cup = ?, birthplace = ?, blood_type = ?, debut_year = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdatePersonProfileParams struct {
+	Kana       sql.NullString `json:"kana"`
+	Romaji     sql.NullString `json:"romaji"`
+	Gender     sql.NullString `json:"gender"`
+	Birthday   sql.NullString `json:"birthday"`
+	HeightCm   sql.NullInt64  `json:"height_cm"`
+	BustCm     sql.NullInt64  `json:"bust_cm"`
+	WaistCm    sql.NullInt64  `json:"waist_cm"`
+	HipsCm     sql.NullInt64  `json:"hips_cm"`
+	Cup        sql.NullString `json:"cup"`
+	Birthplace sql.NullString `json:"birthplace"`
+	BloodType  sql.NullString `json:"blood_type"`
+	DebutYear  sql.NullInt64  `json:"debut_year"`
+	UpdatedAt  string         `json:"updated_at"`
+	ID         int64          `json:"id"`
+}
+
+func (q *Queries) UpdatePersonProfile(ctx context.Context, arg UpdatePersonProfileParams) error {
+	_, err := q.db.ExecContext(ctx, updatePersonProfile,
+		arg.Kana,
+		arg.Romaji,
+		arg.Gender,
+		arg.Birthday,
+		arg.HeightCm,
+		arg.BustCm,
+		arg.WaistCm,
+		arg.HipsCm,
+		arg.Cup,
+		arg.Birthplace,
+		arg.BloodType,
+		arg.DebutYear,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updatePlayTracks = `-- name: UpdatePlayTracks :exec
+INSERT INTO play_progress (work_id, position_sec, duration_sec, finished, audio_stream_index, subtitle_stream_index, updated_at)
+VALUES (?, 0, 0, 0, ?, ?, ?)
+ON CONFLICT(work_id) DO UPDATE SET
+  audio_stream_index = excluded.audio_stream_index,
+  subtitle_stream_index = excluded.subtitle_stream_index,
+  updated_at = excluded.updated_at
+`
+
+type UpdatePlayTracksParams struct {
+	WorkID              int64         `json:"work_id"`
+	AudioStreamIndex    sql.NullInt64 `json:"audio_stream_index"`
+	SubtitleStreamIndex sql.NullInt64 `json:"subtitle_stream_index"`
+	UpdatedAt           string        `json:"updated_at"`
+}
+
+func (q *Queries) UpdatePlayTracks(ctx context.Context, arg UpdatePlayTracksParams) error {
+	_, err := q.db.ExecContext(ctx, updatePlayTracks,
+		arg.WorkID,
+		arg.AudioStreamIndex,
+		arg.SubtitleStreamIndex,
+		arg.UpdatedAt,
+	)
 	return err
 }
 

@@ -48,6 +48,18 @@ type tracksJSON struct {
 	Subtitles []subtitleTrackJSON `json:"subtitles"`
 }
 
+func sidecarMatches(videoName, subName string) bool {
+	ext := strings.ToLower(filepath.Ext(subName))
+	switch ext {
+	case ".srt", ".ass", ".ssa", ".vtt", ".sup", ".pgs":
+	default:
+		return false
+	}
+	base := strings.ToLower(strings.TrimSuffix(videoName, filepath.Ext(videoName)))
+	stem := strings.ToLower(strings.TrimSuffix(subName, filepath.Ext(subName)))
+	return stem == base || strings.HasPrefix(stem, base+".") || strings.HasPrefix(stem, base+"_")
+}
+
 func textSubtitleCodec(codec string) bool {
 	switch strings.ToLower(codec) {
 	case "subrip", "srt", "ass", "ssa", "text", "mov_text", "tx3g", "webvtt":
@@ -149,6 +161,27 @@ func (s *server) handleFileTracks(w http.ResponseWriter, r *http.Request) {
 			URL: fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key),
 		})
 	}
+	if lib.Source == "115" && f.WorkID.Valid {
+		if sidecars, serr := s.q.ListSubtitleFilesByWork(r.Context(), f.WorkID); serr == nil {
+			for _, sf := range sidecars {
+				if !sidecarMatches(f.FileName, sf.FileName) {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(sf.FileName))
+				conv := textSubtitleCodec(strings.TrimPrefix(ext, ".")) || ext == ".srt" || ext == ".vtt"
+				key := fmt.Sprintf("s115-%d", sf.ID)
+				item := subtitleTrackJSON{
+					Key: key, Source: "external", Ordinal: subOrd, Codec: strings.TrimPrefix(ext, "."),
+					Title: sf.FileName, FileName: sf.FileName, Convertible: conv,
+				}
+				if conv {
+					item.URL = fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key)
+				}
+				out.Subtitles = append(out.Subtitles, item)
+				subOrd++
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -164,10 +197,13 @@ func (s *server) handleFileSubtitle(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(r.PathValue("name"), ".vtt")
 	var ordinal int
 	var isExt bool
+	var sidecarID int64
 	if _, err := fmt.Sscanf(name, "emb-%d", &ordinal); err == nil {
 		isExt = false
 	} else if _, err := fmt.Sscanf(name, "ext-%d", &ordinal); err == nil {
 		isExt = true
+	} else if _, err := fmt.Sscanf(name, "s115-%d", &sidecarID); err == nil && sidecarID > 0 {
+		// 115 sidecar subtitle file row.
 	} else {
 		writeError(w, http.StatusBadRequest, "invalid subtitle track")
 		return
@@ -193,6 +229,25 @@ func (s *server) handleFileSubtitle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 
+	if sidecarID > 0 {
+		sf, serr := s.q.GetMediaFile(ctx, sidecarID)
+		if serr != nil || sf.Valid == 0 || sf.FileKind != "subtitle" || sf.WorkID != f.WorkID {
+			writeError(w, http.StatusNotFound, "subtitle file not found")
+			return
+		}
+		slib, serr := s.q.GetLibrary(ctx, sf.LibraryID)
+		if serr != nil {
+			writeError(w, http.StatusInternalServerError, serr.Error())
+			return
+		}
+		data, cerr := s.runFFmpegCapture(ctx, s.mediaInput(sf, slib), nil)
+		if cerr != nil {
+			writeError(w, http.StatusUnsupportedMediaType, cerr.Error())
+			return
+		}
+		writeVTT(w, data)
+		return
+	}
 	if isExt {
 		extFiles := localExternalSubtitles(lib, f)
 		if ordinal >= len(extFiles) {

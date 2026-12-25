@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
 import { Camera, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from 'lucide-react'
-import { api, fmtClock, type Plan, type Tracks, type WorkDetail } from '../api'
+import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
+import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { detectBrowserDecode, useDeviceProfile } from '../device'
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -25,15 +26,20 @@ export default function WatchPage() {
   const resumedRef = useRef(false)
   const pendingSeekRef = useRef(0)
   const hideTimer = useRef<number | null>(null)
+  const prefAppliedRef = useRef(false)
+  const thumbReqRef = useRef(false)
   const [error, setError] = useState('')
   const [stalled, setStalled] = useState(false)
+  const [thumbMeta, setThumbMeta] = useState<ThumbsMeta | null>(null)
+  const [thumbHover, setThumbHover] = useState<number | null>(null)
 
   const [playing, setPlaying] = useState(false)
   const [current, setCurrent] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [volume, setVolume] = useState(1)
-  const [muted, setMuted] = useState(false)
-  const [rate, setRate] = useState(1)
+  const prefsRef = useRef(loadPlayPrefs())
+  const [volume, setVolume] = useState(prefsRef.current.volume)
+  const [muted, setMuted] = useState(prefsRef.current.muted)
+  const [rate, setRate] = useState(prefsRef.current.rate)
   const [showControls, setShowControls] = useState(true)
   const [isFullscreen, setIsFullscreen] = useState(false)
 
@@ -64,6 +70,106 @@ export default function WatchPage() {
   const subtitleTracks = useMemo(
     () => (tracks.data?.subtitles ?? []).filter((t) => t.convertible && t.url),
     [tracks.data],
+  )
+
+  const subOrdinalOf = useCallback(
+    (key: string): number | null => {
+      if (key === 'off') return null
+      const found = subtitleTracks.find((t) => t.key === key)
+      return found ? found.ordinal : null
+    },
+    [subtitleTracks],
+  )
+
+  const saveTrackPrefs = useCallback(
+    (audioOrdinal: number, subKeyVal: string) => {
+      if (!prefsRef.current.rememberTracks || !workId) return
+      api(`/api/progress/${workId}/tracks`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          audio_stream_index: audioOrdinal,
+          subtitle_stream_index: subOrdinalOf(subKeyVal),
+        }),
+      }).catch(() => {})
+    },
+    [workId, subOrdinalOf],
+  )
+
+  // Restore remembered audio/subtitle tracks, else pick the default subtitle
+  // language from playback prefs (default Chinese).
+  useEffect(() => {
+    if (prefAppliedRef.current || !tracks.data || !detail.data) return
+    prefAppliedRef.current = true
+    const auds = tracks.data.audio ?? []
+    const pr = detail.data.progress
+    const prefs = prefsRef.current
+    if (prefs.rememberTracks && pr && typeof pr.audio_stream_index === 'number') {
+      if (auds.some((a) => a.ordinal === pr.audio_stream_index)) setAudio(pr.audio_stream_index)
+    }
+    let nextSub = 'off'
+    let restored = false
+    if (prefs.rememberTracks && pr && typeof pr.subtitle_stream_index === 'number') {
+      const found = subtitleTracks.find((t) => t.ordinal === pr.subtitle_stream_index)
+      if (found) {
+        nextSub = found.key
+        restored = true
+      }
+    }
+    if (!restored && prefs.defaultSubtitleLanguage !== 'off') {
+      const lang = prefs.defaultSubtitleLanguage
+      const found = subtitleTracks.find((t) => {
+        const l = (t.language || '').toLowerCase()
+        const title = (t.title || t.file_name || '').toLowerCase()
+        if (lang === 'zh') return l.startsWith('chi') || l.startsWith('zh') || l.startsWith('zho') || title.includes('中文') || title.includes('中字') || title.includes('简') || title.includes('繁')
+        if (lang === 'ja') return l.startsWith('ja') || l.startsWith('jpn')
+        if (lang === 'en') return l.startsWith('en') || l.startsWith('eng')
+        return false
+      })
+      if (found) nextSub = found.key
+    }
+    if (nextSub !== 'off') setSubKey(nextSub)
+  }, [tracks.data, detail.data, subtitleTracks])
+
+  const fetchThumbs = useCallback(
+    async (generate: boolean) => {
+      if (!fileId) return
+      try {
+        const m = await api<ThumbsMeta>(`/api/files/${fileId}/thumbs${generate ? '?generate=1' : ''}`)
+        setThumbMeta(m)
+      } catch {
+        setThumbMeta(null)
+      }
+    },
+    [fileId],
+  )
+
+  useEffect(() => {
+    setThumbMeta(null)
+    setThumbHover(null)
+    thumbReqRef.current = false
+  }, [fileId])
+
+  useEffect(() => {
+    if (thumbHover == null || !thumbMeta || thumbMeta.ready || !thumbMeta.generating) return
+    const t = window.setTimeout(() => {
+      void fetchThumbs(false)
+    }, 2000)
+    return () => window.clearTimeout(t)
+  }, [thumbHover, thumbMeta, fetchThumbs])
+
+  const onSeekHover = useCallback(
+    (e: React.MouseEvent<HTMLInputElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+      setThumbHover(ratio)
+      if (!thumbReqRef.current) {
+        thumbReqRef.current = true
+        void fetchThumbs(true)
+      } else if (thumbMeta && !thumbMeta.ready && !thumbMeta.generating) {
+        void fetchThumbs(false)
+      }
+    },
+    [fetchThumbs, thumbMeta],
   )
 
   const plan = useQuery({
@@ -161,8 +267,12 @@ export default function WatchPage() {
     const onVol = () => {
       setVolume(v.volume)
       setMuted(v.muted)
+      patchPlayPrefs({ volume: v.volume, muted: v.muted })
     }
-    const onRate = () => setRate(v.playbackRate)
+    const onRate = () => {
+      setRate(v.playbackRate)
+      patchPlayPrefs({ rate: v.playbackRate })
+    }
     const onErr = () => {
       const code = v.error?.code
       setError(code ? `视频播放出错（MediaError ${code}）` : '视频播放出错')
@@ -223,6 +333,10 @@ export default function WatchPage() {
     const v = videoRef.current
     if (!v) return
     const onMeta = () => {
+      const prefs = prefsRef.current
+      v.volume = prefs.volume
+      v.muted = prefs.muted
+      v.playbackRate = prefs.rate
       if (resumedRef.current) return
       resumedRef.current = true
       const pr = detail.data?.progress
@@ -395,6 +509,7 @@ export default function WatchPage() {
 
   const onSelectFile = (id: number) => {
     resumedRef.current = false
+    prefAppliedRef.current = false
     pendingSeekRef.current = 0
     setAudio(0)
     setSubKey('off')
@@ -408,6 +523,12 @@ export default function WatchPage() {
     pendingSeekRef.current = videoRef.current?.currentTime ?? 0
     resumedRef.current = false
     setAudio(ordinal)
+    saveTrackPrefs(ordinal, subKey)
+  }
+
+  const onSelectSubtitle = (key: string) => {
+    setSubKey(key)
+    saveTrackPrefs(audio, key)
   }
 
   const title = detail.data?.title ?? ''
@@ -441,10 +562,11 @@ export default function WatchPage() {
         onMouseMove={poke}
         onMouseLeave={() => setShowControls(false)}
       >
+        <style>{`.vela-video::cue { font-size: ${prefsRef.current.subtitleSize}px; color: ${prefsRef.current.subtitleColor}; background-color: ${prefsRef.current.subtitleBackground}; }`}</style>
         <video
           ref={videoRef}
           playsInline
-          className="max-h-[80vh] w-full bg-black"
+          className="vela-video max-h-[80vh] w-full bg-black"
           onClick={togglePlay}
           onDoubleClick={toggleFullscreen}
         >
@@ -500,6 +622,35 @@ export default function WatchPage() {
           </div>
         ) : null}
 
+        {thumbHover != null ? (
+          <div
+            className="pointer-events-none absolute bottom-[88px] z-10 -translate-x-1/2"
+            style={{ left: `${thumbHover * 100}%` }}
+          >
+            {thumbMeta?.ready && thumbMeta.src ? (
+              <div>
+                <div
+                  className="overflow-hidden rounded border border-white/25 bg-black shadow-lg"
+                  style={{
+                    width: thumbMeta.tile_width,
+                    height: thumbMeta.tile_height,
+                    backgroundImage: `url(${thumbMeta.src})`,
+                    backgroundRepeat: 'no-repeat',
+                    backgroundPosition: `-${(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) % thumbMeta.cols) * thumbMeta.tile_width}px -${Math.floor(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) / thumbMeta.cols) * thumbMeta.tile_height}px`,
+                  }}
+                />
+                <div className="mt-0.5 text-center text-[11px] text-white drop-shadow">
+                  {fmtClock(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) * thumbMeta.interval_sec)}
+                </div>
+              </div>
+            ) : thumbMeta?.error ? (
+              <div className="rounded bg-black/85 px-2 py-1 text-[11px] text-red-300">时间轴预览生成失败</div>
+            ) : (
+              <div className="rounded bg-black/85 px-2 py-1 text-[11px] text-muted">正在生成时间轴预览…</div>
+            )}
+          </div>
+        ) : null}
+
         {showControls || !playing ? (
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-2 pt-10 text-white">
             <input
@@ -509,8 +660,10 @@ export default function WatchPage() {
               step={0.1}
               value={Math.min(current, duration || current)}
               onChange={(e) => seekTo(Number(e.target.value))}
+              onMouseMove={onSeekHover}
+              onMouseLeave={() => setThumbHover(null)}
               aria-label="进度"
-              className="h-1 w-full cursor-pointer accent-[var(--color-accent)]"
+              className="h-2 w-full cursor-pointer accent-[var(--color-accent)]"
             />
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               <button onClick={togglePlay} title="播放/暂停 (空格)" className="rounded p-1 hover:bg-white/10">
@@ -523,7 +676,7 @@ export default function WatchPage() {
                 {subtitleTracks.length > 0 ? (
                   <select
                     value={subKey}
-                    onChange={(e) => setSubKey(e.target.value)}
+                    onChange={(e) => onSelectSubtitle(e.target.value)}
                     title="字幕"
                     className="h-7 max-w-[160px] rounded border border-white/15 bg-black/60 px-1.5 text-xs"
                   >

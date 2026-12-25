@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { api, fmtDuration, type Library, type WorkDetail, type WorkList } from '../api'
+import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkList } from '../api'
 import { PosterGrid } from '../components'
 
 export default function SearchPage() {
@@ -65,7 +65,7 @@ export function WorkPage() {
         <div className="flex gap-4 md:gap-6">
           <div className="w-32 shrink-0 md:w-48">
             {poster ? (
-              <img src={`/image/${poster.id}`} alt={w.title} className="poster-v" />
+              <img src={`/image/${poster.id}?w=800`} alt={w.title} className="poster-v" />
             ) : (
               <div className="poster-v flex items-center justify-center bg-surface p-2 text-center text-xs text-muted">
                 {w.title}
@@ -374,11 +374,54 @@ function FileOps({ fileId, fileName, workId }: { fileId: number; fileName: strin
   )
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  title: '标题',
+  original_title: '原名',
+  release_date: '发行日期',
+  end_date: '结束日期',
+  duration_sec: '时长',
+  synopsis: '简介',
+  critic_rating: '评分',
+  tagline: '宣传语',
+  official_rating: '分级',
+  homepage_url: '官网',
+  status: '状态',
+  maker: '制作商',
+  label: '厂牌',
+  director: '导演',
+  series_name: '系列',
+  genres: '类型',
+  production_companies: '制作公司',
+  production_countries: '产地',
+  actors: '演员',
+  tags: '标签',
+  cover: '封面',
+  imdb_id: 'IMDb',
+  tmdb_id: 'TMDB',
+  external_ids: '外部 ID',
+}
+
+function fmtPreviewValue(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '（空）'
+  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join('、') : '（空）'
+  if (typeof v === 'object') return JSON.stringify(v)
+  return String(v)
+}
+
 function ScrapeBox({ workId, records }: { workId: number; records: { source: string; status: string; scraped_at: string }[] }) {
   const [url, setUrl] = useState('')
+  const [source, setSource] = useState('')
   const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState('')
+  const [preview, setPreview] = useState<ScrapePreview | null>(null)
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const sources = useQuery({
+    queryKey: ['scrape-sources'],
+    queryFn: () => api<{ items: ScrapeSource[] }>('/api/scrape/sources'),
+  })
   const run = async (useUrl: boolean) => {
     setMsg('刮削中…')
+    setBusy('apply')
     try {
       const res = await api<{ status: string; fields?: string[] }>(`/api/works/${workId}/scrape`, {
         method: 'POST',
@@ -388,8 +431,53 @@ function ScrapeBox({ workId, records }: { workId: number; records: { source: str
       setTimeout(() => window.location.reload(), 400)
     } catch (e) {
       setMsg('失败：' + (e as Error).message)
+    } finally {
+      setBusy('')
     }
   }
+  const doPreview = async () => {
+    setMsg('预览中…')
+    setBusy('preview')
+    try {
+      const p = await api<ScrapePreview>(`/api/works/${workId}/scrape/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ source: source || undefined, url: url.trim() || undefined }),
+      })
+      setPreview(p)
+      const init: Record<string, boolean> = {}
+      for (const f of p.fields) if (f.changed) init[f.key] = true
+      setChecked(init)
+      setMsg(p.status === 'ok' ? `预览完成：${p.fields.length} 个字段` : p.message || `预览状态：${p.status}`)
+    } catch (e) {
+      setMsg('预览失败：' + (e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  const applyPreview = async () => {
+    if (!preview?.token) return
+    const fields = preview.fields.filter((f) => checked[f.key]).map((f) => f.key)
+    if (!fields.length) {
+      setMsg('至少勾选一个字段')
+      return
+    }
+    setBusy('apply')
+    setMsg('应用中…')
+    try {
+      const res = await api<{ status: string; fields?: string[] }>(`/api/works/${workId}/scrape/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ token: preview.token, fields }),
+      })
+      setMsg(`已应用 ${res.fields?.length ?? fields.length} 个字段`)
+      setTimeout(() => window.location.reload(), 400)
+    } catch (e) {
+      setMsg('应用失败：' + (e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  const toggle = (key: string) => setChecked((c) => ({ ...c, [key]: !c[key] }))
+
   return (
     <div className="mt-6 rounded-lg border border-white/5 bg-surface p-3 text-xs">
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -401,20 +489,96 @@ function ScrapeBox({ workId, records }: { workId: number; records: { source: str
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          className="h-8 rounded border border-white/10 bg-bg px-2 text-sm"
+          title="指定来源（留空按类型路由）"
+        >
+          <option value="">自动路由</option>
+          {(sources.data?.items ?? []).map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.name}
+            </option>
+          ))}
+        </select>
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="JavDB / JavBus 作品页 URL（可选）"
           className="h-8 min-w-0 flex-1 rounded border border-white/10 bg-bg px-2 text-sm"
         />
-        <button onClick={() => run(true)} disabled={!url} className="rounded-full border border-white/15 px-3 py-1.5 disabled:opacity-40">
+        <button onClick={doPreview} disabled={busy !== ''} className="rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40">
+          {busy === 'preview' ? '预览中…' : '预览字段'}
+        </button>
+        <button onClick={() => run(true)} disabled={!url || busy !== ''} className="rounded-full border border-white/15 px-3 py-1.5 disabled:opacity-40">
           链接刮削
         </button>
-        <button onClick={() => run(false)} className="rounded-full border border-white/15 px-3 py-1.5">
+        <button onClick={() => run(false)} disabled={busy !== ''} className="rounded-full border border-white/15 px-3 py-1.5 disabled:opacity-40">
           重新刮削
         </button>
         {msg ? <span className="text-muted">{msg}</span> : null}
       </div>
+
+      {preview ? (
+        <div className="mt-3 rounded border border-white/10 bg-bg/60 p-3">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="font-medium">手动刮削预览</span>
+            {preview.sources.map((s) => (
+              <span key={s.source} className="rounded bg-surface2 px-2 py-0.5 text-muted" title={s.error || ''}>
+                {s.source}: {s.status}
+              </span>
+            ))}
+            {preview.token ? (
+              <>
+                <button
+                  onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, f.changed])))}
+                  className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+                >
+                  只勾变更
+                </button>
+                <button
+                  onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, true])))}
+                  className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+                >
+                  全选
+                </button>
+                <button
+                  onClick={applyPreview}
+                  disabled={busy !== ''}
+                  className="ml-auto rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                >
+                  {busy === 'apply' ? '应用中…' : `应用勾选（${preview.fields.filter((f) => checked[f.key]).length}）`}
+                </button>
+              </>
+            ) : null}
+          </div>
+          {preview.fields.length === 0 ? (
+            <div className="text-muted">{preview.message || '没有可预览的字段'}</div>
+          ) : (
+            <div className="max-h-80 space-y-1 overflow-auto">
+              {preview.fields.map((f) => (
+                <label key={f.key} className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-surface/60">
+                  <input
+                    type="checkbox"
+                    checked={!!checked[f.key]}
+                    onChange={() => toggle(f.key)}
+                    className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-accent)]"
+                  />
+                  <span className="w-16 shrink-0 text-muted">{FIELD_LABELS[f.key] || f.key}</span>
+                  <span className="min-w-0 flex-1 truncate text-dim line-through decoration-white/20" title={fmtPreviewValue(f.current)}>
+                    {fmtPreviewValue(f.current)}
+                  </span>
+                  <span className="shrink-0">→</span>
+                  <span className={`min-w-0 flex-1 truncate ${f.changed ? 'text-fg' : 'text-muted'}`} title={fmtPreviewValue(f.proposed)}>
+                    {fmtPreviewValue(f.proposed)}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

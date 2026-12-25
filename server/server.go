@@ -70,6 +70,16 @@ type server struct {
 	transMu sync.Mutex
 	trans   *transcode.Manager
 
+	schedulerTickDur time.Duration
+
+	previewMu sync.Mutex
+	previews  map[string]*previewEntry
+
+	thumbMu sync.Mutex
+	thumbs  map[int64]*thumbState
+
+	imageMu sync.Mutex
+
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
 }
@@ -93,24 +103,36 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/libraries", s.handleCreateLibrary)
 	mux.HandleFunc("POST /api/libraries/{id}/scan", s.handleScanLibrary)
 	mux.HandleFunc("POST /api/libraries/{id}/scrape", s.handleScrapeLibrary)
+	mux.HandleFunc("PATCH /api/libraries/{id}", s.handlePatchLibrary)
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
 	mux.HandleFunc("GET /api/works", s.handleListWorks)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
 	mux.HandleFunc("PATCH /api/works/{id}", s.handlePatchWork)
+	mux.HandleFunc("POST /api/works/batch", s.handleBatchWorks)
+	mux.HandleFunc("POST /api/works/{id}/scrape/preview", s.handleScrapePreview)
+	mux.HandleFunc("POST /api/works/{id}/scrape/apply", s.handleScrapeApply)
 	mux.HandleFunc("GET /api/persons", s.handleListPersons)
+	mux.HandleFunc("POST /api/persons/merge", s.handlePersonMerge)
 	mux.HandleFunc("GET /api/persons/{id}", s.handleGetPerson)
+	mux.HandleFunc("GET /api/persons/{id}/merge-candidates", s.handlePersonMergeCandidates)
+	mux.HandleFunc("GET /api/persons/{id}/gfriends", s.handlePersonGfriends)
+	mux.HandleFunc("POST /api/persons/{id}/gfriends", s.handleImportPersonGfriends)
 	mux.HandleFunc("GET /api/tags", s.handleListTags)
 	mux.HandleFunc("GET /api/tags/{id}", s.handleGetTag)
 	mux.HandleFunc("GET /api/continue", s.handleContinueWatching)
 	mux.HandleFunc("PUT /api/progress/{workId}", s.handlePutProgress)
+	mux.HandleFunc("PUT /api/progress/{workId}/tracks", s.handlePutPlayTracks)
+	mux.HandleFunc("POST /api/images/cleanup", s.handleImageCleanup)
 	mux.HandleFunc("GET /image/{id}", s.handleImage)
 	mux.HandleFunc("GET /api/files/{id}/plan", withPlaybackCORS(s.handleMediaPlan))
 	mux.HandleFunc("OPTIONS /api/files/{id}/plan", withPlaybackCORS(s.handleMediaPlan))
 	mux.HandleFunc("PATCH /api/files/{id}/projection", s.handlePatchProjection)
 	mux.HandleFunc("GET /api/files/{id}/tracks", withPlaybackCORS(s.handleFileTracks))
 	mux.HandleFunc("GET /api/files/{id}/subtitles/{name}", withPlaybackCORS(s.handleFileSubtitle))
+	mux.HandleFunc("GET /api/files/{id}/thumbs", s.handleFileThumbs)
+	mux.HandleFunc("GET /api/files/{id}/thumbs.jpg", s.handleFileThumbsImage)
 	mux.HandleFunc("POST /api/files/{id}/rename", s.handleFileRename)
 	mux.HandleFunc("POST /api/files/{id}/move", s.handleFileMove)
 	mux.HandleFunc("DELETE /api/files/{id}", s.handleFileDelete)
@@ -224,6 +246,7 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 		slog.Warn("mark interrupted jobs", "err", err)
 	}
 
+	go s.runScheduler(ctx)
 	handler := s.routes()
 	httpSrv := &http.Server{
 		Addr:              listenAddr(port),

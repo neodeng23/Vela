@@ -117,6 +117,52 @@ func (s *server) handleFileRename(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "file_name": name, "relative_path": newRel})
 }
 
+type httpStatusError struct {
+	status int
+	msg    string
+}
+
+func (e *httpStatusError) Error() string { return e.msg }
+
+func writeOpError(w http.ResponseWriter, err error) {
+	var he *httpStatusError
+	if errors.As(err, &he) {
+		writeError(w, he.status, he.msg)
+		return
+	}
+	writeFileOpError(w, err)
+}
+
+// deleteMediaFile deletes one file at its source (115 recycle bin / local
+// os.Remove) and marks the media_file row invalid.
+func (s *server) deleteMediaFile(ctx context.Context, f model.MediaFile, lib model.Library) error {
+	switch lib.Source {
+	case "115":
+		cli := s.files115()
+		if cli == nil {
+			return &httpStatusError{http.StatusServiceUnavailable, "115 is not configured"}
+		}
+		fid := f.Cid.String
+		if fid == "" {
+			return &httpStatusError{http.StatusConflict, "file has no 115 cid"}
+		}
+		if err := cli.Delete(ctx, []string{fid}, f.ParentCid.String); err != nil {
+			return err
+		}
+	case "local":
+		full := filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
+		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+			return &httpStatusError{http.StatusInternalServerError, err.Error()}
+		}
+	default:
+		return &httpStatusError{http.StatusBadGateway, "unsupported library source"}
+	}
+	if err := s.q.MarkMediaFileInvalid(ctx, f.ID); err != nil {
+		return &httpStatusError{http.StatusInternalServerError, err.Error()}
+	}
+	return nil
+}
+
 // handleFileDelete deletes one media file: 115 goes to the recycle bin
 // (rb/delete), local is os.Remove; the media_file row is marked invalid.
 func (s *server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
@@ -140,34 +186,8 @@ func (s *server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	switch lib.Source {
-	case "115":
-		cli := s.files115()
-		if cli == nil {
-			writeError(w, http.StatusServiceUnavailable, "115 is not configured")
-			return
-		}
-		fid := f.Cid.String
-		if fid == "" {
-			writeError(w, http.StatusConflict, "file has no 115 cid")
-			return
-		}
-		if err := cli.Delete(ctx, []string{fid}, f.ParentCid.String); err != nil {
-			writeFileOpError(w, err)
-			return
-		}
-	case "local":
-		full := filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
-		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	default:
-		writeError(w, http.StatusBadGateway, "unsupported library source")
-		return
-	}
-	if err := s.q.MarkMediaFileInvalid(ctx, id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.deleteMediaFile(ctx, f, lib); err != nil {
+		writeOpError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -212,6 +232,81 @@ func (s *server) relativePathFor115Move(ctx context.Context, cli files115, targe
 	return strings.Join(parts, "/")
 }
 
+// moveMediaFile moves one file to targetLibraryID (or its current library)
+// and folder (115 targetCID / local targetPath), updating media_file.
+func (s *server) moveMediaFile(ctx context.Context, f model.MediaFile, lib model.Library, targetLibraryID int64, targetCID, targetPath string) (map[string]any, error) {
+	if targetLibraryID <= 0 {
+		targetLibraryID = f.LibraryID
+	}
+	tlib, err := s.q.GetLibrary(ctx, targetLibraryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, &httpStatusError{http.StatusNotFound, "target library not found"}
+	}
+	if err != nil {
+		return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
+	}
+	if lib.Source != tlib.Source {
+		return nil, &httpStatusError{http.StatusBadRequest, "cannot move between 115 and local libraries"}
+	}
+	switch lib.Source {
+	case "115":
+		cli := s.files115()
+		if cli == nil {
+			return nil, &httpStatusError{http.StatusServiceUnavailable, "115 is not configured"}
+		}
+		fid := f.Cid.String
+		if fid == "" {
+			return nil, &httpStatusError{http.StatusConflict, "file has no 115 cid"}
+		}
+		cid := strings.TrimSpace(targetCID)
+		if cid == "" {
+			cid = tlib.RootCid.String
+		}
+		if cid == "" {
+			return nil, &httpStatusError{http.StatusBadRequest, "target_cid or a 115 target library is required"}
+		}
+		if err := cli.Move(ctx, []string{fid}, cid); err != nil {
+			return nil, err
+		}
+		newRel := s.relativePathFor115Move(ctx, cli, cid, tlib.RootCid.String, f.FileName)
+		if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+			LibraryID:    targetLibraryID,
+			ParentCid:    sql.NullString{String: cid, Valid: true},
+			RelativePath: newRel, FileName: f.FileName, ID: f.ID,
+		}); err != nil {
+			return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
+		}
+		return map[string]any{"ok": true, "library_id": targetLibraryID, "parent_cid": cid, "relative_path": newRel}, nil
+	case "local":
+		root := tlib.RootPath.String
+		if root == "" {
+			return nil, &httpStatusError{http.StatusBadGateway, "target library has no root path"}
+		}
+		targetDirRel := strings.TrimSpace(targetPath)
+		targetDir := filepath.Join(root, filepath.FromSlash(targetDirRel))
+		if !pathWithin(root, targetDir) {
+			return nil, &httpStatusError{http.StatusBadRequest, "target path is outside the library root"}
+		}
+		oldFull := filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
+		newFull := filepath.Join(targetDir, f.FileName)
+		if err := os.Rename(oldFull, newFull); err != nil {
+			return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
+		}
+		newRel := f.FileName
+		if rel := filepath.ToSlash(filepath.Clean(filepath.Join(targetDirRel, f.FileName))); rel != "." {
+			newRel = rel
+		}
+		if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+			LibraryID: targetLibraryID, ParentCid: sql.NullString{}, RelativePath: newRel, FileName: f.FileName, ID: f.ID,
+		}); err != nil {
+			return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
+		}
+		return map[string]any{"ok": true, "library_id": targetLibraryID, "relative_path": newRel}, nil
+	default:
+		return nil, &httpStatusError{http.StatusBadGateway, "unsupported library source"}
+	}
+}
+
 // handleFileMove moves one media file into a target library / folder: 115
 // uses files/move (fids + destination cid), local uses os.Rename. Cross-library
 // moves update media_file.library_id.
@@ -245,89 +340,12 @@ func (s *server) handleFileMove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	targetLibID := req.TargetLibraryID
-	if targetLibID <= 0 {
-		targetLibID = f.LibraryID
-	}
-	tlib, err := s.q.GetLibrary(ctx, targetLibID)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "target library not found")
-		return
-	}
+	out, err := s.moveMediaFile(ctx, f, lib, req.TargetLibraryID, req.TargetCID, req.TargetPath)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeOpError(w, err)
 		return
 	}
-	if lib.Source != tlib.Source {
-		writeError(w, http.StatusBadRequest, "cannot move between 115 and local libraries")
-		return
-	}
-	switch lib.Source {
-	case "115":
-		cli := s.files115()
-		if cli == nil {
-			writeError(w, http.StatusServiceUnavailable, "115 is not configured")
-			return
-		}
-		fid := f.Cid.String
-		if fid == "" {
-			writeError(w, http.StatusConflict, "file has no 115 cid")
-			return
-		}
-		targetCID := strings.TrimSpace(req.TargetCID)
-		if targetCID == "" {
-			targetCID = tlib.RootCid.String
-		}
-		if targetCID == "" {
-			writeError(w, http.StatusBadRequest, "target_cid or a 115 target library is required")
-			return
-		}
-		if err := cli.Move(ctx, []string{fid}, targetCID); err != nil {
-			writeFileOpError(w, err)
-			return
-		}
-		newRel := s.relativePathFor115Move(ctx, cli, targetCID, tlib.RootCid.String, f.FileName)
-		if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
-			LibraryID:    targetLibID,
-			ParentCid:    sql.NullString{String: targetCID, Valid: true},
-			RelativePath: newRel, FileName: f.FileName, ID: f.ID,
-		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "library_id": targetLibID, "parent_cid": targetCID, "relative_path": newRel})
-	case "local":
-		root := tlib.RootPath.String
-		if root == "" {
-			writeError(w, http.StatusBadGateway, "target library has no root path")
-			return
-		}
-		targetDirRel := strings.TrimSpace(req.TargetPath)
-		targetDir := filepath.Join(root, filepath.FromSlash(targetDirRel))
-		if !pathWithin(root, targetDir) {
-			writeError(w, http.StatusBadRequest, "target path is outside the library root")
-			return
-		}
-		oldFull := filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
-		newFull := filepath.Join(targetDir, f.FileName)
-		if err := os.Rename(oldFull, newFull); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		newRel := f.FileName
-		if rel := filepath.ToSlash(filepath.Clean(filepath.Join(targetDirRel, f.FileName))); rel != "." {
-			newRel = rel
-		}
-		if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
-			LibraryID: targetLibID, ParentCid: sql.NullString{}, RelativePath: newRel, FileName: f.FileName, ID: f.ID,
-		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "library_id": targetLibID, "relative_path": newRel})
-	default:
-		writeError(w, http.StatusBadGateway, "unsupported library source")
-	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handle115Browse lists directories under a 115 cid (move / mkdir picker).

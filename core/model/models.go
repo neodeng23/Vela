@@ -32,6 +32,7 @@ type Image struct {
 	Width       sql.NullInt64  `json:"width"`
 	Height      sql.NullInt64  `json:"height"`
 	ThumbPath   sql.NullString `json:"thumb_path"`
+	MidPath     sql.NullString `json:"mid_path"`
 	CreatedAt   string         `json:"created_at"`
 }
 

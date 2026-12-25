@@ -1,0 +1,613 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/neodeng23/Vela/core/model"
+)
+
+type gfriendsEntry struct {
+	Category string
+	File     string
+	Display  string
+	URL      string
+	Rank     int
+}
+
+type gfriendsIndex struct {
+	byName map[string][]gfriendsEntry // normalized display stem -> entries (best first)
+}
+
+var gfriendsRawBase = "https://raw.githubusercontent.com/gfriends/gfriends/master/Content/"
+
+var gfriendsRankOrder = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+func personNorm(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case ' ', '\t', '\n', '\r', '\u3000', '\u00a0':
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func (s *server) gfriendsIndexPath(ctx context.Context) string {
+	if v, err := s.q.GetSetting(ctx, "gfriends.index_path"); err == nil && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{
+		filepath.Join(home, "code", "sakuramedia", "data", "cache", "gfriends", "gfriends-filetree.json"),
+		filepath.Join(s.dataDir, "gfriends-filetree.json"),
+	}
+	for _, p := range candidates {
+		if p != "" {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func (s *server) loadGfriendsIndex(ctx context.Context) (*gfriendsIndex, error) {
+	p := s.gfriendsIndexPath(ctx)
+	if p == "" {
+		return nil, errors.New("gfriends index not found")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Content map[string]map[string]string `json:"Content"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("parse gfriends index: %w", err)
+	}
+	idx := &gfriendsIndex{byName: map[string][]gfriendsEntry{}}
+	for category, items := range doc.Content {
+		rank := len(gfriendsRankOrder)
+		if category != "" {
+			if i := strings.IndexByte(gfriendsRankOrder, strings.ToLower(category[:1])[0]); i >= 0 {
+				rank = i
+			}
+		}
+		for displayKey, stored := range items {
+			stem := strings.TrimSuffix(displayKey, path.Ext(displayKey))
+			nameNorm := personNorm(stem)
+			stored = strings.SplitN(stored, "?", 2)[0]
+			if nameNorm == "" || stored == "" {
+				continue
+			}
+			e := gfriendsEntry{
+				Category: category, File: stored, Display: displayKey, Rank: rank,
+				URL: gfriendsRawBase + url.PathEscape(category) + "/" + url.PathEscape(stored),
+			}
+			idx.byName[nameNorm] = append(idx.byName[nameNorm], e)
+		}
+	}
+	for k := range idx.byName {
+		list := idx.byName[k]
+		sort.SliceStable(list, func(i, j int) bool {
+			if list[i].Rank != list[j].Rank {
+				return list[i].Rank < list[j].Rank
+			}
+			if list[i].Category != list[j].Category {
+				return list[i].Category < list[j].Category
+			}
+			return list[i].File < list[j].File
+		})
+		idx.byName[k] = list
+	}
+	return idx, nil
+}
+
+func (s *server) personKeys(ctx context.Context, p model.Person) []string {
+	keys := []string{}
+	seen := map[string]bool{}
+	add := func(v string) {
+		k := personNorm(v)
+		if k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	add(p.Name)
+	add(p.Kana.String)
+	add(p.Romaji.String)
+	if rows, err := s.q.ListAllPersonAliases(ctx); err == nil {
+		for _, a := range rows {
+			if a.PersonID == p.ID {
+				add(a.Alias)
+			}
+		}
+	}
+	return keys
+}
+
+func (s *server) handlePersonGfriends(w http.ResponseWriter, r *http.Request) {
+	id, err := strconvParseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	p, err := s.q.GetPersonRaw(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	idx, err := s.loadGfriendsIndex(r.Context())
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	keys := s.personKeys(r.Context(), p)
+	seen := map[string]bool{}
+	items := []map[string]any{}
+	for _, k := range keys {
+		for _, e := range idx.byName[k] {
+			u := e.Category + "/" + e.File
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			items = append(items, map[string]any{
+				"category": e.Category, "file": e.File, "display": e.Display, "url": e.URL,
+			})
+			if len(items) >= 24 {
+				break
+			}
+		}
+		if len(items) >= 24 {
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"person_id": id, "items": items})
+}
+
+func (s *server) handleImportPersonGfriends(w http.ResponseWriter, r *http.Request) {
+	id, err := strconvParseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	var req struct {
+		Category string `json:"category"`
+		File     string `json:"file"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	p, err := s.q.GetPersonRaw(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if p.ImageOverrideID.Valid {
+		writeError(w, http.StatusConflict, "avatar override is set")
+		return
+	}
+	if s.dataDir == "" {
+		writeError(w, http.StatusInternalServerError, "data dir unavailable")
+		return
+	}
+	idx, err := s.loadGfriendsIndex(r.Context())
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var chosen *gfriendsEntry
+	for _, list := range idx.byName {
+		for i := range list {
+			if list[i].Category == req.Category && list[i].File == req.File {
+				chosen = &list[i]
+				break
+			}
+		}
+		if chosen != nil {
+			break
+		}
+	}
+	if chosen == nil {
+		writeError(w, http.StatusBadRequest, "gfriends entry not found in index")
+		return
+	}
+	ext := strings.ToLower(path.Ext(chosen.File))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp":
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported avatar image type")
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	hreq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, chosen.URL, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(hreq)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("gfriends download failed: HTTP %d", resp.StatusCode))
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil || len(data) == 0 {
+		writeError(w, http.StatusBadGateway, "empty avatar download")
+		return
+	}
+	relDir := filepath.Join("images", "people", fmt.Sprint(id))
+	if err := os.MkdirAll(filepath.Join(s.dataDir, relDir), 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	relPath := filepath.ToSlash(filepath.Join(relDir, fmt.Sprintf("avatar-%d%s", time.Now().UnixNano(), ext)))
+	full := filepath.Join(s.dataDir, filepath.FromSlash(relPath))
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res, err := s.q.InsertPersonAvatar(r.Context(), model.InsertPersonAvatarParams{
+		PersonID: sql.NullInt64{Int64: id, Valid: true}, Path: relPath,
+		SourceUrl: nsStr(chosen.URL), Source: nsStr("gfriends"), CreatedAt: model.Now(),
+	})
+	if err != nil {
+		_ = os.Remove(full)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	imgID, _ := res.LastInsertId()
+	if err := s.q.SetPersonImage(r.Context(), model.SetPersonImageParams{
+		ImageID: sql.NullInt64{Int64: imgID, Valid: true}, UpdatedAt: model.Now(), ID: id,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "image_id": imgID, "path": relPath})
+}
+
+func levenshtein(a, b string) int {
+	ar, br := []rune(a), []rune(b)
+	if len(ar) == 0 {
+		return len(br)
+	}
+	if len(br) == 0 {
+		return len(ar)
+	}
+	prev := make([]int, len(br)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ar); i++ {
+		cur := make([]int, len(br)+1)
+		cur[0] = i
+		for j := 1; j <= len(br); j++ {
+			cost := 1
+			if ar[i-1] == br[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if cur[j-1]+1 < m {
+				m = cur[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			cur[j] = m
+		}
+		prev = cur
+	}
+	return prev[len(br)]
+}
+
+type mergeCandidate struct {
+	Person  personJSON `json:"person"`
+	Score   int        `json:"score"`
+	Reasons []string   `json:"reasons"`
+}
+
+func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Request) {
+	id, err := strconvParseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	ctx := r.Context()
+	me, err := s.q.GetPersonRaw(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	persons, err := s.q.ListActivePersonsRaw(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	counts := map[int64]int64{}
+	if rows, err := s.q.ListPersonsWithCounts(ctx, 5000); err == nil {
+		for _, row := range rows {
+			counts[row.ID] = row.WorkCount
+		}
+	}
+	aliases := map[int64][]string{}
+	if rows, err := s.q.ListAllPersonAliases(ctx); err == nil {
+		for _, a := range rows {
+			aliases[a.PersonID] = append(aliases[a.PersonID], a.Alias)
+		}
+	}
+	keysOf := func(p model.Person) []string {
+		keys := []string{}
+		seen := map[string]bool{}
+		add := func(v string) {
+			k := personNorm(v)
+			if k != "" && !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		add(p.Name)
+		add(p.Kana.String)
+		add(p.Romaji.String)
+		for _, a := range aliases[p.ID] {
+			add(a)
+		}
+		return keys
+	}
+	idx, _ := s.loadGfriendsIndex(ctx)
+	storedSets := map[string]map[string]bool{}
+	if idx != nil {
+		for k, list := range idx.byName {
+			set := map[string]bool{}
+			for _, e := range list {
+				set[strings.ToLower(e.File)] = true
+			}
+			storedSets[k] = set
+		}
+	}
+	myKeys := keysOf(me)
+	myStored := map[string]bool{}
+	for _, k := range myKeys {
+		for f := range storedSets[k] {
+			myStored[f] = true
+		}
+	}
+	myName := personNorm(me.Name)
+	cands := []mergeCandidate{}
+	for _, p := range persons {
+		if p.ID == me.ID {
+			continue
+		}
+		score := 0
+		reasons := []string{}
+		if len(myStored) > 0 {
+			theirStored := map[string]bool{}
+			for _, k := range keysOf(p) {
+				for f := range storedSets[k] {
+					theirStored[f] = true
+				}
+			}
+			shared := false
+			for f := range theirStored {
+				if myStored[f] {
+					shared = true
+					break
+				}
+			}
+			if shared {
+				score += 4
+				reasons = append(reasons, "gfriends_alias")
+			}
+		}
+		theirName := personNorm(p.Name)
+		if myName != "" && theirName != "" {
+			minLen := len([]rune(myName))
+			if l := len([]rune(theirName)); l < minLen {
+				minLen = l
+			}
+			similar := false
+			if myName == theirName {
+				similar = true
+			} else if minLen >= 3 && (strings.Contains(myName, theirName) || strings.Contains(theirName, myName)) {
+				similar = true
+			} else {
+				lim := 0
+				if minLen >= 8 {
+					lim = 2
+				} else if minLen >= 4 {
+					lim = 1
+				}
+				if lim > 0 && levenshtein(myName, theirName) <= lim {
+					similar = true
+				}
+			}
+			if similar {
+				score += 2
+				reasons = append(reasons, "similar_name")
+			}
+		}
+		if me.Birthday.Valid && me.Birthday.String != "" && p.Birthday.Valid && me.Birthday.String == p.Birthday.String {
+			score += 1
+			reasons = append(reasons, "same_birthday")
+		}
+		if score == 0 {
+			continue
+		}
+		cands = append(cands, mergeCandidate{
+			Person: personJSON{ID: p.ID, Name: p.Name, Kind: p.Kind, ImageID: p.ImageID.Int64, WorkCount: counts[p.ID]},
+			Score:  score, Reasons: reasons,
+		})
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].Score != cands[j].Score {
+			return cands[i].Score > cands[j].Score
+		}
+		return cands[i].Person.WorkCount > cands[j].Person.WorkCount
+	})
+	if len(cands) > 30 {
+		cands = cands[:30]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"person_id": id, "items": cands})
+}
+
+func mergeNullStr(dst, src sql.NullString) sql.NullString {
+	if dst.Valid && dst.String != "" {
+		return dst
+	}
+	if src.Valid && src.String != "" {
+		return src
+	}
+	return dst
+}
+
+func mergeNullInt(dst, src sql.NullInt64) sql.NullInt64 {
+	if dst.Valid {
+		return dst
+	}
+	return src
+}
+
+func (s *server) handlePersonMerge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SourceID int64 `json:"source_id"`
+		TargetID int64 `json:"target_id"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.SourceID <= 0 || req.TargetID <= 0 || req.SourceID == req.TargetID {
+		writeError(w, http.StatusBadRequest, "source_id and target_id must be distinct positive ids")
+		return
+	}
+	ctx := r.Context()
+	src, err := s.q.GetPersonRaw(ctx, req.SourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "source person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	dst, err := s.q.GetPersonRaw(ctx, req.TargetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "target person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if src.MergedInto.Valid || dst.MergedInto.Valid {
+		writeError(w, http.StatusConflict, "person is already merged")
+		return
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	now := model.Now()
+	steps := []func() error{
+		func() error {
+			return q.DeleteConflictingAliases(ctx, model.DeleteConflictingAliasesParams{PersonID: req.TargetID, PersonID_2: req.SourceID})
+		},
+		func() error {
+			return q.MovePersonAliases(ctx, model.MovePersonAliasesParams{
+				PersonID: req.TargetID, Source: fmt.Sprintf("merge:%d", req.SourceID), PersonID_2: req.SourceID,
+			})
+		},
+		func() error {
+			return q.MergeWorkPersonRows(ctx, model.MergeWorkPersonRowsParams{PersonID: req.TargetID, PersonID_2: req.SourceID})
+		},
+		func() error { return q.DeleteWorkPersonsByPerson(ctx, req.SourceID) },
+		func() error {
+			return q.MovePersonImages(ctx, model.MovePersonImagesParams{
+				PersonID:   sql.NullInt64{Int64: req.TargetID, Valid: true},
+				PersonID_2: sql.NullInt64{Int64: req.SourceID, Valid: true},
+			})
+		},
+		func() error {
+			return q.UpdatePersonProfile(ctx, model.UpdatePersonProfileParams{
+				Kana: mergeNullStr(dst.Kana, src.Kana), Romaji: mergeNullStr(dst.Romaji, src.Romaji),
+				Gender: mergeNullStr(dst.Gender, src.Gender), Birthday: mergeNullStr(dst.Birthday, src.Birthday),
+				HeightCm: mergeNullInt(dst.HeightCm, src.HeightCm), BustCm: mergeNullInt(dst.BustCm, src.BustCm),
+				WaistCm: mergeNullInt(dst.WaistCm, src.WaistCm), HipsCm: mergeNullInt(dst.HipsCm, src.HipsCm),
+				Cup: mergeNullStr(dst.Cup, src.Cup), Birthplace: mergeNullStr(dst.Birthplace, src.Birthplace),
+				BloodType: mergeNullStr(dst.BloodType, src.BloodType), DebutYear: mergeNullInt(dst.DebutYear, src.DebutYear),
+				UpdatedAt: now, ID: req.TargetID,
+			})
+		},
+		func() error {
+			if !dst.ImageID.Valid && src.ImageID.Valid {
+				return q.SetPersonImage(ctx, model.SetPersonImageParams{ImageID: src.ImageID, UpdatedAt: now, ID: req.TargetID})
+			}
+			return nil
+		},
+		func() error {
+			return q.SetPersonMergedInto(ctx, model.SetPersonMergedIntoParams{
+				MergedInto: sql.NullInt64{Int64: req.TargetID, Valid: true}, UpdatedAt: now, ID: req.SourceID,
+			})
+		},
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "target_id": req.TargetID, "merged_source_id": req.SourceID,
+	})
+}
+
+func strconvParseID(s string) (int64, error) {
+	var id int64
+	_, err := fmt.Sscanf(s, "%d", &id)
+	if err != nil || id <= 0 {
+		return 0, errors.New("invalid id")
+	}
+	return id, nil
+}

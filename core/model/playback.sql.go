@@ -11,7 +11,7 @@ import (
 )
 
 const getImage = `-- name: GetImage :one
-SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, created_at FROM image WHERE id = ?
+SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, mid_path, created_at FROM image WHERE id = ?
 `
 
 func (q *Queries) GetImage(ctx context.Context, id int64) (Image, error) {
@@ -29,6 +29,7 @@ func (q *Queries) GetImage(ctx context.Context, id int64) (Image, error) {
 		&i.Width,
 		&i.Height,
 		&i.ThumbPath,
+		&i.MidPath,
 		&i.CreatedAt,
 	)
 	return i, err

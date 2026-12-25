@@ -266,6 +266,7 @@ CREATE TABLE IF NOT EXISTS image (
   width          INTEGER,
   height         INTEGER,
   thumb_path     TEXT,
+  mid_path       TEXT,
   created_at     TEXT NOT NULL
 );
 

@@ -49,9 +49,8 @@ function LibraryRow({
   onMsg: (m: string) => void
 }) {
   const qc = useQueryClient()
-  const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number; watch?: boolean }
+  const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
-  const [watch, setWatch] = useState(!!cfg.watch)
   const [saving, setSaving] = useState(false)
   const save = async () => {
     const n = Number(intervalMin)
@@ -64,7 +63,7 @@ function LibraryRow({
       await api(`/api/libraries/${l.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          scan_settings: { ...(l.scan_settings ?? {}), scan_interval_minutes: Math.floor(n), watch },
+          scan_settings: { scan_interval_minutes: Math.floor(n) },
         }),
       })
       await qc.invalidateQueries({ queryKey: ['libraries'] })
@@ -97,12 +96,6 @@ function LibraryRow({
           />
           分
         </label>
-        {l.source === 'local' ? (
-          <label className="flex items-center gap-1 text-muted" title="本地库目录变化时自动触发一次扫描">
-            <input type="checkbox" checked={watch} onChange={(e) => setWatch(e.target.checked)} className="accent-[var(--color-accent)]" />
-            目录监听
-          </label>
-        ) : null}
         <button
           onClick={save}
           disabled={saving}
@@ -134,7 +127,7 @@ function LibrariesTab() {
   return (
     <div>
       <div className="mb-3 text-xs text-muted">
-        定时扫描按分钟轮询；本地库可开目录监听（检测到文件变化后自动增量扫描，115 库仅支持定时）。
+        定时扫描按分钟轮询；也可以随时点「扫描」手动触发。本地目录变化不会自动扫描。
       </div>
       {msg ? <div className="mb-3 text-xs text-muted">{msg}</div> : null}
       <div className="overflow-hidden rounded-lg border border-white/5">

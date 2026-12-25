@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../app_paths.dart';
 import '../config.dart';
 import '../theme.dart';
 
@@ -271,12 +272,12 @@ class _StandaloneCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             '• 启动随包的 vela-server.exe（127.0.0.1:7788）\n'
-            '• 数据保存在 %APPDATA%\\Vela\n'
+            '• 数据保存在 ${toolDataDir()}（与 vela.exe 同目录）\n'
             '• 需要 vela-server.exe 与 ffmpeg.exe 和客户端在同一目录\n'
             '• 管理区用浏览器打开 127.0.0.1:7788/admin',
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 13,
               height: 1.7,
               color: VelaColors.muted,

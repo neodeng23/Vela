@@ -4,12 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"hash/fnv"
-	"io/fs"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -24,8 +20,7 @@ var (
 )
 
 type libraryScanConfig struct {
-	ScanIntervalMinutes int  `json:"scan_interval_minutes"`
-	Watch               bool `json:"watch"`
+	ScanIntervalMinutes int `json:"scan_interval_minutes"`
 }
 
 func parseScanConfig(raw string) libraryScanConfig {
@@ -36,8 +31,10 @@ func parseScanConfig(raw string) libraryScanConfig {
 	return c
 }
 
-// handlePatchLibrary updates scan_settings (cron interval / watch toggle) and
-// visibility. scan_settings is stored as the caller supplied JSON object.
+// handlePatchLibrary updates scan_settings (scheduled scan interval in
+// minutes) and visibility. scan_settings is stored as the caller supplied
+// JSON object; scanning itself is started manually from the library page or
+// by the interval scheduler.
 func (s *server) handlePatchLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -98,24 +95,19 @@ func (s *server) handlePatchLibrary(w http.ResponseWriter, r *http.Request) {
 }
 
 // schedulerState lives only in the server process: per-library last auto
-// enqueue time and the last directory signature seen by the local watcher.
+// enqueue time for interval-based scans.
 type schedulerState struct {
-	lastAuto  map[int64]time.Time
-	watchSig  map[int64]uint64
-	lastWatch map[int64]time.Time
+	lastAuto map[int64]time.Time
 }
 
 func newSchedulerState() *schedulerState {
-	return &schedulerState{
-		lastAuto:  map[int64]time.Time{},
-		watchSig:  map[int64]uint64{},
-		lastWatch: map[int64]time.Time{},
-	}
+	return &schedulerState{lastAuto: map[int64]time.Time{}}
 }
 
-// runScheduler polls once every 10s: it starts scans for libraries whose
-// scan_settings.scan_interval_minutes elapsed, and watches local library
-// directories (signature change => one incremental scan).
+// runScheduler polls once every 10s and starts scans for libraries whose
+// scan_settings.scan_interval_minutes elapsed. Local library scanning is
+// otherwise manual (POST /api/libraries/{id}/scan); there is no directory
+// watcher.
 func (s *server) runScheduler(ctx context.Context) {
 	if s.schedulerTickDur <= 0 {
 		s.schedulerTickDur = 10 * time.Second
@@ -141,60 +133,17 @@ func (s *server) schedulerTick(ctx context.Context, st *schedulerState, now time
 	}
 	for _, lib := range libs {
 		cfg := parseScanConfig(lib.ScanSettings)
-		if cfg.ScanIntervalMinutes > 0 {
-			last := st.lastAuto[lib.ID]
-			if last.IsZero() || now.Sub(last) >= time.Duration(cfg.ScanIntervalMinutes)*time.Minute {
-				st.lastAuto[lib.ID] = now
-				if _, err := s.enqueueScan(ctx, lib); err != nil && !errors.Is(err, errScanRunning) {
-					slog.Warn("scheduled scan failed to start", "library", lib.Name, "err", err)
-				} else if err == nil {
-					slog.Info("scheduled scan started", "library", lib.Name)
-				}
-			}
+		if cfg.ScanIntervalMinutes <= 0 {
+			continue
 		}
-		if cfg.Watch && lib.Source == "local" && lib.RootPath.String != "" {
-			sig, err := localDirSignature(lib.RootPath.String)
-			if err != nil {
-				continue
+		last := st.lastAuto[lib.ID]
+		if last.IsZero() || now.Sub(last) >= time.Duration(cfg.ScanIntervalMinutes)*time.Minute {
+			st.lastAuto[lib.ID] = now
+			if _, err := s.enqueueScan(ctx, lib); err != nil && !errors.Is(err, errScanRunning) {
+				slog.Warn("scheduled scan failed to start", "library", lib.Name, "err", err)
+			} else if err == nil {
+				slog.Info("scheduled scan started", "library", lib.Name)
 			}
-			prev, seen := st.watchSig[lib.ID]
-			st.watchSig[lib.ID] = sig
-			if seen && prev != sig {
-				if now.Sub(st.lastWatch[lib.ID]) < 3*time.Second {
-					continue
-				}
-				st.lastWatch[lib.ID] = now
-				if _, err := s.enqueueScan(ctx, lib); err != nil && !errors.Is(err, errScanRunning) {
-					slog.Warn("watch scan failed to start", "library", lib.Name, "err", err)
-				} else if err == nil {
-					slog.Info("directory change detected; scan started", "library", lib.Name)
-				}
-			}
-		} else {
-			delete(st.watchSig, lib.ID)
 		}
 	}
-}
-
-// localDirSignature hashes path + size + mtime of every regular file under
-// root. Directory listing order from WalkDir is lexical, so the hash is stable.
-func localDirSignature(root string) (uint64, error) {
-	h := fnv.New64a()
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		_, _ = h.Write([]byte(p))
-		_, _ = h.Write([]byte{0})
-		_, _ = fmt.Fprintf(h, "%d:%d\n", info.Size(), info.ModTime().UnixNano())
-		return nil
-	})
-	return h.Sum64(), err
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
@@ -32,6 +33,12 @@ type gfriendsIndex struct {
 }
 
 var gfriendsRawBase = "https://raw.githubusercontent.com/gfriends/gfriends/master/Content/"
+
+var gfriendsIndexURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/Filetree.json"
+
+const gfriendsIndexMaxBytes = 32 << 20
+
+var gfriendsIndexMu sync.Mutex
 
 var gfriendsRankOrder = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -52,19 +59,61 @@ func (s *server) gfriendsIndexPath(ctx context.Context) string {
 	if v, err := s.q.GetSetting(ctx, "gfriends.index_path"); err == nil && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v)
 	}
-	home, _ := os.UserHomeDir()
-	candidates := []string{
-		filepath.Join(home, "code", "sakuramedia", "data", "cache", "gfriends", "gfriends-filetree.json"),
-		filepath.Join(s.dataDir, "gfriends-filetree.json"),
+	if s.dataDir == "" {
+		return ""
 	}
-	for _, p := range candidates {
-		if p != "" {
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p
-			}
-		}
+	return filepath.Join(s.dataDir, "gfriends", "gfriends-filetree.json")
+}
+
+// downloadGfriendsIndex fetches the Gfriends filetree into the data directory
+// (on Windows: <tool dir>\data\gfriends\). It is only called when the index
+// file is missing; an operator-supplied gfriends.index_path still wins.
+func (s *server) downloadGfriendsIndex(ctx context.Context, path string) error {
+	gfriendsIndexMu.Lock()
+	defer gfriendsIndexMu.Unlock()
+	if st, err := os.Stat(path); err == nil && !st.IsDir() && st.Size() > 0 {
+		return nil
 	}
-	return ""
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, gfriendsIndexURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("gfriends index HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, gfriendsIndexMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > gfriendsIndexMaxBytes {
+		return errors.New("gfriends index too large")
+	}
+	var doc struct {
+		Content map[string]map[string]string `json:"Content"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
+		return errors.New("gfriends index is not valid Filetree.json")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (s *server) loadGfriendsIndex(ctx context.Context) (*gfriendsIndex, error) {
@@ -73,6 +122,12 @@ func (s *server) loadGfriendsIndex(ctx context.Context) (*gfriendsIndex, error) 
 		return nil, errors.New("gfriends index not found")
 	}
 	raw, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := s.downloadGfriendsIndex(ctx, p); err != nil {
+			return nil, fmt.Errorf("download gfriends index: %w", err)
+		}
+		raw, err = os.ReadFile(p)
+	}
 	if err != nil {
 		return nil, err
 	}

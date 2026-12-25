@@ -49,7 +49,7 @@ func mustInsert(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 	return id
 }
 
-func TestLibraryPatchAndScheduler(t *testing.T) {
+func TestLibraryPatchAndScheduledScan(t *testing.T) {
 	s, db := newTestServer(t)
 	s.dataDir = t.TempDir()
 	root := t.TempDir()
@@ -62,13 +62,13 @@ func TestLibraryPatchAndScheduler(t *testing.T) {
 	h := s.routes()
 
 	rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10),
-		`{"scan_settings":{"scan_interval_minutes":15,"watch":true}}`)
+		`{"scan_settings":{"scan_interval_minutes":15}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `scan_interval_minutes`) {
 		t.Fatalf("patch library = %d %s", rec.Code, rec.Body.String())
 	}
 	var cfg string
 	_ = db.QueryRow(`SELECT scan_settings FROM library WHERE id=?`, libID).Scan(&cfg)
-	if !strings.Contains(cfg, `"watch":true`) {
+	if cfg != `{"scan_interval_minutes":15}` {
 		t.Fatalf("scan_settings = %s", cfg)
 	}
 	if rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10), `{"scan_settings":{"scan_interval_minutes":-1}}`); rec.Code != http.StatusBadRequest {
@@ -79,19 +79,6 @@ func TestLibraryPatchAndScheduler(t *testing.T) {
 	}
 	if rec := doRequest(h, http.MethodPatch, "/api/libraries/99999", `{"visibility":"all"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing library = %d", rec.Code)
-	}
-
-	// localDirSignature changes when a file changes.
-	sig1, err := localDirSignature(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a.mp4"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sig2, _ := localDirSignature(root)
-	if sig1 == sig2 {
-		t.Fatal("localDirSignature did not change after adding a file")
 	}
 
 	waitJobs := func(n int) []string {
@@ -130,23 +117,20 @@ func TestLibraryPatchAndScheduler(t *testing.T) {
 	nowT := time.Now()
 	s.schedulerTick(t.Context(), st, nowT)
 	waitJobs(1)
-	if st.watchSig[libID] == 0 {
-		t.Fatal("watch signature not stored")
-	}
-	// Add another file, tick again: watch triggers a second scan.
+	// Adding a local file no longer triggers anything: scanning is manual.
 	if err := os.WriteFile(filepath.Join(root, "b.mp4"), []byte("y"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s.schedulerTick(t.Context(), st, nowT.Add(10*time.Second))
-	waitJobs(2)
-	// Interval hasn't elapsed: no third job.
-	s.schedulerTick(t.Context(), st, nowT.Add(11*time.Second))
 	time.Sleep(100 * time.Millisecond)
 	var count int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM job WHERE library_id=? AND type='scan'`, libID).Scan(&count)
-	if count != 2 {
-		t.Fatalf("scan jobs = %d, want 2", count)
+	if count != 1 {
+		t.Fatalf("file change started a scan: jobs=%d", count)
 	}
+	// Interval elapsed: a second scheduled scan starts.
+	s.schedulerTick(t.Context(), st, nowT.Add(15*time.Minute))
+	waitJobs(2)
 }
 
 func TestPlayTracksRemembered(t *testing.T) {
@@ -514,5 +498,68 @@ func TestThumbsActualGeneration(t *testing.T) {
 	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs.jpg", "")
 	if rec.Code != http.StatusOK || rec.Body.Len() < 100 || !bytes.HasPrefix(rec.Body.Bytes(), []byte{0xFF, 0xD8}) {
 		t.Fatalf("thumbs jpeg = %d len=%d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestWindowsDataDirAndRuntimeTemp(t *testing.T) {
+	exe := filepath.Join("D:", "Vela", "output", "vela-server.exe")
+	want := filepath.Join(filepath.Dir(exe), "data")
+	if got := dataDirFor("windows", exe, "/Users/neo"); got != want {
+		t.Fatalf("windows data dir = %q, want %q", got, want)
+	}
+	if got := dataDirFor("windows", exe, ""); got != want {
+		t.Fatalf("windows data dir without home = %q, want %q", got, want)
+	}
+	if got := dataDirFor("darwin", "/Applications/Vela/vela", "/Users/neo"); got != filepath.Join("/Users/neo", "code", "vela-data") {
+		t.Fatalf("darwin data dir = %q", got)
+	}
+	dir := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, "")
+	}
+	if err := prepareRuntimeDirs(dir); err != nil {
+		t.Fatal(err)
+	}
+	wantTmp := filepath.Join(dir, "tmp")
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		if got := os.Getenv(key); got != wantTmp {
+			t.Fatalf("%s = %q, want %q", key, got, wantTmp)
+		}
+	}
+	if got := os.TempDir(); got != wantTmp {
+		t.Fatalf("os.TempDir = %q, want %q", got, wantTmp)
+	}
+	if st, err := os.Stat(wantTmp); err != nil || !st.IsDir() {
+		t.Fatalf("tmp dir missing: %v", err)
+	}
+}
+
+func TestGfriendsIndexAutoDownloadIntoDataDir(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	pid := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, updated_at, created_at) VALUES ('小泽玛利亚','p1','jav_performer',?,?)`, now, now)
+	var hits int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"Content":{"0-Hand-Storage":{"小泽玛利亚.jpg":"AI-Fix-小泽玛利亚.jpg?t=1"}}}`))
+	}))
+	defer ts.Close()
+	oldURL := gfriendsIndexURL
+	gfriendsIndexURL = ts.URL
+	defer func() { gfriendsIndexURL = oldURL }()
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/persons/"+strconv.FormatInt(pid, 10)+"/gfriends", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "AI-Fix-小泽玛利亚.jpg") {
+		t.Fatalf("gfriends auto index = %d %s", rec.Code, rec.Body.String())
+	}
+	indexPath := filepath.Join(s.dataDir, "gfriends", "gfriends-filetree.json")
+	if st, err := os.Stat(indexPath); err != nil || st.Size() == 0 {
+		t.Fatalf("downloaded index missing at %s: %v", indexPath, err)
+	}
+	// Second request uses the local file, no second download.
+	rec = doRequest(h, http.MethodGet, "/api/persons/"+strconv.FormatInt(pid, 10)+"/gfriends", "")
+	if rec.Code != http.StatusOK || hits != 1 {
+		t.Fatalf("cached gfriends index: code=%d hits=%d", rec.Code, hits)
 	}
 }

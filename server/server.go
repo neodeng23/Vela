@@ -227,6 +227,9 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 	if err := mkdirAll(dataDir); err != nil {
 		return err
 	}
+	if err := prepareRuntimeDirs(dataDir); err != nil {
+		return err
+	}
 	db, q, err := model.Open(dbPath(dataDir))
 	if err != nil {
 		return err

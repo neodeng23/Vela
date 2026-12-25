@@ -1,57 +1,595 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, fmtBytes, type Job, type Library, type Routing, type ScrapeSource } from '../api'
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Clock,
+  Database,
+  Download,
+  ExternalLink,
+  Film,
+  HardDrive,
+  KeyRound,
+  LayoutDashboard,
+  Library as LibraryIcon,
+  ListTodo,
+  Loader2,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Save,
+  ScanLine,
+  Search,
+  Settings,
+  ShieldCheck,
+  Tag as TagIcon,
+  Tags as TagsIcon,
+  Trash2,
+  UserCircle,
+  Users,
+  XCircle,
+} from 'lucide-react'
+import {
+  api,
+  fmtBytes,
+  type Job,
+  type Library,
+  type Person,
+  type Routing,
+  type ScrapeSource,
+  type Tag,
+} from '../api'
 
-type Tab = 'libraries' | 'jobs' | 'unmatched' | 'scrape' | 'account'
+type Tab = 'overview' | 'libraries' | 'unmatched' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account'
+type Icon = React.ComponentType<{ className?: string }>
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'overview', label: '概览' },
+  { key: 'libraries', label: '媒体库' },
+  { key: 'unmatched', label: '未匹配' },
+  { key: 'people', label: '演员' },
+  { key: 'tags', label: '标签' },
+  { key: 'jobs', label: '任务中心' },
+  { key: 'scrape', label: '刮削源' },
+  { key: 'account', label: '115 账号' },
+]
+
+const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[] = [
+  { label: '总览', items: [{ key: 'overview', label: '仪表盘', icon: LayoutDashboard }] },
+  {
+    label: '内容',
+    items: [
+      { key: 'libraries', label: '媒体库', icon: LibraryIcon },
+      { key: 'unmatched', label: '未匹配', icon: CircleAlert },
+      { key: 'people', label: '演员', icon: Users },
+      { key: 'tags', label: '标签', icon: TagsIcon },
+    ],
+  },
+  {
+    label: '任务与刮削',
+    items: [
+      { key: 'jobs', label: '任务中心', icon: ListTodo },
+      { key: 'scrape', label: '刮削源', icon: Database },
+    ],
+  },
+  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }] },
+]
+
+const panel = 'rounded-xl border border-white/[0.06] bg-surface'
+const btn =
+  'inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg disabled:opacity-40'
+const btnPrimary =
+  'inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-accent px-4 text-xs font-medium text-white transition-colors hover:bg-accent/85 disabled:opacity-40'
+const input =
+  'h-9 rounded-lg border border-white/10 bg-bg px-2.5 text-sm text-fg outline-none transition-colors placeholder:text-dim focus:border-white/30'
+
+function isTab(v: string | null): v is Tab {
+  return TABS.some((t) => t.key === v)
+}
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<Tab>('libraries')
-  const tabs: { key: Tab; label: string }[] = [
-    { key: 'libraries', label: '媒体库' },
-    { key: 'jobs', label: '任务' },
-    { key: 'unmatched', label: '未匹配' },
-    { key: 'scrape', label: '刮削源' },
-    { key: 'account', label: '115 账号' },
-  ]
+  const [tab, setTabState] = useState<Tab>(() => {
+    const raw = new URLSearchParams(window.location.search).get('tab')
+    return isTab(raw) ? raw : 'overview'
+  })
+  const setTab = (key: Tab) => {
+    setTabState(key)
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', key)
+    window.history.replaceState(null, '', url)
+  }
   return (
-    <div>
-      <h1 className="mb-4 text-xl font-bold">管理</h1>
-      <div className="mb-5 flex flex-wrap gap-2">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={
-              'rounded-full px-4 py-1.5 text-sm ' +
-              (tab === t.key ? 'bg-fg text-bg' : 'border border-white/10 text-muted hover:text-fg')
-            }
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      {tab === 'libraries' ? <LibrariesTab /> : null}
-      {tab === 'jobs' ? <JobsTab /> : null}
-      {tab === 'unmatched' ? <UnmatchedTab /> : null}
-      {tab === 'scrape' ? <ScrapeTab /> : null}
-      {tab === 'account' ? <AccountTab /> : null}
+    <div className="flex flex-col gap-5 md:flex-row md:gap-7">
+      <aside className="shrink-0 md:w-52">
+        <div className="md:sticky md:top-24">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-dim">Vela Admin</div>
+              <h1 className="mt-0.5 text-xl font-bold">管理控制台</h1>
+            </div>
+            <Link to="/" className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 text-muted hover:text-fg md:hidden" aria-label="返回首页">
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </div>
+          <nav className="hidden flex-col gap-5 md:flex">
+            {NAV.map((group) => (
+              <div key={group.label}>
+                <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-dim">{group.label}</div>
+                <div className="space-y-0.5">
+                  {group.items.map((it) => {
+                    const Svg = it.icon
+                    const active = tab === it.key
+                    return (
+                      <button
+                        key={it.key}
+                        type="button"
+                        onClick={() => setTab(it.key)}
+                        className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-[13px] transition-colors ${
+                          active ? 'bg-white/[0.08] font-medium text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'
+                        }`}
+                      >
+                        <Svg className={`h-4 w-4 ${active ? 'text-accent' : ''}`} />
+                        {it.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+            <div className="border-t border-white/[0.06] pt-4">
+              <a href="/settings/playback" className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-[13px] text-muted hover:bg-white/[0.04] hover:text-fg">
+                <Settings className="h-4 w-4" /> 播放设置 <ExternalLink className="ml-auto h-3 w-3 opacity-50" />
+              </a>
+              <Link to="/" className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-[13px] text-muted hover:bg-white/[0.04] hover:text-fg">
+                <ArrowLeft className="h-4 w-4" /> 返回浏览站
+              </Link>
+            </div>
+          </nav>
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 md:hidden">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs transition-colors ${
+                  tab === t.key ? 'bg-fg text-bg' : 'border border-white/10 text-muted'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+            <a href="/settings/playback" className="shrink-0 rounded-full border border-white/10 px-3.5 py-1.5 text-xs text-muted">
+              播放设置
+            </a>
+          </div>
+        </div>
+      </aside>
+
+      <section className="min-w-0 flex-1">
+        {tab === 'overview' ? <OverviewTab onNavigate={setTab} /> : null}
+        {tab === 'libraries' ? <LibrariesTab /> : null}
+        {tab === 'unmatched' ? <UnmatchedTab /> : null}
+        {tab === 'people' ? <PeopleTab /> : null}
+        {tab === 'tags' ? <TagsTab /> : null}
+        {tab === 'jobs' ? <JobsTab /> : null}
+        {tab === 'scrape' ? <ScrapeTab /> : null}
+        {tab === 'account' ? <AccountTab /> : null}
+      </section>
     </div>
   )
 }
 
-function LibraryRow({
-  l,
-  onScan,
-  onMsg,
-}: {
-  l: Library
-  onScan: (id: number) => void
-  onMsg: (m: string) => void
-}) {
+function PageHead({ title, desc, actions }: { title: string; desc?: string; actions?: ReactNode }) {
+  return (
+    <div className="mb-5 flex flex-wrap items-start gap-3">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-2xl font-bold tracking-tight">{title}</h2>
+        {desc ? <p className="mt-1 text-xs leading-relaxed text-muted">{desc}</p> : null}
+      </div>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
+  )
+}
+
+function Notice({ text }: { text: string }) {
+  if (!text) return null
+  return <div className="mb-4 rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs text-muted">{text}</div>
+}
+
+function LoadingBox({ label = '加载中…' }: { label?: string }) {
+  return (
+    <div className={`${panel} flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted`}>
+      <Loader2 className="h-4 w-4 animate-spin" /> {label}
+    </div>
+  )
+}
+
+function ErrorBox({ error }: { error: unknown }) {
+  return (
+    <div className="rounded-xl border border-red-500/25 bg-red-500/[0.06] px-4 py-3 text-xs text-red-300">
+      加载失败：{(error as Error)?.message ?? String(error)}
+    </div>
+  )
+}
+
+function EmptyHint({ children }: { children: ReactNode }) {
+  return <div className={`${panel} px-4 py-10 text-center text-sm text-muted`}>{children}</div>
+}
+
+function progressPct(part: number, total: number): number {
+  if (!total || total <= 0) return 0
+  return Math.max(0, Math.min(100, Math.round((part / total) * 100)))
+}
+
+function fmtSec(sec?: number): string {
+  if (!sec) return '0s'
+  if (sec >= 3600) return `${+(sec / 3600).toFixed(1)}h`
+  if (sec >= 60) return `${+(sec / 60).toFixed(1)}m`
+  return `${sec}s`
+}
+
+// ─────────────────────────── 概览 ───────────────────────────
+
+function OverviewTab({ onNavigate }: { onNavigate: (t: Tab) => void }) {
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const jobs = useQuery({
+    queryKey: ['jobs'],
+    queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'),
+    refetchInterval: 5000,
+  })
+  const works = useQuery({ queryKey: ['works', 'overview-count'], queryFn: () => api<{ total: number }>('/api/works?limit=1') })
+  const libraries = libs.data?.items ?? []
+  const jobList = jobs.data?.items ?? []
+  const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
+  const matched = libraries.reduce((n, l) => n + l.matched_count, 0)
+  const unmatched = libraries.reduce((n, l) => n + l.unmatched_count, 0)
+  const running = jobList.filter((j) => j.status === 'running')
+  const failed = jobList.filter((j) => j.status === 'failed')
+
+  return (
+    <div>
+      <PageHead title="仪表盘" desc="媒体库、任务与 115 账号的运行概况。所有写操作都在对应页面手动触发。" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Film} label="作品总数" value={works.data ? works.data.total.toLocaleString('zh-CN') : '—'} sub={`${totalVideos.toLocaleString('zh-CN')} 个视频文件`} />
+        <StatCard icon={LibraryIcon} label="媒体库" value={String(libraries.length)} sub={`${libraries.filter((l) => l.source === '115').length} 个 115 · ${libraries.filter((l) => l.source === 'local').length} 个本地`} />
+        <StatCard icon={ShieldCheck} label="匹配率" value={totalVideos > 0 ? `${progressPct(matched, totalVideos)}%` : '—'} sub={`${matched.toLocaleString('zh-CN')} 已匹配 · ${unmatched.toLocaleString('zh-CN')} 待处理`} bar={progressPct(matched, totalVideos)} />
+        <StatCard icon={Activity} label="任务" value={`${running.length} 运行中`} sub={`最近 ${jobList.length} 条 · ${failed.length} 条失败`} tone={running.length > 0 ? 'accent' : 'normal'} />
+      </div>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-[1.45fr_1fr]">
+        <div className={`${panel} p-4`}>
+          <div className="mb-3 flex items-center gap-2">
+            <h3 className="text-sm font-semibold">媒体库</h3>
+            <span className="text-xs text-dim">{libraries.length} 个</span>
+            <button type="button" onClick={() => onNavigate('libraries')} className={`${btn} ml-auto h-8`}>
+              管理媒体库 <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {libs.isLoading ? <LoadingBox /> : libs.error ? <ErrorBox error={libs.error} /> : (
+            <div className="space-y-1">
+              {libraries.map((l) => {
+                const p = progressPct(l.matched_count, l.video_count)
+                return (
+                  <div key={l.id} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-white/[0.03]">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-muted">
+                      <LibraryIcon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <Link to="/library/$libraryId" params={{ libraryId: String(l.id) }} className="truncate text-sm font-medium hover:text-white">
+                          {l.name}
+                        </Link>
+                        <span className="rounded bg-white/[0.06] px-1.5 text-[10px] uppercase text-muted">{l.source}</span>
+                        <span className="text-[11px] text-dim">{l.kind}</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2">
+                        <div className="h-1 max-w-40 flex-1 overflow-hidden rounded-full bg-white/10">
+                          <div className="h-full rounded-full bg-accent" style={{ width: `${p}%` }} />
+                        </div>
+                        <span className="text-[11px] text-dim">{p}%</span>
+                      </div>
+                    </div>
+                    <div className="hidden shrink-0 text-right text-[11px] text-muted sm:block">
+                      <div>{l.video_count.toLocaleString('zh-CN')} 视频</div>
+                      <div className="text-dim">{l.unmatched_count} 未匹配</div>
+                    </div>
+                  </div>
+                )
+              })}
+              {libraries.length === 0 ? <div className="py-6 text-center text-xs text-muted">还没有媒体库，去「媒体库」新增一个。</div> : null}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          <div className={`${panel} p-4`}>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.05] text-muted"><UserCircle className="h-4 w-4" /></span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">115 账号</div>
+                <div className="mt-0.5 text-xs text-muted">连接状态、容量、扫码登录与系统工具</div>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-dim">
+              <span className="rounded-md bg-bg/60 px-2 py-1">查看连接状态</span>
+              <span className="rounded-md bg-bg/60 px-2 py-1">扫码更新 Cookie</span>
+              <span className="rounded-md bg-bg/60 px-2 py-1">备份 / 证书 / 清理</span>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <button type="button" onClick={() => onNavigate('account')} className={`${btn} h-8`}>
+                打开 115 账号 <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+              <a href="/settings/playback" className={`${btn} h-8`}>
+                <Settings className="h-3.5 w-3.5" /> 播放设置
+              </a>
+            </div>
+          </div>
+
+          <div className={`${panel} p-4`}>
+            <div className="mb-3 flex items-center gap-2">
+              <h3 className="text-sm font-semibold">最近任务</h3>
+              <button type="button" onClick={() => onNavigate('jobs')} className={`${btn} ml-auto h-8`}>
+                全部任务 <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {jobs.isLoading ? <div className="text-xs text-muted">加载中…</div> : jobList.length ? (
+              <div className="space-y-1">
+                {jobList.slice(0, 6).map((j) => (
+                  <JobMini key={j.id} job={j} libraries={libraries} />
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-muted">还没有任务。</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <QuickTile icon={CircleAlert} label="未匹配文件" value={unmatched.toLocaleString('zh-CN')} onClick={() => onNavigate('unmatched')} />
+        <QuickTile icon={Database} label="刮削源" value={`${libraries.length ? '路由/冷却' : '配置'}`} onClick={() => onNavigate('scrape')} />
+        <QuickTile icon={Users} label="演员库" value="合并 / Gfriends" onClick={() => onNavigate('people')} />
+        <QuickTile icon={TagIcon} label="标签" value="浏览 / 跳转" onClick={() => onNavigate('tags')} />
+      </div>
+    </div>
+  )
+}
+
+function StatCard({ icon: Icon, label, value, sub, bar, tone }: { icon: Icon; label: string; value: string; sub?: string; bar?: number; tone?: 'accent' | 'normal' }) {
+  return (
+    <div className={`${panel} p-4`}>
+      <div className="flex items-center gap-1.5 text-xs text-muted">
+        <Icon className={`h-3.5 w-3.5 ${tone === 'accent' ? 'text-accent' : ''}`} />
+        {label}
+      </div>
+      <div className="mt-1.5 truncate text-xl font-bold md:text-2xl">{value}</div>
+      {typeof bar === 'number' ? (
+        <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full rounded-full bg-accent" style={{ width: `${bar}%` }} />
+        </div>
+      ) : null}
+      {sub ? <div className="mt-1 truncate text-[11px] text-dim">{sub}</div> : null}
+    </div>
+  )
+}
+
+function QuickTile({ icon: Icon, label, value, onClick }: { icon: Icon; label: string; value: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={`${panel} flex items-center gap-3 p-3.5 text-left transition-colors hover:border-white/20`}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-muted"><Icon className="h-4 w-4" /></span>
+      <span className="min-w-0">
+        <span className="block truncate text-[13px] font-medium">{label}</span>
+        <span className="block truncate text-[11px] text-dim">{value}</span>
+      </span>
+    </button>
+  )
+}
+
+function jobStatus(status: string): { label: string; cls: string; Icon: Icon; spin?: boolean } {
+  switch (status) {
+    case 'running':
+      return { label: '进行中', cls: 'text-sky-300 bg-sky-500/10', Icon: Loader2, spin: true }
+    case 'done':
+      return { label: '完成', cls: 'text-emerald-300 bg-emerald-500/10', Icon: CheckCircle2 }
+    case 'failed':
+      return { label: '失败', cls: 'text-red-300 bg-red-500/10', Icon: XCircle }
+    case 'interrupted':
+      return { label: '已中断', cls: 'text-amber-300 bg-amber-500/10', Icon: AlertTriangle }
+    case 'queued':
+      return { label: '排队中', cls: 'text-muted bg-white/[0.06]', Icon: Clock }
+    default:
+      return { label: status, cls: 'text-muted bg-white/[0.06]', Icon: Clock }
+  }
+}
+
+function jobTitle(j: Job, libraries: Library[]): string {
+  const type = j.type === 'scan' ? '扫描' : j.type === 'scrape' ? '刮削' : j.type
+  const lib = j.library_id ? libraries.find((l) => l.id === j.library_id) : undefined
+  return `${type}${lib ? ` · ${lib.name}` : ''}`
+}
+
+function jobSummary(j: Job): string {
+  if (j.error) return j.error
+  const d = j.detail
+  if (!d || typeof d !== 'object') return ''
+  const o = d as Record<string, unknown>
+  if (typeof o.phase === 'string') {
+    if (typeof o.done === 'number' && typeof o.total === 'number') return `阶段 ${o.phase} · ${o.done}/${o.total}`
+    return `阶段 ${o.phase}`
+  }
+  const pairs: [string, string][] = [
+    ['new', '新增'], ['changed', '变更'], ['vanished', '移除'], ['matched', '匹配'], ['unmatched', '未匹配'],
+    ['probe_failed', '探测失败'], ['probe_risk', '探测风控'], ['ok', '成功'], ['not_found', '未找到'],
+    ['skipped', '跳过'], ['failed', '失败'],
+  ]
+  const parts: string[] = []
+  for (const [k, label] of pairs) {
+    if (typeof o[k] === 'number') parts.push(`${label} ${o[k]}`)
+  }
+  return parts.join(' · ') || JSON.stringify(o).slice(0, 140)
+}
+
+function JobMini({ job, libraries }: { job: Job; libraries: Library[] }) {
+  const meta = jobStatus(job.status)
+  const Svg = meta.Icon
+  return (
+    <div className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-white/[0.03]">
+      <Svg className={`h-3.5 w-3.5 shrink-0 ${meta.spin ? 'animate-spin' : ''} ${meta.cls.split(' ')[0]}`} />
+      <span className="min-w-0 flex-1 truncate">
+        <span className="text-dim">#{job.id}</span> {jobTitle(job, libraries)}
+      </span>
+      <span className="shrink-0 text-dim">{Math.round((job.progress || 0) * 100)}%</span>
+    </div>
+  )
+}
+
+// ─────────────────────────── 媒体库 ───────────────────────────
+
+const KIND_LABELS: Record<string, string> = {
+  jav: 'JAV 有码',
+  jav_western: 'JAV 欧美',
+  jav_fc2: 'FC2',
+  mixed: '混合',
+  movie: '电影',
+  series: '剧集',
+}
+
+const libraryKinds = Object.keys(KIND_LABELS)
+
+function LibrariesTab() {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState('')
+  const [showCreate, setShowCreate] = useState(false)
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 4000 })
+  const libraries = libs.data?.items ?? []
+  const runningScanLibs = useMemo(
+    () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scan' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
+    [jobs.data],
+  )
+  const scan = async (l: Library) => {
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scan`, { method: 'POST' })
+      setMsg(`已启动「${l.name}」扫描任务 #${res.job_id}（进度看任务中心）`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('扫描失败：' + (e as Error).message)
+    }
+  }
+  return (
+    <div>
+      <PageHead
+        title="媒体库"
+        desc="管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录。"
+        actions={
+          <button type="button" onClick={() => setShowCreate((v) => !v)} className={showCreate ? btn : btnPrimary}>
+            {showCreate ? '取消新增' : <><Plus className="h-3.5 w-3.5" /> 新增媒体库</>}
+          </button>
+        }
+      />
+      <Notice text={msg} />
+      {showCreate ? <CreateLibraryForm onCreated={(m) => { setMsg(m); setShowCreate(false); qc.invalidateQueries({ queryKey: ['libraries'] }) }} /> : null}
+      {libs.isLoading ? <LoadingBox /> : libs.error ? <ErrorBox error={libs.error} /> : libraries.length === 0 ? (
+        <EmptyHint>还没有媒体库，点右上角「新增媒体库」。</EmptyHint>
+      ) : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {libraries.map((l) => (
+            <LibraryCard key={l.id} l={l} scanning={runningScanLibs.has(l.id)} onScan={() => scan(l)} onMsg={setMsg} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) {
+  const [name, setName] = useState('')
+  const [kind, setKind] = useState('jav')
+  const [source, setSource] = useState<'115' | 'local'>('115')
+  const [rootCid, setRootCid] = useState('')
+  const [rootPath, setRootPath] = useState('')
+  const [interval, setInterval] = useState('0')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async () => {
+    setErr('')
+    if (!name.trim()) return setErr('填库名称')
+    if (source === '115' && !rootCid.trim()) return setErr('115 库需要 root_cid')
+    if (source === 'local' && !rootPath.trim()) return setErr('本地库需要 root_path（服务器上的绝对路径）')
+    const minutes = Number(interval)
+    if (!Number.isFinite(minutes) || minutes < 0) return setErr('定时扫描间隔必须是非负数字（0 = 关闭）')
+    const body: Record<string, unknown> = {
+      name: name.trim(),
+      kind,
+      source,
+      scan_settings: { scan_interval_minutes: Math.floor(minutes) },
+    }
+    if (source === '115') body.root_cid = rootCid.trim()
+    else body.root_path = rootPath.trim()
+    setBusy(true)
+    try {
+      const created = await api<Library>('/api/libraries', { method: 'POST', body: JSON.stringify(body) })
+      onCreated(`已创建媒体库「${created.name}」#${created.id}；可点「扫描」开始入库`)
+    } catch (e) {
+      setErr('创建失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`${panel} mb-4 p-4`}>
+      <div className="mb-3 text-sm font-semibold">新增媒体库</div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="block text-xs text-muted">名称
+          <input value={name} onChange={(e) => setName(e.target.value)} className={`${input} mt-1 w-full`} placeholder="例如 J 或 P/new" />
+        </label>
+        <label className="block text-xs text-muted">类型
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} mt-1 w-full`}>
+            {libraryKinds.map((k) => <option key={k} value={k}>{KIND_LABELS[k]}（{k}）</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-muted">来源
+          <select value={source} onChange={(e) => setSource(e.target.value as '115' | 'local')} className={`${input} mt-1 w-full`}>
+            <option value="115">115 网盘</option>
+            <option value="local">本地目录（含 NAS/PVR 挂载）</option>
+          </select>
+        </label>
+        <label className="block text-xs text-muted">定时扫描（分钟，0=关）
+          <input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} />
+        </label>
+        {source === '115' ? (
+          <label className="block text-xs text-muted sm:col-span-2 lg:col-span-3">115 根目录 CID
+            <input value={rootCid} onChange={(e) => setRootCid(e.target.value)} className={`${input} mt-1 w-full font-mono`} placeholder="例如 3368614887171294840" />
+          </label>
+        ) : (
+          <label className="block text-xs text-muted sm:col-span-2 lg:col-span-3">本地根目录（服务器路径）
+            <input value={rootPath} onChange={(e) => setRootPath(e.target.value)} className={`${input} mt-1 w-full font-mono`} placeholder="/Volumes/Media/PVR 或 D:\\Media\\Movies" />
+          </label>
+        )}
+        <div className="flex items-end">
+          <button type="button" onClick={submit} disabled={busy} className={`${btnPrimary} w-full`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} 创建
+          </button>
+        </div>
+      </div>
+      {err ? <div className="mt-2 text-xs text-red-400">{err}</div> : null}
+    </div>
+  )
+}
+
+function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boolean; onScan: () => void; onMsg: (m: string) => void }) {
   const qc = useQueryClient()
   const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
   const [saving, setSaving] = useState(false)
+  const pct = progressPct(l.matched_count, l.video_count)
   const save = async () => {
     const n = Number(intervalMin)
     if (!Number.isFinite(n) || n < 0) {
@@ -62,12 +600,10 @@ function LibraryRow({
     try {
       await api(`/api/libraries/${l.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          scan_settings: { scan_interval_minutes: Math.floor(n) },
-        }),
+        body: JSON.stringify({ scan_settings: { scan_interval_minutes: Math.floor(n) } }),
       })
       await qc.invalidateQueries({ queryKey: ['libraries'] })
-      onMsg(`已保存 ${l.name} 的扫描设置`)
+      onMsg(`已保存「${l.name}」的扫描设置`)
     } catch (e) {
       onMsg('保存失败：' + (e as Error).message)
     } finally {
@@ -75,118 +611,305 @@ function LibraryRow({
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-white/5 bg-surface px-3 py-2.5 last:border-0">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">
-          {l.name} <span className="text-xs text-dim">#{l.id}</span>
+    <div className={`${panel} p-4`}>
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-muted"><LibraryIcon className="h-4 w-4" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-semibold">{l.name}</span>
+            <span className="text-[11px] text-dim">#{l.id}</span>
+            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase text-muted">{l.source}</span>
+            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-muted">{KIND_LABELS[l.kind] ?? l.kind}</span>
+          </div>
+          <div className="mt-1 truncate font-mono text-[11px] text-dim" title={l.root_path || l.root_cid}>
+            {l.root_path || (l.root_cid ? `cid ${l.root_cid}` : '—')}
+          </div>
         </div>
-        <div className="text-xs text-muted">
-          {l.source} · {l.kind} · {l.video_count} 视频 / {l.matched_count} 匹配 / {l.unmatched_count} 未匹配
-          {l.root_path ? ` · ${l.root_path}` : l.root_cid ? ` · cid ${l.root_cid}` : ''}
-        </div>
+        <Link to="/library/$libraryId" params={{ libraryId: String(l.id) }} className={`${btn} h-8 shrink-0 px-3`}>
+          打开 <ExternalLink className="h-3 w-3" />
+        </Link>
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <label className="flex items-center gap-1 text-muted" title="每隔多少分钟自动扫描一次（0 = 关闭）">
+
+      <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-bg/60 p-2.5 text-center">
+        <div><div className="text-base font-semibold">{l.video_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">视频</div></div>
+        <div><div className="text-base font-semibold">{l.matched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">已匹配</div></div>
+        <div><div className={`text-base font-semibold ${l.unmatched_count > 0 ? 'text-amber-300' : ''}`}>{l.unmatched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">未匹配</div></div>
+      </div>
+      <div className="mt-2.5 flex items-center gap-2">
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>
+        <span className="text-[11px] text-dim">{pct}%</span>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-xs text-muted" title="每隔多少分钟自动扫描一次（0 = 关闭）">
           定时
-          <input
-            value={intervalMin}
-            onChange={(e) => setIntervalMin(e.target.value)}
-            inputMode="numeric"
-            className="h-7 w-14 rounded border border-white/10 bg-bg px-1.5 text-right"
-          />
-          分
+          <input value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} inputMode="numeric" className="h-8 w-14 rounded-lg border border-white/10 bg-bg px-2 text-right text-xs outline-none focus:border-white/30" />
+          分钟
         </label>
-        <button
-          onClick={save}
-          disabled={saving}
-          className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-muted hover:text-fg disabled:opacity-40"
-        >
-          {saving ? '保存中…' : '保存设置'}
+        <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
         </button>
-        <button onClick={() => onScan(l.id)} className="rounded-full border border-white/15 px-4 py-1.5 text-xs">
-          扫描
+        <button type="button" onClick={onScan} disabled={scanning} className={`${btn} ml-auto h-8 border-white/20 text-fg`}>
+          {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
+          {scanning ? '扫描中…' : '扫描'}
         </button>
       </div>
     </div>
   )
 }
 
-function LibrariesTab() {
+// ─────────────────────────── 任务中心 ───────────────────────────
+
+function JobsTab() {
   const qc = useQueryClient()
+  const [filter, setFilter] = useState<'all' | 'running' | 'failed' | 'done'>('all')
+  const [expanded, setExpanded] = useState<number | null>(null)
+  const [retrying, setRetrying] = useState<number | null>(null)
   const [msg, setMsg] = useState('')
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 2500 })
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
-  const scan = async (id: number) => {
+  const all = jobs.data?.items ?? []
+  const libraries = libs.data?.items ?? []
+  const counts = {
+    all: all.length,
+    running: all.filter((j) => j.status === 'running').length,
+    failed: all.filter((j) => j.status === 'failed' || j.status === 'interrupted').length,
+    done: all.filter((j) => j.status === 'done').length,
+  }
+  const shown = all.filter((j) => {
+    if (filter === 'all') return true
+    if (filter === 'failed') return j.status === 'failed' || j.status === 'interrupted'
+    return j.status === filter
+  })
+  const retry = async (j: Job) => {
+    if (!j.library_id) return
+    setRetrying(j.id)
+    setMsg('')
     try {
-      const res = await api<{ job_id: number }>(`/api/libraries/${id}/scan`, { method: 'POST' })
-      setMsg(`已启动扫描任务 #${res.job_id}`)
+      const res = await api<{ job_id: number }>(`/api/libraries/${j.library_id}/scan`, { method: 'POST' })
+      setMsg(`已重新启动扫描任务 #${res.job_id}`)
       qc.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
-      setMsg('扫描失败：' + (e as Error).message)
+      setMsg('重试失败：' + (e as Error).message)
+    } finally {
+      setRetrying(null)
+    }
+  }
+  const filters: { key: typeof filter; label: string }[] = [
+    { key: 'all', label: '全部' }, { key: 'running', label: '进行中' }, { key: 'failed', label: '失败/中断' }, { key: 'done', label: '已完成' },
+  ]
+  return (
+    <div>
+      <PageHead title="任务中心" desc="扫描与刮削后台任务（2.5 秒刷新一次）。扫描任务失败/中断且带媒体库的可直接重试；后台任务没有取消接口。" actions={<button type="button" onClick={() => qc.invalidateQueries({ queryKey: ['jobs'] })} className={btn}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>} />
+      <Notice text={msg} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        {filters.map((f) => (
+          <button key={f.key} type="button" onClick={() => setFilter(f.key)} className={`h-8 rounded-full px-3.5 text-xs transition-colors ${filter === f.key ? 'bg-fg text-bg' : 'border border-white/10 text-muted hover:text-fg'}`}>
+            {f.label} <span className="opacity-60">{counts[f.key]}</span>
+          </button>
+        ))}
+      </div>
+      {jobs.isLoading ? <LoadingBox /> : jobs.error ? <ErrorBox error={jobs.error} /> : shown.length === 0 ? <EmptyHint>没有符合条件的任务</EmptyHint> : (
+        <div className="space-y-2">
+          {shown.map((j) => {
+            const meta = jobStatus(j.status)
+            const Svg = meta.Icon
+            const pct = Math.round((j.progress || 0) * 100)
+            const open = expanded === j.id
+            const summary = jobSummary(j)
+            return (
+              <div key={j.id} className={`${panel} px-4 py-3`}>
+                <div className="flex items-start gap-3">
+                  <Svg className={`mt-0.5 h-4 w-4 shrink-0 ${meta.spin ? 'animate-spin' : ''} ${meta.cls.split(' ')[0]}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium">#{j.id} {jobTitle(j, libraries)}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] ${meta.cls}`}>{meta.label}</span>
+                    </div>
+                    <div className={`mt-1 truncate text-xs ${j.error ? 'text-red-300' : 'text-muted'}`}>{summary || '—'}</div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="font-mono text-sm tabular-nums">{pct}%</div>
+                    <div className="mt-0.5 text-[10px] text-dim">{j.created_at.replace('T', ' ').slice(5, 16)}</div>
+                  </div>
+                </div>
+                <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div className={`h-full rounded-full ${j.status === 'failed' ? 'bg-red-400' : j.status === 'interrupted' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  {j.library_id ? <span className="text-dim">库 #{j.library_id}</span> : null}
+                  {j.finished_at ? <span className="text-dim">结束 {j.finished_at.replace('T', ' ').slice(5, 16)}</span> : null}
+                  <button type="button" onClick={() => setExpanded(open ? null : j.id)} className="ml-auto flex items-center gap-1 text-muted hover:text-fg">
+                    详情 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+                  </button>
+                  {(j.status === 'failed' || j.status === 'interrupted') && j.type === 'scan' && j.library_id ? (
+                    <button type="button" onClick={() => retry(j)} disabled={retrying === j.id} className={btn + ' h-7 px-2.5'}>
+                      {retrying === j.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} 重试
+                    </button>
+                  ) : null}
+                </div>
+                {open ? (
+                  <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-bg p-3 font-mono text-[11px] leading-relaxed text-muted">
+                    {j.detail ? JSON.stringify(j.detail, null, 2) : '（无 detail）'}
+                  </pre>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─────────────────────────── 未匹配 ───────────────────────────
+
+type UnmatchedItem = { id: number; library_id: number; library_name: string; relative_path: string; file_name: string; size_bytes: number; parsed_number?: string; parse_error?: string }
+
+function UnmatchedTab() {
+  const qc = useQueryClient()
+  const [libFilter, setLibFilter] = useState('all')
+  const [text, setText] = useState('')
+  const [msg, setMsg] = useState('')
+  const [rescanning, setRescanning] = useState<number | null>(null)
+  const q = useQuery({ queryKey: ['unmatched'], queryFn: () => api<{ items: UnmatchedItem[] }>('/api/unmatched?limit=300') })
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const libraries = libs.data?.items ?? []
+  const items = (q.data?.items ?? []).filter((it) => {
+    if (libFilter !== 'all' && String(it.library_id) !== libFilter) return false
+    const needle = text.trim().toLowerCase()
+    if (!needle) return true
+    return it.relative_path.toLowerCase().includes(needle) || it.file_name.toLowerCase().includes(needle) || (it.parse_error ?? '').toLowerCase().includes(needle)
+  })
+  const rescan = async (it: UnmatchedItem) => {
+    if (!confirm(`重新扫描「${it.library_name}」？只触发扫描，不会删除文件。`)) return
+    setRescanning(it.library_id)
+    setMsg('')
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${it.library_id}/scan`, { method: 'POST' })
+      setMsg(`已启动「${it.library_name}」扫描任务 #${res.job_id}`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('重新扫描失败：' + (e as Error).message)
+    } finally {
+      setRescanning(null)
     }
   }
   return (
     <div>
-      <div className="mb-3 text-xs text-muted">
-        定时扫描按分钟轮询；也可以随时点「扫描」手动触发。本地目录变化不会自动扫描。
+      <PageHead title="未匹配" desc="扫描后未能识别番号或匹配到作品的视频文件。最多加载 300 条；可重新扫描所在媒体库，或到作品里手动编辑字段。" />
+      <Notice text={msg} />
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-48 flex-1 sm:max-w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选文件名 / 错误…" className={`${input} w-full pl-9`} />
+        </div>
+        <select value={libFilter} onChange={(e) => setLibFilter(e.target.value)} className={input} aria-label="按媒体库筛选">
+          <option value="all">全部媒体库</option>
+          {libraries.map((l) => <option key={l.id} value={String(l.id)}>{l.name}（{l.unmatched_count}）</option>)}
+        </select>
+        <span className="ml-auto text-xs text-muted">显示 {items.length} / 已加载 {(q.data?.items ?? []).length}</span>
       </div>
-      {msg ? <div className="mb-3 text-xs text-muted">{msg}</div> : null}
-      <div className="overflow-hidden rounded-lg border border-white/5">
-        {(libs.data?.items ?? []).map((l) => (
-          <LibraryRow key={l.id} l={l} onScan={scan} onMsg={setMsg} />
-        ))}
-      </div>
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有未匹配文件</EmptyHint> : (
+        <div className={`${panel} overflow-hidden`}>
+          {items.map((it) => (
+            <div key={it.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/[0.05] px-4 py-3 last:border-0">
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="truncate text-sm">{it.file_name}</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-dim" title={it.relative_path}>{it.relative_path}</div>
+              </div>
+              <span className="rounded bg-white/[0.06] px-2 py-0.5 text-[11px] text-muted">{it.library_name}</span>
+              {it.size_bytes ? <span className="text-[11px] text-dim">{fmtBytes(it.size_bytes)}</span> : null}
+              {it.parsed_number ? <span className="font-mono text-[11px] text-sky-300">{it.parsed_number}</span> : null}
+              {it.parse_error ? <span className="max-w-48 truncate text-[11px] text-amber-300" title={it.parse_error}>{it.parse_error}</span> : <span className="text-[11px] text-dim">未识别</span>}
+              <button type="button" onClick={() => rescan(it)} disabled={rescanning === it.library_id} className={`${btn} h-7 px-2.5`}>
+                {rescanning === it.library_id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ScanLine className="h-3 w-3" />} 重扫该库
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
-function JobsTab() {
-  const jobs = useQuery({
-    queryKey: ['jobs'],
-    queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'),
-    refetchInterval: 3000,
-  })
+// ─────────────────────────── 演员 / 标签 ───────────────────────────
+
+function PeopleTab() {
+  const [text, setText] = useState('')
+  const q = useQuery({ queryKey: ['persons', 'admin'], queryFn: () => api<{ items: Person[] }>('/api/persons?limit=120') })
+  const items = (q.data?.items ?? []).filter((p) => !text.trim() || p.name.toLowerCase().includes(text.trim().toLowerCase()))
   return (
-    <div className="overflow-hidden rounded-lg border border-white/5">
-      {(jobs.data?.items ?? []).map((j) => (
-        <div key={j.id} className="flex flex-wrap items-center gap-2 border-b border-white/5 bg-surface px-3 py-2 text-xs last:border-0">
-          <span className="w-10 text-dim">#{j.id}</span>
-          <span className="w-16">{j.type}</span>
-          <span className="w-20">{j.status}</span>
-          <span className="w-24 text-muted">{Math.round((j.progress || 0) * 100)}%</span>
-          <span className="min-w-0 flex-1 truncate text-muted">
-            {j.error ? j.error : j.detail ? JSON.stringify(j.detail) : ''}
-          </span>
-          <span className="text-dim">{j.created_at}</span>
+    <div>
+      <PageHead title="演员" desc="按作品数排序的前 120 位。点进演员页可合并重复演员、从 Gfriends 搜索并导入头像。" />
+      <div className="relative mb-3 max-w-72">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选演员名…" className={`${input} w-full pl-9`} />
+      </div>
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有演员</EmptyHint> : (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+          {items.map((p) => (
+            <Link key={p.id} to="/person/$id" params={{ id: String(p.id) }} className={`${panel} flex items-center gap-3 p-2.5 transition-colors hover:border-white/20`}>
+              {p.image_id ? (
+                <img src={`/image/${p.image_id}?w=200`} alt={p.name} loading="lazy" decoding="async" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+              ) : (
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface2 text-sm font-semibold text-muted">{p.name.slice(0, 1)}</span>
+              )}
+              <span className="min-w-0">
+                <span className="block truncate text-[13px] font-medium">{p.name}</span>
+                <span className="block text-[11px] text-muted">{p.work_count ?? 0} 部作品</span>
+                <span className="block truncate text-[10px] text-dim">{p.kind || ''}</span>
+              </span>
+            </Link>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   )
 }
 
-type UnmatchedItem = { id: number; library_name: string; relative_path: string; parsed_number?: string; parse_error?: string }
-function UnmatchedTab() {
-  const q = useQuery({ queryKey: ['unmatched'], queryFn: () => api<{ items: UnmatchedItem[] }>('/api/unmatched?limit=200') })
+function TagsTab() {
+  const [text, setText] = useState('')
+  const q = useQuery({ queryKey: ['tags', 'admin'], queryFn: () => api<{ items: Tag[] }>('/api/tags?limit=500') })
+  const items = (q.data?.items ?? []).filter((t) => !text.trim() || t.name.toLowerCase().includes(text.trim().toLowerCase()))
   return (
-    <div className="overflow-hidden rounded-lg border border-white/5">
-      {(q.data?.items ?? []).map((it) => (
-        <div key={it.id} className="flex items-center gap-3 border-b border-white/5 bg-surface px-3 py-2 text-xs last:border-0">
-          <span className="w-20 shrink-0 text-muted">{it.library_name}</span>
-          <span className="min-w-0 flex-1 truncate">{it.relative_path}</span>
-          <span className="shrink-0 text-dim">{it.parse_error || it.parsed_number || ''}</span>
+    <div>
+      <PageHead title="标签" desc="按作品数排序（最多 500 个）。点标签进入对应作品浏览页。" />
+      <div className="relative mb-3 max-w-72">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选标签…" className={`${input} w-full pl-9`} />
+      </div>
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有标签</EmptyHint> : (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+          {items.map((t) => (
+            <Link key={t.id} to="/tag/$id" params={{ id: String(t.id) }} className={`${panel} flex items-center gap-2 px-3 py-2.5 text-[13px] transition-colors hover:border-white/20`}>
+              <TagIcon className="h-3.5 w-3.5 shrink-0 text-dim" />
+              <span className="min-w-0 flex-1 truncate">{t.name}</span>
+              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-muted">{t.work_count ?? 0}</span>
+            </Link>
+          ))}
         </div>
-      ))}
-      {q.data && q.data.items.length === 0 ? <div className="p-4 text-xs text-muted">没有未匹配文件</div> : null}
+      )}
     </div>
   )
 }
+
+// ─────────────────────────── 刮削源 ───────────────────────────
 
 function ScrapeTab() {
   const qc = useQueryClient()
   const [msg, setMsg] = useState('')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('{}')
+  const [batchLib, setBatchLib] = useState(0)
+  const [batchLimit, setBatchLimit] = useState('')
+  const [batchAll, setBatchAll] = useState(false)
+  const [batchBusy, setBatchBusy] = useState(false)
   const sources = useQuery({ queryKey: ['scrape-sources'], queryFn: () => api<{ items: ScrapeSource[] }>('/api/scrape/sources') })
   const routing = useQuery({ queryKey: ['scrape-routing'], queryFn: () => api<Routing>('/api/scrape/routing') })
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const libraries = libs.data?.items ?? []
+  const sourceList = sources.data?.items ?? []
   const clearCooldown = async (name: string) => {
     try {
       await api(`/api/scrape/sources/${name}/cooldown`, { method: 'DELETE' })
@@ -207,74 +930,159 @@ function ScrapeTab() {
       setMsg('保存失败：' + (e as Error).message)
     }
   }
+  const startBatch = async () => {
+    const lib = libraries.find((l) => l.id === batchLib)
+    if (!lib) {
+      setMsg('先选择要刮削的媒体库')
+      return
+    }
+    const limit = batchLimit.trim() ? Number(batchLimit) : 0
+    if (!Number.isFinite(limit) || limit < 0) {
+      setMsg('数量上限必须是非负数字（留空 = 不限）')
+      return
+    }
+    const scope = batchAll ? '全部作品重刮（包含已刮过的）' : '只处理还没有成功刮削记录的作品'
+    if (!confirm(`给「${lib.name}」启动批量刮削？${scope}${limit ? `，最多 ${Math.floor(limit)} 部` : ''}。\n这会按各源节流/冷却与预算后台运行，不会删除源文件。`)) return
+    setBatchBusy(true)
+    setMsg('')
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${lib.id}/scrape`, {
+        method: 'POST',
+        body: JSON.stringify({ limit: Math.floor(limit), all: batchAll }),
+      })
+      setMsg(`已启动「${lib.name}」刮削任务 #${res.job_id}（进度看任务中心）`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('启动失败：' + (e as Error).message)
+    } finally {
+      setBatchBusy(false)
+    }
+  }
   return (
     <div className="space-y-6">
-      {msg ? <div className="text-xs text-muted">{msg}</div> : null}
+      <PageHead title="刮削源" desc="各源节流参数、冷却状态与路由优先级。冷却由后台预算/源站限流自动触发，也可手动清除。" />
+      <Notice text={msg} />
+
       <div>
-        <h2 className="mb-2 text-sm font-semibold">源状态 / 冷却</h2>
-        <div className="overflow-hidden rounded-lg border border-white/5">
-          {(sources.data?.items ?? []).map((s) => (
-            <div key={s.name} className="flex flex-wrap items-center gap-2 border-b border-white/5 bg-surface px-3 py-2 text-xs last:border-0">
-              <span className="w-24 font-medium">{s.name}</span>
-              <span className="min-w-0 flex-1 text-muted">
-                host {s.policy.host_interval_sec}s · budget {s.policy.max_requests}
-                {s.cooldown?.active ? ` · 冷却中 until ${s.cooldown.until} (strikes ${s.cooldown.strikes})` : ' · 正常'}
-              </span>
-              {s.cooldown?.active ? (
-                <button onClick={() => clearCooldown(s.name)} className="rounded-full border border-white/15 px-3 py-1">
-                  清除冷却
-                </button>
-              ) : null}
-            </div>
-          ))}
+        <h3 className="mb-2 text-sm font-semibold">源状态 / 冷却</h3>
+        {sources.isLoading ? <LoadingBox /> : sources.error ? <ErrorBox error={sources.error} /> : (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {sourceList.map((s) => {
+              const active = !!s.cooldown?.active
+              return (
+                <div key={s.name} className={`${panel} p-4`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${active ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                    <span className="text-sm font-semibold">{s.name}</span>
+                    <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] ${active ? 'bg-amber-500/10 text-amber-300' : 'bg-emerald-500/10 text-emerald-300'}`}>
+                      {active ? '冷却中' : '正常'}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-x-3 gap-y-2 text-xs">
+                    <div><div className="text-dim">主机间隔</div><div className="mt-0.5 font-mono">{s.policy.host_interval_sec}s</div></div>
+                    <div><div className="text-dim">搜索间隔</div><div className="mt-0.5 font-mono">{s.policy.search_interval_sec ? `${s.policy.search_interval_sec}s` : '同主机'}</div></div>
+                    <div><div className="text-dim">每问预算</div><div className="mt-0.5 font-mono">{s.policy.max_requests} 次</div></div>
+                    <div><div className="text-dim">403/拒绝停</div><div className="mt-0.5 font-mono">{fmtSec(s.policy.refuse_pause_sec)}</div></div>
+                    <div><div className="text-dim">封顶</div><div className="mt-0.5 font-mono">{fmtSec(s.policy.refuse_cap_sec)}</div></div>
+                    <div><div className="text-dim">429 限流停</div><div className="mt-0.5 font-mono">{fmtSec(s.policy.rate_limit_pause_sec)}</div></div>
+                  </div>
+                  {active ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-xs">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span className="min-w-0 flex-1 text-amber-200">
+                        冷却至 {s.cooldown!.until.replace('T', ' ').slice(0, 16)} · strikes {s.cooldown!.strikes}
+                        {s.cooldown!.reason ? ` · ${s.cooldown!.reason}` : ''}
+                      </span>
+                      <button type="button" onClick={() => clearCooldown(s.name)} className={btn + ' h-7 px-2.5'}>清除冷却</button>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <h3 className="mb-2 text-sm font-semibold">批量刮削</h3>
+        <div className={`${panel} p-4`}>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="min-w-44 flex-1 text-xs text-muted">媒体库
+              <select value={batchLib} onChange={(e) => setBatchLib(Number(e.target.value))} className={`${input} mt-1 w-full`}>
+                <option value={0}>选择媒体库…</option>
+                {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}（{l.source} · {l.video_count}）</option>)}
+              </select>
+            </label>
+            <label className="w-32 text-xs text-muted">数量上限（留空不限）
+              <input value={batchLimit} onChange={(e) => setBatchLimit(e.target.value)} inputMode="numeric" placeholder="0" className={`${input} mt-1 w-full`} />
+            </label>
+            <label className="flex h-9 items-center gap-2 text-xs text-muted">
+              <input type="checkbox" checked={batchAll} onChange={(e) => setBatchAll(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
+              全部重刮（默认只刮没成功过的）
+            </label>
+            <button type="button" onClick={startBatch} disabled={batchBusy} className={btnPrimary}>
+              {batchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />} 启动批量刮削
+            </button>
+          </div>
+          <div className="mt-2 text-[11px] text-dim">后台任务，按各源 Policy、冷却与请求预算节流；17k 全库是小时级长跑，只刮少量验证可填上限。</div>
         </div>
       </div>
+
       <div>
         <div className="mb-2 flex items-center gap-2">
-          <h2 className="text-sm font-semibold">路由与字段优先级</h2>
+          <h3 className="text-sm font-semibold">路由与字段优先级</h3>
           {!editing ? (
-            <button
-              onClick={() => {
-                setDraft(JSON.stringify(routing.data?.overrides ?? {}, null, 2))
-                setEditing(true)
-              }}
-              className="rounded-full border border-white/15 px-3 py-1 text-xs"
-            >
-              编辑覆盖 (JSON)
+            <button type="button" onClick={() => { setDraft(JSON.stringify(routing.data?.overrides ?? {}, null, 2)); setEditing(true) }} className={`${btn} ml-auto h-8`}>
+              高级覆盖（JSON）
             </button>
           ) : (
             <>
-              <button onClick={saveRouting} className="rounded-full bg-fg px-3 py-1 text-xs text-bg">
-                保存
-              </button>
-              <button onClick={() => setEditing(false)} className="rounded-full border border-white/15 px-3 py-1 text-xs">
-                取消
-              </button>
+              <button type="button" onClick={saveRouting} className={`${btnPrimary} ml-auto h-8`}><Save className="h-3.5 w-3.5" /> 保存</button>
+              <button type="button" onClick={() => setEditing(false)} className={`${btn} h-8`}>取消</button>
             </>
           )}
         </div>
         {editing ? (
-          <div>
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              spellCheck={false}
-              className="h-40 w-full rounded border border-white/10 bg-surface p-2 font-mono text-xs"
-            />
-            <div className="mt-1 text-[11px] text-muted">
-              形如 {'{"routes":{"jav_censored":["r18dev","dmm","javdb"]},"priorities":{"jav_censored":{"title":["javdb"]}}}'}；空 {'{}'}
-              恢复默认
+          <div className={`${panel} p-3`}>
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} className="h-52 w-full rounded-lg border border-white/10 bg-bg p-3 font-mono text-xs outline-none focus:border-white/30" />
+            <div className="mt-2 text-[11px] text-dim">
+              形如 {'{"routes":{"jav_censored":["r18dev","dmm","javdb"]},"priorities":{"jav_censored":{"title":["javdb"]}}}'}；留 {'{}'} 恢复默认。
             </div>
           </div>
-        ) : (
-          <div className="overflow-hidden rounded-lg border border-white/5">
-            {(routing.data?.items ?? []).map((k) => (
-              <div key={k.kind} className="border-b border-white/5 bg-surface px-3 py-2 text-xs last:border-0">
-                <div className="font-medium">{k.kind}</div>
-                <div className="mt-1 text-muted">路由：{k.route.join(' → ') || '（空）'}</div>
-                <div className="mt-0.5 text-muted">标题优先级：{(k.priority.title ?? []).join(' > ') || '—'}</div>
-              </div>
-            ))}
+        ) : routing.isLoading ? <LoadingBox /> : routing.error ? <ErrorBox error={routing.error} /> : (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {(routing.data?.items ?? []).map((k) => {
+              const priorityEntries = Object.entries(k.priority ?? {})
+              return (
+                <div key={k.kind} className={`${panel} p-4 text-xs`}>
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold">{k.kind}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-dim">路由</span>
+                    {k.route.length ? k.route.map((s, i) => (
+                      <span key={s + i} className="flex items-center gap-1.5">
+                        {i > 0 ? <ChevronRight className="h-3 w-3 text-dim" /> : null}
+                        <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-fg">{s}</span>
+                      </span>
+                    )) : <span className="text-dim">（空）</span>}
+                  </div>
+                  <div className="mt-3 space-y-1.5">
+                    {priorityEntries.length ? priorityEntries.map(([field, list]) => (
+                      <div key={field} className="flex items-start gap-2">
+                        <span className="w-24 shrink-0 truncate text-dim" title={field}>{field}</span>
+                        <span className="flex flex-wrap items-center gap-1">
+                          {Array.isArray(list) && list.length ? list.map((s, i) => (
+                            <span key={s + i} className="flex items-center gap-1">
+                              {i > 0 ? <span className="text-dim">›</span> : null}
+                              <span className="text-muted">{s}</span>
+                            </span>
+                          )) : <span className="text-dim">—</span>}
+                        </span>
+                      </div>
+                    )) : <div className="text-dim">没有字段覆盖，使用默认优先级</div>}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -282,9 +1090,72 @@ function ScrapeTab() {
   )
 }
 
+// ─────────────────────────── 115 账号 ───────────────────────────
+
+type AccountStatus = { configured: boolean; alive?: boolean; space?: { total: number; used: number; free: number }; error?: string }
+
 function AccountTab() {
+  const qc = useQueryClient()
+  const [qr, setQr] = useState<{ uid: string; image: string } | null>(null)
+  const [qrMsg, setQrMsg] = useState('')
+  const [qrBusy, setQrBusy] = useState(false)
   const [cleanMsg, setCleanMsg] = useState('')
   const [cleaning, setCleaning] = useState(false)
+  const status = useQuery({ queryKey: ['115-status'], queryFn: () => api<AccountStatus>('/api/115/status') })
+  const st = status.data
+
+  const startQr = async () => {
+    setQrBusy(true)
+    setQrMsg('')
+    try {
+      const r = await api<{ uid: string; image: string }>('/api/115/qr')
+      setQr(r)
+      setQrMsg('请用 115 App 扫码并确认登录')
+    } catch (e) {
+      setQrMsg('生成二维码失败：' + (e as Error).message)
+    } finally {
+      setQrBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!qr) return
+    let stopped = false
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await api<{ status: string; message?: string }>('/api/115/qr/poll', {
+          method: 'POST',
+          body: JSON.stringify({ uid: qr.uid }),
+        })
+        if (stopped) return
+        if (r.status === 'allowed') {
+          stopped = true
+          window.clearInterval(timer)
+          setQr(null)
+          setQrMsg('登录成功，已保存新的 115 Cookie')
+          qc.invalidateQueries({ queryKey: ['115-status'] })
+        } else if (r.status === 'scanned') {
+          setQrMsg('已扫码，请在手机上确认登录…')
+        } else if (r.status === 'expired' || r.status === 'canceled') {
+          stopped = true
+          window.clearInterval(timer)
+          setQr(null)
+          setQrMsg(r.status === 'expired' ? '二维码已过期，请重新生成' : '登录已取消')
+        }
+      } catch (e) {
+        if (stopped) return
+        stopped = true
+        window.clearInterval(timer)
+        setQr(null)
+        setQrMsg('查询扫码状态失败：' + (e as Error).message)
+      }
+    }, 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [qr, qc])
+
   const cleanupImages = async () => {
     if (!confirm('清理无引用图片行与磁盘孤儿文件？此操作删除孤立图片，不可恢复。')) return
     setCleaning(true)
@@ -298,41 +1169,93 @@ function AccountTab() {
       setCleaning(false)
     }
   }
-  const status = useQuery({
-    queryKey: ['115-status'],
-    queryFn: () => api<{ configured: boolean; alive?: boolean; space?: { total: number; used: number; free: number }; error?: string }>('/api/115/status'),
-  })
-  const st = status.data
-  if (!st) return <div className="text-sm text-muted">加载中…</div>
+
+  const usedPct = st?.space ? progressPct(st.space.used, st.space.total) : 0
+  const statusDot = !st ? 'bg-white/20' : st.configured ? (st.alive ? 'bg-emerald-400' : 'bg-red-400') : 'bg-white/20'
+  const statusLabel = status.isLoading ? '检查中…' : !st ? '未知' : st.configured ? (st.alive ? '在线' : 'Cookie 失效') : '未配置'
+
   return (
-    <div className="rounded-lg border border-white/5 bg-surface p-4 text-sm">
-      <div>115：{st.configured ? (st.alive ? '已连接' : 'Cookie 失效') : '未配置'}</div>
-      {st.space ? (
-        <div className="mt-1 text-muted">
-          已用 {fmtBytes(st.space.used)} / 总 {fmtBytes(st.space.total)} · 剩余 {fmtBytes(st.space.free)}
+    <div>
+      <PageHead title="115 账号" desc="查看 115 连接状态与容量、扫码更新 Cookie，以及备份/证书/清理等系统工具。" />
+      <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
+        <div className={`${panel} p-4`}>
+          <div className="flex items-center gap-2">
+            <span className={`h-2 w-2 rounded-full ${statusDot}`} />
+            <span className="text-sm font-semibold">115 网盘连接</span>
+            <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] ${st?.configured && st.alive ? 'bg-emerald-500/10 text-emerald-300' : 'bg-white/[0.06] text-muted'}`}>
+              {statusLabel}
+            </span>
+          </div>
+          {status.isLoading ? (
+            <div className="mt-4 flex items-center gap-2 rounded-lg bg-bg/60 p-3 text-xs text-muted">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在检查 115 连接状态（可能需要几秒）…
+            </div>
+          ) : status.error ? (
+            <div className="mt-4 rounded-lg border border-red-500/25 bg-red-500/[0.06] p-3 text-xs text-red-300">
+              状态获取失败：{(status.error as Error).message}
+            </div>
+          ) : st?.space ? (
+            <>
+              <div className="mt-4 flex items-end justify-between text-sm">
+                <span className="text-muted">已用 {fmtBytes(st.space.used)}</span>
+                <span className="text-dim">总 {fmtBytes(st.space.total)} · 剩余 {fmtBytes(st.space.free)}</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
+                <div className="h-full rounded-full bg-accent" style={{ width: `${usedPct}%` }} />
+              </div>
+              <div className="mt-1 text-right text-[11px] text-dim">{usedPct}%</div>
+              {st.error ? <div className="mt-2 text-xs text-red-400">{st.error}</div> : null}
+            </>
+          ) : (
+            <div className="mt-4 rounded-lg bg-bg/60 p-3 text-xs text-muted">
+              {st?.configured ? (st.error || 'Cookie 可用但未取到容量信息') : '还没有配置 115 Cookie，可用右侧扫码登录。'}
+              {st?.error ? <div className="mt-1 text-red-400">{st.error}</div> : null}
+            </div>
+          )}
+          <div className="mt-4 grid grid-cols-2 gap-2 text-[11px] text-dim">
+            <div className="rounded-lg bg-bg/60 p-2.5"><KeyRound className="mb-1 h-3.5 w-3.5" /> Cookie 存在服务端 setting 表（115.cookie）</div>
+            <div className="rounded-lg bg-bg/60 p-2.5"><HardDrive className="mb-1 h-3.5 w-3.5" /> 播放/扫描均通过 Vela 自己的 115 client 限流</div>
+          </div>
         </div>
-      ) : null}
-      {st.error ? <div className="mt-1 text-xs text-red-400">{st.error}</div> : null}
-      <div className="mt-3 flex flex-wrap gap-3 text-xs">
-        <a href="/api/tls/ca.crt" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
-          下载自签 CA 证书（HTTPS / WebXR）
-        </a>
-        <a href="/vr" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
-          打开 VR 轻量页
-        </a>
-        <a href="/api/backup" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
-          下载数据库备份
-        </a>
-        <a href="/settings/playback" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
-          播放设置
-        </a>
-        <button
-          onClick={cleanupImages}
-          disabled={cleaning}
-          className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg disabled:opacity-40"
-        >
-          {cleaning ? '清理图片中…' : '清理无引用图片'}
-        </button>
+
+        <div className={`${panel} p-4`}>
+          <div className="flex items-center gap-2">
+            <QrCode className="h-4 w-4 text-muted" />
+            <span className="text-sm font-semibold">扫码登录 / 更新 Cookie</span>
+            {qr ? <button type="button" onClick={() => { setQr(null); setQrMsg('') }} className={`${btn} ml-auto h-7 px-2.5`}>取消</button> : null}
+          </div>
+          {qr ? (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <img src={qr.image} alt="115 登录二维码" className="h-52 w-52 rounded-lg bg-white p-2" />
+              <div className="text-xs text-muted">{qrMsg || '请用 115 App 扫码'}</div>
+            </div>
+          ) : (
+            <div className="mt-2">
+              <p className="text-xs leading-relaxed text-muted">生成二维码后用 115 App 扫码确认，成功后新 Cookie 写入服务端并立即生效。</p>
+              <button type="button" onClick={startQr} disabled={qrBusy} className={`${btnPrimary} mt-3`}>
+                {qrBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />} 生成登录二维码
+              </button>
+              {qrMsg ? <div className="mt-2 text-xs text-muted">{qrMsg}</div> : null}
+            </div>
+          )}
+        </div>
+
+        <div className={`${panel} p-4 xl:col-span-2`}>
+          <div className="mb-3 text-sm font-semibold">系统工具</div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <a href="/api/backup" className={`${btn} h-10 justify-start`}><Download className="h-3.5 w-3.5" /> 下载数据库备份</a>
+            <a href="/api/tls/ca.crt" className={`${btn} h-10 justify-start`}><ShieldCheck className="h-3.5 w-3.5" /> 下载自签 CA 证书</a>
+            <a href="/vr" className={`${btn} h-10 justify-start`}><ExternalLink className="h-3.5 w-3.5" /> 打开 VR 轻量页</a>
+            <a href="/settings/playback" className={`${btn} h-10 justify-start`}><Settings className="h-3.5 w-3.5" /> 播放设置</a>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+            <button type="button" onClick={cleanupImages} disabled={cleaning} className={btn}>
+              {cleaning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />} 清理无引用图片
+            </button>
+            <span className="text-[11px] text-dim">删除无引用的 image 行和 images/ 下孤儿文件（含 thumb/mid 临时文件）；不可恢复。</span>
+            {cleanMsg ? <span className="w-full text-xs text-muted">{cleanMsg}</span> : null}
+          </div>
+        </div>
       </div>
     </div>
   )

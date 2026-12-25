@@ -64,5 +64,6 @@ flutter build windows --release
 - 已在 macOS 上用 Flutter 3.47.2 跑过 `flutter pub get`、`flutter analyze`（0 issue）、`flutter test`（4/4，模型/地址解析），并用 `ApiClient` 对真后端做过冒烟（库/列表/详情/plan 解析）。
 - **Windows 编译与实跑未做**（macOS 主机不能 `flutter build windows`）；需在 DlfPC 上首次编译验证窗口/独立模式/播放。
 - 窗口关闭时若独立模式的 server 是本客户端拉起的，会随客户端一起结束（`onWindowClose`）。
-- 播放器用 media_kit 自带控件（播放/暂停/进度/音量/全屏）；音轨/字幕切换与桌面端管理区尚未做
-  （见 `~/code/HSkills/projects/vela/12-frontend.md` 与 review 报告）。
+- **2026-12-25 DlfPC 首次 Windows 编译通过**：`flutter build windows --release` 67.4s exit 0（Flutter 3.47.2 + VS BuildTools 2022 17.14 + Win10 SDK 10.0.26100）；产物及 `vela-server.exe`/`ffmpeg.exe`/`ffprobe.exe` 已放到 `D:\Vela\output`（vela.exe sha256 `16fcd700…9acecf`；vela-server.exe 由 Mac 交叉编译，含 Windows 文件锁实现 `core/scrape/slot_lock_windows.go`）。
+- 播放器用 media_kit 自带控件；顶栏已接音轨/字幕切换菜单（`player.stream.tracks` → `setAudioTrack`/`setSubtitleTrack`），外挂字幕未接；桌面端管理区仍在浏览器 `/admin`。
+- Windows 上的 GUI 实际运行（连 Mac 后端 / 独立模式拉起 `vela-server.exe` / 播放）待 neo 在 DlfPC 上实跑验证。

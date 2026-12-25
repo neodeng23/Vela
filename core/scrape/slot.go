@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -80,10 +79,10 @@ func (s *Slot) reserve() (time.Time, error) {
 		return time.Time{}, err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockSlotFile(f); err != nil {
 		return time.Time{}, err
 	}
-	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	defer unlockSlotFile(f)
 
 	buf := make([]byte, 32)
 	n, _ := f.ReadAt(buf, 0)

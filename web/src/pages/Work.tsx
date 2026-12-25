@@ -1,42 +1,66 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
+import { Play, Search as SearchIcon, Star } from 'lucide-react'
 import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkList } from '../api'
-import { PosterGrid } from '../components'
+import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 
 export default function SearchPage() {
-  const [q, setQ] = useState('')
-  const [query, setQuery] = useState('')
+  const initial = new URLSearchParams(window.location.search).get('q') ?? ''
+  const [q, setQ] = useState(initial)
+  const [query, setQuery] = useState(initial.trim())
   const list = useQuery({
     queryKey: ['works', 'search', query],
     enabled: query !== '',
     queryFn: () => api<WorkList>('/api/works?q=' + encodeURIComponent(query) + '&limit=120'),
   })
+  const submit = (value: string) => {
+    const next = value.trim()
+    setQuery(next)
+    const url = next ? `/search?q=${encodeURIComponent(next)}` : '/search'
+    window.history.replaceState(null, '', url)
+  }
   return (
-    <div>
-      <h1 className="mb-4 text-xl font-bold">搜索</h1>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          setQuery(q.trim())
-        }}
-        className="mb-5"
-      >
-        <input
-          autoFocus
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="标题或番号"
-          className="h-11 w-full max-w-xl rounded-full border border-white/10 bg-surface px-5 text-base outline-none focus:border-white/30"
-        />
-      </form>
-      {list.data ? (
-        <>
-          <div className="mb-3 text-xs text-muted">共 {list.data.total} 个结果</div>
-          <PosterGrid works={list.data.items} />
-        </>
+    <div className="mx-auto max-w-[1400px]">
+      <section className="mb-6 rounded-2xl border border-white/[0.06] bg-gradient-to-b from-surface2 to-surface p-6 md:p-10">
+        <h1 className="text-2xl font-bold tracking-tight md:text-[32px]">搜索媒体库</h1>
+        <p className="mt-1.5 text-sm text-muted">输入片名、番号、演员名，在全部已入库作品里查找。</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit(q)
+          }}
+          className="mt-5 flex max-w-3xl items-center gap-2"
+        >
+          <div className="relative flex-1">
+            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-dim" />
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="标题 / 番号 / 演员…"
+              className="h-12 w-full rounded-full border border-white/10 bg-bg pl-11 pr-4 text-base outline-none transition-colors placeholder:text-dim focus:border-white/30"
+            />
+          </div>
+          <button type="submit" className="h-12 shrink-0 rounded-full bg-accent px-6 text-sm font-medium text-white transition-colors hover:bg-accent/85">
+            搜索
+          </button>
+        </form>
+        {query === '' ? (
+          <div className="mt-3 text-xs text-dim">例如：番号 SSIS-164，或演员名字</div>
+        ) : null}
+      </section>
+      {query === '' ? (
+        <EmptyState icon={<SearchIcon className="h-8 w-8" />} title="输入片名、番号或演员开始搜索" hint="也可以直接从顶部搜索栏搜索" />
+      ) : list.isLoading ? (
+        <PosterGridSkeleton count={18} />
+      ) : list.error ? (
+        <div className="py-8 text-sm text-red-400">搜索失败：{(list.error as Error).message}</div>
       ) : (
-        <div className="text-sm text-muted">输入片名或番号开始搜索</div>
+        <>
+          <SectionTitle hint={`共 ${list.data?.total ?? 0} 个结果`}>「{query}」的搜索结果</SectionTitle>
+          <PosterGrid works={list.data?.items ?? []} />
+        </>
       )}
     </div>
   )
@@ -58,73 +82,84 @@ export function WorkPage() {
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
   const w = detail.data!
   const poster = w.images?.find((i) => i.kind === 'poster')
+  const persons = (w.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
 
   return (
     <div>
-      <div className="rounded-lg bg-gradient-to-b from-surface2 to-bg p-4 md:p-6">
-        <div className="flex gap-4 md:gap-6">
+      <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
+        {(w.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
+          <div className="absolute inset-0" aria-hidden>
+            <img
+              src={`/image/${(w.images?.find((i) => i.kind === 'backdrop') ?? poster)!.id}?w=1280`}
+              alt=""
+              className="h-full w-full object-cover opacity-30"
+              loading="eager"
+              decoding="async"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/75 to-bg/20" />
+          </div>
+        ) : null}
+        <div className="relative flex flex-col gap-5 p-4 md:flex-row md:gap-7 md:p-7">
           <div className="w-32 shrink-0 md:w-48">
             {poster ? (
-              <img src={`/image/${poster.id}?w=800`} alt={w.title} className="poster-v" />
+              <img src={`/image/${poster.id}?w=800`} alt={w.title} className="poster-v rounded-md" />
             ) : (
-              <div className="poster-v flex items-center justify-center bg-surface p-2 text-center text-xs text-muted">
+              <div className="poster-v flex items-center justify-center rounded-md bg-surface p-2 text-center text-xs text-muted">
                 {w.title}
               </div>
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-start gap-2">
-              <h1 className="min-w-0 flex-1 text-xl font-bold leading-snug md:text-3xl">{w.title}</h1>
-              <button
-                onClick={() => setEditing((v) => !v)}
-                className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-muted hover:text-fg"
-              >
-                {editing ? '取消编辑' : '编辑字段'}
-              </button>
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-fg/60">
+              {w.kind ? <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{w.kind}</span> : null}
+              {w.jav_number ? <span className="font-mono tracking-normal">{w.jav_number}</span> : null}
+              {w.release_family ? <span>{w.release_family}</span> : null}
             </div>
-            {editing ? (
-              <WorkEditForm
-                work={w}
-                onDone={() => {
-                  setEditing(false)
-                  qc.invalidateQueries({ queryKey: ['work', workId] })
-                }}
-              />
-            ) : null}
+            <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">{w.title}</h1>
             {w.original_title ? <div className="mt-1 text-sm text-muted">{w.original_title}</div> : null}
-            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
-              {w.jav_number ? <span>{w.jav_number}</span> : null}
-              {w.release_date ? <span>{w.release_date}</span> : <span>{w.year}</span>}
-              {w.critic_rating ? <span className="text-amber-400">★ {w.critic_rating.toFixed(1)}</span> : null}
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              {w.release_date ? <span>{w.release_date}</span> : w.year ? <span>{w.year}</span> : null}
+              {w.critic_rating ? (
+                <span className="flex items-center gap-1 text-amber-400"><Star className="h-3.5 w-3.5 fill-current" /> {w.critic_rating.toFixed(1)}</span>
+              ) : null}
               {w.duration_sec ? <span>{fmtDuration(w.duration_sec)}</span> : null}
               {w.maker ? <span>{w.maker}</span> : null}
               {w.series_name ? <span>{w.series_name}</span> : null}
               {w.director ? <span>导演 {w.director}</span> : null}
             </div>
-            {w.synopsis ? <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-muted">{w.synopsis}</p> : null}
+            {w.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{w.synopsis}</p> : null}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              {files.some((f) => f.file_kind === 'video') ? (
+                <a
+                  href={`/watch/${w.id}${files.find((f) => f.file_kind === 'video') ? `?file=${files.find((f) => f.file_kind === 'video')!.id}` : ''}`}
+                  className="flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
+                >
+                  <Play className="h-4 w-4 fill-current" /> 播放
+                </a>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                className="flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10"
+              >
+                {editing ? '取消编辑' : '编辑字段'}
+              </button>
+            </div>
             {w.tags && w.tags.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-dim">标签</span>
                 {w.tags.map((t) => (
-                  <Link
-                    key={t.id}
-                    to="/tag/$id"
-                    params={{ id: String(t.id) }}
-                    className="rounded-full bg-surface2 px-2.5 py-1 text-xs text-muted hover:text-fg"
-                  >
+                  <Link key={t.id} to="/tag/$id" params={{ id: String(t.id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
                     {t.name}
                   </Link>
                 ))}
               </div>
             ) : null}
-            {w.persons && w.persons.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-muted">
-                {w.persons.map((p) => (
-                  <Link
-                    key={p.person_id + p.role}
-                    to="/person/$id"
-                    params={{ id: String(p.person_id) }}
-                    className="rounded bg-surface2 px-2 py-1 hover:text-fg"
-                  >
+            {persons.length > 0 ? (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-dim">演员</span>
+                {persons.map((p) => (
+                  <Link key={p.person_id + p.role} to="/person/$id" params={{ id: String(p.person_id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
                     {p.name}
                   </Link>
                 ))}
@@ -133,9 +168,20 @@ export function WorkPage() {
           </div>
         </div>
       </div>
+      {editing ? (
+        <div className="mt-4">
+          <WorkEditForm
+            work={w}
+            onDone={() => {
+              setEditing(false)
+              qc.invalidateQueries({ queryKey: ['work', workId] })
+            }}
+          />
+        </div>
+      ) : null}
 
-      <h2 className="mb-2 mt-6 text-base font-semibold">媒体源（{files.length}）</h2>
-      <div className="overflow-hidden rounded-lg border border-white/5">
+      <SectionTitle hint="选择投影、查看文件操作或播放">媒体源（{files.length}）</SectionTitle>
+      <div className="overflow-hidden rounded-xl border border-white/[0.06]">
         {files.map((f) => (
           <div key={f.id} className="border-b border-white/5 last:border-0">
             <div className="flex flex-wrap items-center gap-2 bg-surface px-3 py-2.5">

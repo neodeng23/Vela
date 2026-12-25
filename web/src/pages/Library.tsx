@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
+import { Link, useParams } from '@tanstack/react-router'
+import { CheckSquare, Search, X } from 'lucide-react'
 import { api, type Library, type WorkList } from '../api'
-import { PosterCard, PosterGrid } from '../components'
+import { EmptyState, PosterCard, PosterGrid, PosterGridSkeleton } from '../components'
 
 type SortKey = 'recent' | 'title' | 'year' | 'rating'
 
@@ -30,6 +31,8 @@ export default function LibraryPage() {
     queryKey: ['libraries'],
     queryFn: () => api<{ items: Library[] }>('/api/libraries'),
   })
+  const allLibs = lib.data?.items ?? []
+  const currentLib = allLibs.find((l) => String(l.id) === libraryId)
   const list = useInfiniteQuery({
     queryKey: ['works', 'library', libraryId, sort, query],
     initialPageParam: 1,
@@ -46,7 +49,7 @@ export default function LibraryPage() {
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
-  const name = lib.data?.items.find((l) => String(l.id) === libraryId)?.name ?? '媒体库'
+  const name = currentLib?.name ?? '媒体库'
 
   const toggle = (id: number) => {
     setSelected((prev) => {
@@ -108,45 +111,92 @@ export default function LibraryPage() {
     }
   }
 
+  const badge = 'rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted'
+
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-bold">{name}</h1>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            setQuery(q.trim())
-          }}
-        >
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="在库内搜索…"
-            className="h-9 w-44 rounded-md border border-white/10 bg-surface px-3 text-sm outline-none focus:border-white/30 md:w-56"
-          />
-        </form>
-        <select
-          value={sort}
-          onChange={(e) => setSort(e.target.value as SortKey)}
-          className="h-9 rounded-md border border-white/10 bg-surface px-2 text-sm outline-none"
-        >
-          <option value="recent">最近添加</option>
-          <option value="title">标题</option>
-          <option value="year">年份</option>
-          <option value="rating">评分</option>
-        </select>
-        <button
-          onClick={() => (selecting ? exitSelect() : setSelecting(true))}
-          className={`h-9 rounded-full px-4 text-sm ${
-            selecting ? 'bg-fg text-bg' : 'border border-white/15 text-muted hover:text-fg'
-          }`}
-        >
-          {selecting ? '退出批量' : '批量操作'}
-        </button>
+      <div className="no-scrollbar -mx-1 mb-5 flex items-center gap-2 overflow-x-auto px-1 pb-1">
+        {allLibs.map((l) => (
+          <Link
+            key={l.id}
+            to="/library/$libraryId"
+            params={{ libraryId: String(l.id) }}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 text-[13px] text-muted transition-colors hover:border-white/20 hover:text-fg"
+            activeProps={{ className: 'border-transparent bg-fg text-bg' }}
+          >
+            {l.name}
+            <span className="text-[11px] opacity-60">{l.video_count}</span>
+          </Link>
+        ))}
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-end gap-x-3 gap-y-2">
+        <div className="mr-auto min-w-0">
+          <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-dim">
+            <span>媒体库</span>
+            {currentLib ? (
+              <>
+                <span>{currentLib.source}</span>
+                <span>{currentLib.kind}</span>
+              </>
+            ) : null}
+          </div>
+          <h1 className="mt-1 truncate text-2xl font-bold tracking-tight md:text-[28px]">{name}</h1>
+          <div className="mt-1 text-xs text-muted">
+            共 {total} 部
+            {currentLib ? ` · ${currentLib.video_count} 个视频 · ${currentLib.matched_count} 已匹配 · ${currentLib.unmatched_count} 未匹配` : ''}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              setQuery(q.trim())
+            }}
+            className="relative"
+          >
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-dim" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="在库内搜索…"
+              className="h-9 w-44 rounded-full border border-white/10 bg-surface pl-9 pr-8 text-[13px] outline-none placeholder:text-dim focus:border-white/25 md:w-52"
+            />
+            {q !== query && q ? (
+              <button
+                type="submit"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/10 px-1.5 text-[10px] text-muted"
+              >
+                确定
+              </button>
+            ) : null}
+          </form>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            aria-label="排序方式"
+            className="h-9 rounded-full border border-white/10 bg-surface px-3 text-[13px] text-muted outline-none focus:border-white/25"
+          >
+            <option value="recent">最近添加</option>
+            <option value="title">按标题</option>
+            <option value="year">按年份</option>
+            <option value="rating">按评分</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => (selecting ? exitSelect() : setSelecting(true))}
+            className={`flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] transition-colors ${
+              selecting ? 'bg-fg text-bg' : 'border border-white/10 text-muted hover:text-fg'
+            }`}
+          >
+            {selecting ? <X className="h-3.5 w-3.5" /> : <CheckSquare className="h-3.5 w-3.5" />}
+            {selecting ? '退出批量' : '批量操作'}
+          </button>
+        </div>
       </div>
 
       {selecting ? (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-surface p-2.5 text-xs">
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-surface p-3 text-xs">
           <span className="text-muted">已选 {selected.size} 部</span>
           <button
             onClick={() => setSelected(new Set(items.map((w) => w.id)))}
@@ -157,14 +207,15 @@ export default function LibraryPage() {
           <button onClick={() => setSelected(new Set())} className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg">
             清空
           </button>
-          <span className="ml-2 text-muted">移动到</span>
+          <span className="mx-1 h-4 w-px bg-white/10" />
+          <span className="text-muted">移动到</span>
           <select
             value={targetLib}
             onChange={(e) => setTargetLib(Number(e.target.value))}
-            className="h-8 rounded border border-white/10 bg-bg px-2 text-xs"
+            className="h-8 rounded-full border border-white/10 bg-bg px-3 text-xs"
           >
             <option value={0}>选择目标库…</option>
-            {(lib.data?.items ?? []).map((l) => (
+            {allLibs.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.name}（{l.source}）
               </option>
@@ -188,37 +239,34 @@ export default function LibraryPage() {
           {batchMsg ? <span className="text-muted">{batchMsg}</span> : null}
         </div>
       ) : batchMsg ? (
-        <div className="mb-3 text-xs text-muted">{batchMsg}</div>
+        <div className="mb-3 rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs text-muted">{batchMsg}</div>
       ) : null}
 
-      <div className="mb-3 text-xs text-muted">共 {total} 部</div>
-      {selecting ? (
+      {list.isLoading ? (
+        <PosterGridSkeleton count={18} />
+      ) : selecting ? (
         items.length ? (
           <div className="poster-grid">
             {items.map((w) => (
-              <PosterCard
-                key={w.id}
-                work={w}
-                selectable
-                selected={selected.has(w.id)}
-                onToggle={() => toggle(w.id)}
-              />
+              <PosterCard key={w.id} work={w} selectable selected={selected.has(w.id)} onToggle={() => toggle(w.id)} />
             ))}
           </div>
         ) : (
-          <div className="py-10 text-sm text-muted">这里还没有内容</div>
+          <EmptyState title="这里还没有内容" hint="换个媒体库或换个关键词" />
         )
       ) : (
         <PosterGrid works={items} />
       )}
       {list.hasNextPage ? (
-        <button
-          onClick={() => list.fetchNextPage()}
-          disabled={list.isFetchingNextPage}
-          className="mx-auto mt-6 block rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg disabled:opacity-50"
-        >
-          {list.isFetchingNextPage ? '加载中…' : '加载更多'}
-        </button>
+        <div className="mt-8 flex justify-center">
+          <button
+            onClick={() => list.fetchNextPage()}
+            disabled={list.isFetchingNextPage}
+            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg disabled:opacity-50"
+          >
+            {list.isFetchingNextPage ? '加载中…' : '加载更多'}
+          </button>
+        </div>
       ) : null}
     </div>
   )

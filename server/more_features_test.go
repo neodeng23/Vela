@@ -503,7 +503,7 @@ func TestThumbsActualGeneration(t *testing.T) {
 
 func TestWindowsDataDirAndRuntimeTemp(t *testing.T) {
 	exe := filepath.Join("D:", "Vela", "output", "vela-server.exe")
-	want := filepath.Join(filepath.Dir(exe), "data")
+	want := filepath.Join(filepath.Dir(exe), "vela-data")
 	if got := dataDirFor("windows", exe, "/Users/neo"); got != want {
 		t.Fatalf("windows data dir = %q, want %q", got, want)
 	}

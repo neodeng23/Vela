@@ -9,7 +9,7 @@ enum AppMode { connect, standalone }
 ///
 /// - [AppMode.connect]: talk to the Mac backend at [baseUrl].
 /// - [AppMode.standalone]: spawn the bundled `vela-server.exe` on
-///   `127.0.0.1:7788` with data under `<exe dir>\data`.
+///   `127.0.0.1:7788` with data under `<exe dir>\vela-data`.
 class AppConfig {
   const AppConfig({required this.mode, required this.baseUrl});
 
@@ -32,7 +32,7 @@ class AppConfig {
   }
 }
 
-/// Persists the mode + backend URL in `<exe dir>\data\desktop.json` (never in
+/// Persists the mode + backend URL in `<exe dir>\vela-data\desktop.json` (never in
 /// AppData / C:).
 class ConfigStore {
   static File _file() => File(desktopConfigPath());

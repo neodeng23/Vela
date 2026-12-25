@@ -19,8 +19,8 @@ class StandaloneError implements Exception {
 ///
 /// The binary and `ffmpeg.exe` are expected next to `vela.exe`
 /// (Flutter's Windows Release output folder). All data lives in
-/// `<exe dir>\data` (never under %APPDATA%/C:); the server log is
-/// `<exe dir>\data\vela-server.log`.
+/// `<exe dir>\vela-data` (never under %APPDATA%/C:); the server log is
+/// `<exe dir>\vela-data\vela-server.log`.
 class StandaloneServer {
   static Process? _process;
   static bool _spawnedByUs = false;

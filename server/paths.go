@@ -7,11 +7,11 @@ import (
 )
 
 // dataDirFor resolves the data directory. On Windows everything lives under
-// the tool directory (<exe dir>/data); on other systems the long-standing
+// the tool directory (<exe dir>/vela-data); on other systems the long-standing
 // ~/code/vela-data default is kept. VELA_DATA_DIR overrides both.
 func dataDirFor(goos, exePath, home string) string {
 	if goos == "windows" && exePath != "" {
-		return filepath.Join(filepath.Dir(exePath), "data")
+		return filepath.Join(filepath.Dir(exePath), "vela-data")
 	}
 	if home != "" {
 		return filepath.Join(home, "code", "vela-data")

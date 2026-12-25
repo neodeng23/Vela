@@ -11,14 +11,14 @@
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Keep every runtime write (Flutter engine temp, libmpv cache-on-disk,
-  // child vela-server.exe) inside <exe dir>\data\tmp instead of C:\Users\...\Temp.
+  // child vela-server.exe) inside <exe dir>\vela-data\tmp instead of C:\Users\...\Temp.
   {
     wchar_t exe_path[MAX_PATH];
     const DWORD len = ::GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
     if (len > 0 && len < MAX_PATH) {
       std::error_code ec;
       const auto tmp_dir =
-          std::filesystem::path(exe_path).parent_path() / L"data" / L"tmp";
+          std::filesystem::path(exe_path).parent_path() / L"vela-data" / L"tmp";
       std::filesystem::create_directories(tmp_dir, ec);
       if (!ec) {
         const auto tmp_value = tmp_dir.wstring();

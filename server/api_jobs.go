@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -48,7 +49,7 @@ func jobToJSON(j model.Job) jobJSON {
 	return out
 }
 
-func (s *server) enqueueScan(ctx context.Context, lib model.Library) (int64, error) {
+func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe bool) (int64, error) {
 	var full scan.C115
 	if lib.Source == "115" {
 		cli := s.current115()
@@ -80,7 +81,7 @@ func (s *server) enqueueScan(ctx context.Context, lib model.Library) (int64, err
 		return 0, err
 	}
 	jobID, _ := res.LastInsertId()
-	go s.runScan(jobID, lib, full)
+	go s.runScan(jobID, lib, full, skipProbe)
 	return jobID, nil
 }
 
@@ -100,7 +101,16 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	jobID, err := s.enqueueScan(ctx, lib)
+	var opts struct {
+		SkipProbe bool `json:"skip_probe"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	jobID, err := s.enqueueScan(ctx, lib, opts.SkipProbe)
 	if err != nil {
 		switch {
 		case errors.Is(err, errScanRunning):
@@ -115,9 +125,9 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 
-func (s *server) runScan(jobID int64, lib model.Library, full scan.C115) {
+func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool) {
 	ctx := context.Background()
-	sc := &scan.Scanner{Q: s.q, C115: full}
+	sc := &scan.Scanner{Q: s.q, C115: full, SkipProbe: skipProbe}
 	var lastWrite time.Time
 	progress := func(p scan.Progress) {
 		if !lastWrite.IsZero() && time.Since(lastWrite) < 400*time.Millisecond && p.Done != p.Total {

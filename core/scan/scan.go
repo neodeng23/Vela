@@ -35,6 +35,11 @@ type Scanner struct {
 	Q    *model.Queries
 	C115 C115
 	Now  func() time.Time
+	// SkipProbe makes this an existence-only pass: enumerate the source and
+	// register files that are not known yet, without probing video bytes or
+	// retrying failed probes. Existing valid rows are left untouched; a later
+	// normal scan will probe the newly inserted rows (probed_at stays NULL).
+	SkipProbe bool
 }
 
 // Progress is passed to the optional progress callback.
@@ -128,10 +133,13 @@ func (st *scanState) setProgress(phase string) {
 // Scan runs a full incremental scan for one library. It enumerates the whole
 // library source first; when enumeration fails nothing is written.
 func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Progress)) (Stat, error) {
+	existing, err := s.Q.ListMediaFilesByLibrary(ctx, lib.ID)
+	if err != nil {
+		return Stat{}, err
+	}
 	var snaps []snapFile
-	var err error
 	if lib.Source == "115" {
-		snaps, err = s.snapshot115(ctx, lib)
+		snaps, err = s.snapshot115(ctx, lib, existing)
 	} else {
 		snaps, err = s.snapshotLocal(ctx, lib)
 	}
@@ -139,10 +147,6 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 		return Stat{}, err
 	}
 
-	existing, err := s.Q.ListMediaFilesByLibrary(ctx, lib.ID)
-	if err != nil {
-		return Stat{}, err
-	}
 	byKey := make(map[string]model.ListMediaFilesByLibraryRow, len(existing))
 	for _, row := range existing {
 		var key string
@@ -188,6 +192,19 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 			continue
 		}
 		rowCopy := row
+		if s.SkipProbe {
+			// Existence-only: only new files and invalid rows that reappeared
+			// need attention. Never probe, retry probes, or rewrite valid rows.
+			if row.Valid == 0 {
+				t := task{snap: sf, row: &rowCopy}
+				if sf.Kind == "video" {
+					videoTasks = append(videoTasks, t)
+				} else {
+					otherTasks = append(otherTasks, t)
+				}
+			}
+			continue
+		}
 		changed := storageChanged(sf, row)
 		switch {
 		case changed:
@@ -234,9 +251,11 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 		}
 		chunk := videoTasks[start:end]
 		var pcs []string
-		for _, t := range chunk {
-			if t.snap.Pickcode != "" && videoTaskNeedsProbe(t.row, t.reprobe) {
-				pcs = append(pcs, t.snap.Pickcode)
+		if !s.SkipProbe {
+			for _, t := range chunk {
+				if t.snap.Pickcode != "" && videoTaskNeedsProbe(t.row, t.reprobe) {
+					pcs = append(pcs, t.snap.Pickcode)
+				}
 			}
 		}
 		s.prefetchDirect(ctx, lib, pcs)
@@ -415,7 +434,7 @@ func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library) ([]snapF
 	return out, nil
 }
 
-func (s *Scanner) snapshot115(ctx context.Context, lib model.Library) ([]snapFile, error) {
+func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing []model.ListMediaFilesByLibraryRow) ([]snapFile, error) {
 	if s.C115 == nil {
 		return nil, errors.New("scan: 115 client is not configured")
 	}
@@ -430,6 +449,18 @@ func (s *Scanner) snapshot115(ctx context.Context, lib model.Library) ([]snapFil
 	}
 
 	dirCache := map[string][]string{}
+	if s.SkipProbe {
+		// Presence pass: existing rows already tell us parent cid -> folder
+		// parts. Only new directories need a /category/get lookup, which keeps
+		// the 115 API call count tiny (one WalkFiles call series per library).
+		for _, row := range existing {
+			if row.ParentCid.Valid && row.ParentCid.String != "" {
+				if _, ok := dirCache[row.ParentCid.String]; !ok {
+					dirCache[row.ParentCid.String] = dirPartsOf(row.RelativePath)
+				}
+			}
+		}
+	}
 	dirParts := func(cid string) ([]string, error) {
 		if v, ok := dirCache[cid]; ok {
 			return v, nil
@@ -546,7 +577,7 @@ func (s *Scanner) processVideo(ctx context.Context, st *scanState, sf *snapFile,
 
 	var prof *probe.Profile
 	var probeErr string
-	if videoTaskNeedsProbe(row, reprobe) {
+	if !s.SkipProbe && videoTaskNeedsProbe(row, reprobe) {
 		prof, probeErr = s.probeFile(ctx, st.lib, sf)
 		st.countProbe(prof, probeErr)
 	}
@@ -613,8 +644,10 @@ func (s *Scanner) processVideo(ctx context.Context, st *scanState, sf *snapFile,
 		if err != nil {
 			return err
 		}
-		if err := s.writeProbe(ctx, id, prof, probeErr); err != nil {
-			return err
+		if !s.SkipProbe {
+			if err := s.writeProbe(ctx, id, prof, probeErr); err != nil {
+				return err
+			}
 		}
 		if err := s.writeEpisodes(ctx, id, epIDs); err != nil {
 			return err

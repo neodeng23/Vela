@@ -247,3 +247,56 @@ func countRows(t *testing.T, q *model.Queries, table, where string) int {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+func TestScanSkipProbeRegistersWithoutProbing(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	root := t.TempDir()
+	copyVideo(t, filepath.Join(root, "演员甲", "SKIP-001.mp4"))
+	lib := makeLocalLibrary(t, q, "测试仅存在", "jav", root)
+
+	sc := &Scanner{Q: q, SkipProbe: true}
+	st, err := sc.Scan(ctx, lib, nil)
+	if err != nil {
+		t.Fatalf("SkipProbe scan: %v", err)
+	}
+	if st.New != 1 || st.Matched != 1 || st.Probed != 0 || st.ProbeFailed != 0 {
+		t.Fatalf("skip probe stat = %+v", st)
+	}
+	rows, err := q.ListMediaFilesByLibrary(ctx, lib.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %d err=%v", len(rows), err)
+	}
+	row := rows[0]
+	if row.ProbedAt.Valid || row.FileName != "SKIP-001.mp4" || !row.WorkID.Valid {
+		t.Fatalf("presence row = %+v", row)
+	}
+	if n := countRows(t, q, "media_stream", "media_file_id = "+itoa(row.ID)); n != 0 {
+		t.Fatalf("media_stream rows after presence scan = %d", n)
+	}
+	// A second presence pass is a no-op for existing valid rows.
+	st, err = sc.Scan(ctx, lib, nil)
+	if err != nil || st.New != 0 || st.Changed != 0 || st.Vanished != 0 || st.Probed != 0 {
+		t.Fatalf("second skip probe stat = %+v err=%v", st, err)
+	}
+	// A normal scan later fills the missing probe (no re-enumeration needed).
+	sc.SkipProbe = false
+	st, err = sc.Scan(ctx, lib, nil)
+	if err != nil {
+		t.Fatalf("normal scan after presence: %v", err)
+	}
+	if st.Probed != 1 {
+		t.Fatalf("normal scan stat = %+v", st)
+	}
+	rows, _ = q.ListMediaFilesByLibrary(ctx, lib.ID)
+	if len(rows) != 1 || !rows[0].ProbedAt.Valid {
+		t.Fatalf("probed row = %+v", rows)
+	}
+	var pw, ph sql.NullInt64
+	if err := q.DB().QueryRow(`SELECT width, height FROM media_file WHERE id = ?`, row.ID).Scan(&pw, &ph); err != nil {
+		t.Fatal(err)
+	}
+	if pw.Int64 != 320 || ph.Int64 != 240 {
+		t.Fatalf("probed dims = %v x %v", pw, ph)
+	}
+}

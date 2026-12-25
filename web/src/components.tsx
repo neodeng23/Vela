@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
   Home,
+  Library as LibraryIcon,
   Play,
   PlayCircle,
   Search,
@@ -14,6 +15,7 @@ import {
 import type { WorkCard } from './api'
 import { getDeviceProfile } from './device'
 import { fmtClock, fmtDuration } from './api'
+import { useLibraryFilter } from './libraryFilter'
 
 const navLink =
   'flex h-9 items-center gap-2 rounded-full px-3.5 text-sm text-muted transition-colors hover:bg-white/[0.06] hover:text-fg'
@@ -44,6 +46,116 @@ function HeaderSearch() {
   )
 }
 
+
+function LibrarySidebar() {
+  const { libraries, loading, selected, selectOnly, toggle, clear } = useLibraryFilter()
+  const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
+  return (
+    <div className="rounded-xl border border-white/[0.06] bg-surface p-2.5">
+      <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-dim">媒体库</span>
+        {selected.length > 0 ? (
+          <button type="button" onClick={clear} className="text-[11px] text-muted hover:text-fg">
+            全部
+          </button>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={clear}
+        className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] transition-colors ${
+          selected.length === 0 ? 'bg-white/[0.08] font-medium text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'
+        }`}
+      >
+        <LibraryIcon className={`h-3.5 w-3.5 ${selected.length === 0 ? 'text-accent' : ''}`} />
+        <span className="min-w-0 flex-1 truncate">全部媒体库</span>
+        <span className="text-[11px] text-dim">{libraries.length}</span>
+      </button>
+      <div className="mt-0.5 space-y-0.5">
+        {loading
+          ? Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-8 animate-pulse rounded-lg bg-white/[0.04]" />)
+          : libraries.map((l) => {
+              const active = selected.includes(l.id)
+              return (
+                <div
+                  key={l.id}
+                  className={`flex items-center gap-1.5 rounded-lg py-1 pl-1.5 pr-2 transition-colors ${
+                    active ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={() => toggle(l.id)}
+                    aria-label={`多选 ${l.name}`}
+                    title="多选"
+                    className="h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => selectOnly(l.id)}
+                    title={`只看「${l.name}」`}
+                    className={`min-w-0 flex-1 truncate text-left text-[13px] ${
+                      active ? 'font-medium text-fg' : 'text-muted hover:text-fg'
+                    }`}
+                  >
+                    {l.name}
+                  </button>
+                  <span className="shrink-0 text-[11px] tabular-nums text-dim">{l.video_count}</span>
+                </div>
+              )
+            })}
+      </div>
+      {!loading && libraries.length > 0 ? (
+        <div className="mt-2 border-t border-white/[0.06] px-2 pb-1 pt-2 text-[10px] leading-relaxed text-dim">
+          点名称单库切换 · 勾选框可多选 · 共 {totalVideos.toLocaleString('zh-CN')} 个视频
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function LibraryRail() {
+  const { libraries, loading, selected, selectOnly, toggle, clear } = useLibraryFilter()
+  return (
+    <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
+      <button
+        type="button"
+        onClick={clear}
+        className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
+          selected.length === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted'
+        }`}
+      >
+        全部
+      </button>
+      {loading
+        ? Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-8 w-16 shrink-0 animate-pulse rounded-full bg-surface" />)
+        : libraries.map((l) => {
+            const active = selected.includes(l.id)
+            return (
+              <div
+                key={l.id}
+                className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2 text-xs ${
+                  active ? 'border-transparent bg-fg font-medium text-bg' : 'border-white/10 text-muted'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={() => toggle(l.id)}
+                  aria-label={`多选 ${l.name}`}
+                  className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+                />
+                <button type="button" onClick={() => selectOnly(l.id)} className="max-w-28 truncate">
+                  {l.name}
+                </button>
+              </div>
+            )
+          })}
+    </div>
+  )
+}
+
 function MobileNavItem({ to, label, icon }: { to: string; label: string; icon: React.ReactNode }) {
   return (
     <Link
@@ -59,6 +171,7 @@ function MobileNavItem({ to, label, icon }: { to: string; label: string; icon: R
 }
 
 export function Shell() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-bg/95">
@@ -94,9 +207,25 @@ export function Shell() {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[1760px] flex-1 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
-        <Outlet />
-      </main>
+      {pathname.startsWith('/admin') ? (
+        <main className="mx-auto w-full max-w-[1760px] flex-1 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
+          <Outlet />
+        </main>
+      ) : (
+        <div className="mx-auto flex w-full max-w-[1900px] flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
+          <aside className="hidden w-52 shrink-0 lg:block">
+            <div className="sticky top-24">
+              <LibrarySidebar />
+            </div>
+          </aside>
+          <main className="min-w-0 flex-1">
+            <div className="mb-4 lg:hidden">
+              <LibraryRail />
+            </div>
+            <Outlet />
+          </main>
+        </div>
+      )}
       <nav
         aria-label="主导航"
         className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-surface px-2 py-1.5 shadow-2xl md:hidden"

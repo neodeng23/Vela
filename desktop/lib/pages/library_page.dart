@@ -64,7 +64,7 @@ class _LibraryPageState extends State<LibraryPage> {
     setState(() => _loading = true);
     try {
       final res = await widget.api.works(
-        libraryId: widget.library.id,
+        libraryIds: {widget.library.id},
         sort: _sort,
         page: _page + 1,
         limit: 60,

@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useParams } from '@tanstack/react-router'
 import { CheckSquare, Search, X } from 'lucide-react'
-import { api, type Library, type WorkList } from '../api'
+import { api, type WorkList } from '../api'
 import { EmptyState, PosterCard, PosterGrid, PosterGridSkeleton } from '../components'
+import { useLibraryFilter } from '../libraryFilter'
 
 type SortKey = 'recent' | 'title' | 'year' | 'rating'
 
@@ -26,19 +27,20 @@ export default function LibraryPage() {
   const [targetLib, setTargetLib] = useState(0)
   const [batchMsg, setBatchMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const { libraries: allLibs, selected: picked, selectedParam, selectOnly, loading: libsLoading } = useLibraryFilter()
 
-  const lib = useQuery({
-    queryKey: ['libraries'],
-    queryFn: () => api<{ items: Library[] }>('/api/libraries'),
-  })
-  const allLibs = lib.data?.items ?? []
-  const currentLib = allLibs.find((l) => String(l.id) === libraryId)
+  useEffect(() => {
+    const id = Number(libraryId || 0)
+    if (id > 0 && !(picked.length === 1 && picked[0] === id)) selectOnly(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryId])
+
   const list = useInfiniteQuery({
-    queryKey: ['works', 'library', libraryId, sort, query],
+    queryKey: ['works', 'library', selectedParam, sort, query],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
-      if (libraryId) qs.set('library', libraryId)
+      if (selectedParam) qs.set('library', selectedParam)
       if (query) qs.set('q', query)
       return api<WorkList>('/api/works?' + qs.toString())
     },
@@ -49,7 +51,13 @@ export default function LibraryPage() {
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
-  const name = currentLib?.name ?? '媒体库'
+  const activeLibs = picked.length ? allLibs.filter((l) => picked.includes(l.id)) : allLibs
+  const single = picked.length === 1 ? allLibs.find((l) => l.id === picked[0]) : undefined
+  const title = single ? single.name : picked.length > 1 ? `已选 ${picked.length} 个媒体库` : '全部媒体库'
+  const videoCount = activeLibs.reduce((n, l) => n + l.video_count, 0)
+  const matchedCount = activeLibs.reduce((n, l) => n + l.matched_count, 0)
+  const unmatchedCount = activeLibs.reduce((n, l) => n + l.unmatched_count, 0)
+  const badge = 'rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted'
 
   const toggle = (id: number) => {
     setSelected((prev) => {
@@ -111,40 +119,36 @@ export default function LibraryPage() {
     }
   }
 
-  const badge = 'rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted'
-
   return (
     <div>
-      <div className="no-scrollbar -mx-1 mb-5 flex items-center gap-2 overflow-x-auto px-1 pb-1">
-        {allLibs.map((l) => (
-          <Link
-            key={l.id}
-            to="/library/$libraryId"
-            params={{ libraryId: String(l.id) }}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 text-[13px] text-muted transition-colors hover:border-white/20 hover:text-fg"
-            activeProps={{ className: 'border-transparent bg-fg text-bg' }}
-          >
-            {l.name}
-            <span className="text-[11px] opacity-60">{l.video_count}</span>
-          </Link>
-        ))}
-      </div>
-
       <div className="mb-4 flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="mr-auto min-w-0">
           <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-dim">
             <span>媒体库</span>
-            {currentLib ? (
+            {single ? (
               <>
-                <span>{currentLib.source}</span>
-                <span>{currentLib.kind}</span>
+                <span>{single.source}</span>
+                <span>{single.kind}</span>
               </>
-            ) : null}
+            ) : (
+              <span>{picked.length > 1 ? `${picked.length} 个已选` : '全部'}</span>
+            )}
           </div>
-          <h1 className="mt-1 truncate text-2xl font-bold tracking-tight md:text-[28px]">{name}</h1>
-          <div className="mt-1 text-xs text-muted">
-            共 {total} 部
-            {currentLib ? ` · ${currentLib.video_count} 个视频 · ${currentLib.matched_count} 已匹配 · ${currentLib.unmatched_count} 未匹配` : ''}
+          <h1 className="mt-1 truncate text-2xl font-bold tracking-tight md:text-[28px]">{title}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <span>共 {total} 部</span>
+            {single ? (
+              <span>
+                · {single.video_count} 个视频 · {single.matched_count} 已匹配 · {single.unmatched_count} 未匹配
+              </span>
+            ) : (
+              <span>
+                · {videoCount} 个视频 · {matchedCount} 已匹配 · {unmatchedCount} 未匹配
+              </span>
+            )}
+            {picked.length > 1 ? (
+              <span className={badge}>{activeLibs.map((l) => l.name).join(' / ')}</span>
+            ) : null}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -159,8 +163,8 @@ export default function LibraryPage() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="在库内搜索…"
-              className="h-9 w-44 rounded-full border border-white/10 bg-surface pl-9 pr-8 text-[13px] outline-none placeholder:text-dim focus:border-white/25 md:w-52"
+              placeholder="在所选媒体库内搜索…"
+              className="h-9 w-44 rounded-full border border-white/10 bg-surface pl-9 pr-8 text-[13px] outline-none placeholder:text-dim focus:border-white/25 md:w-56"
             />
             {q !== query && q ? (
               <button
@@ -242,7 +246,7 @@ export default function LibraryPage() {
         <div className="mb-3 rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs text-muted">{batchMsg}</div>
       ) : null}
 
-      {list.isLoading ? (
+      {list.isLoading || libsLoading ? (
         <PosterGridSkeleton count={18} />
       ) : selecting ? (
         items.length ? (

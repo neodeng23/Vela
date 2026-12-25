@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../library_scope.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -8,9 +9,10 @@ import 'library_page.dart';
 import 'work_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.api});
+  const HomePage({super.key, required this.api, required this.scope});
 
   final ApiClient api;
+  final LibraryScope scope;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -19,14 +21,26 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   bool _loading = true;
   String? _error;
-  List<Library> _libraries = const [];
   List<ContinueItem> _continue = const [];
   List<WorkCard> _recent = const [];
 
   @override
   void initState() {
     super.initState();
+    widget.scope.addListener(_onScopeChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.scope.removeListener(_onScopeChanged);
+    super.dispose();
+  }
+
+  void _onScopeChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _load(silent: true);
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -37,15 +51,17 @@ class _HomePageState extends State<HomePage> {
       });
     }
     try {
-      final libsF = widget.api.libraries();
-      final contF = widget.api.continueWatching();
-      final worksF = widget.api.works(limit: 30);
-      final libs = await libsF;
+      final contF = widget.api.continueWatching(
+        libraryIds: widget.scope.selected,
+      );
+      final worksF = widget.api.works(
+        libraryIds: widget.scope.selected,
+        limit: 30,
+      );
       final cont = await contF;
       final works = await worksF;
       if (!mounted) return;
       setState(() {
-        _libraries = libs;
         _continue = cont;
         _recent = works.items;
         _error = null;
@@ -60,12 +76,16 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _openWork(int workId, String title) {
+  void _openWork(int workId, String title, {bool autoplay = false}) {
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
-            builder: (_) =>
-                WorkDetailPage(api: widget.api, workId: workId, title: title),
+            builder: (_) => WorkDetailPage(
+              api: widget.api,
+              workId: workId,
+              title: title,
+              autoplay: autoplay,
+            ),
           ),
         )
         .then((_) => _load(silent: true));
@@ -76,7 +96,7 @@ class _HomePageState extends State<HomePage> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null && _libraries.isEmpty && _recent.isEmpty) {
+    if (_error != null && widget.scope.libraries.isEmpty && _recent.isEmpty) {
       return ErrorRetry(message: _error!, onRetry: _load);
     }
     return RefreshIndicator(
@@ -100,24 +120,34 @@ class _HomePageState extends State<HomePage> {
                     child: _ContinueCard(
                       api: widget.api,
                       item: c,
-                      onTap: () => _openWork(c.workId, c.title),
+                      onTap: () => _openWork(c.workId, c.title, autoplay: true),
                     ),
                   );
                 },
               ),
             ),
           ],
+          if (!widget.scope.isAll)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '已筛选 ${widget.scope.selected.length} 个媒体库：'
+                '${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
           const SectionTitle('媒体库'),
-          if (_libraries.isEmpty)
+          if (widget.scope.libraries.isEmpty)
             const Text('还没有媒体库', style: TextStyle(color: VelaColors.muted))
           else
             Wrap(
               spacing: 12,
               runSpacing: 12,
               children: [
-                for (final lib in _libraries)
+                for (final lib in widget.scope.libraries)
                   _LibraryTile(
                     library: lib,
+                    selected: widget.scope.contains(lib.id),
                     onTap: () {
                       Navigator.of(context)
                           .push(
@@ -215,10 +245,15 @@ class _ContinueCard extends StatelessWidget {
 }
 
 class _LibraryTile extends StatelessWidget {
-  const _LibraryTile({required this.library, required this.onTap});
+  const _LibraryTile({
+    required this.library,
+    required this.onTap,
+    this.selected = false,
+  });
 
   final Library library;
   final VoidCallback onTap;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -231,7 +266,9 @@ class _LibraryTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: VelaColors.surface,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: VelaColors.line),
+          border: Border.all(
+            color: selected ? VelaColors.accent : VelaColors.line,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -5,6 +5,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import './theme.css'
 import './player.css'
 import { router } from './router'
+import { LibraryFilterProvider } from './libraryFilter'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -15,7 +16,9 @@ const queryClient = new QueryClient({
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <LibraryFilterProvider>
+        <RouterProvider router={router} />
+      </LibraryFilterProvider>
     </QueryClientProvider>
   </React.StrictMode>,
 )

@@ -1,19 +1,27 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { Play, Search as SearchIcon, Star, X } from 'lucide-react'
 import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkList } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
+import { useLibraryFilter } from '../libraryFilter'
 
 export default function SearchPage() {
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
   const [q, setQ] = useState(initial)
   const [query, setQuery] = useState(initial.trim())
+  const { selected, selectedParam, libraries } = useLibraryFilter()
   const list = useQuery({
-    queryKey: ['works', 'search', query],
+    queryKey: ['works', 'search', query, selectedParam],
     enabled: query !== '',
-    queryFn: () => api<WorkList>('/api/works?q=' + encodeURIComponent(query) + '&limit=120'),
+    queryFn: () =>
+      api<WorkList>(
+        '/api/works?q=' +
+          encodeURIComponent(query) +
+          '&limit=120' +
+          (selectedParam ? '&library=' + encodeURIComponent(selectedParam) : ''),
+      ),
   })
   const submit = (value: string) => {
     const next = value.trim()
@@ -49,6 +57,10 @@ export default function SearchPage() {
         </form>
         {query === '' ? (
           <div className="mt-3 text-xs text-dim">例如：番号 SSIS-164，或演员名字</div>
+        ) : selected.length ? (
+          <div className="mt-3 text-xs text-muted">
+            媒体库筛选：{libraries.filter((l) => selected.includes(l.id)).map((l) => l.name).join('、')}
+          </div>
         ) : null}
       </section>
       {query === '' ? (
@@ -80,6 +92,15 @@ export function WorkPage() {
   const [playerFileId, setPlayerFileId] = useState<number>(() => Number(new URLSearchParams(window.location.search).get('file') || 0))
   const [playing, setPlaying] = useState<boolean>(() => new URLSearchParams(window.location.search).get('play') === '1')
   const qc = useQueryClient()
+  const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
+
+  useEffect(() => {
+    if (!playing || !hasVideoForScroll) return
+    const t = window.setTimeout(() => {
+      document.getElementById('work-player')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }, 100)
+    return () => window.clearTimeout(t)
+  }, [playing, playerFileId, hasVideoForScroll])
 
   if (detail.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
@@ -96,7 +117,6 @@ export function WorkPage() {
     setPlayerFileId(fileId || videos[0]?.id || 0)
     setPlaying(true)
     setPlayerUrl(true, fileId || videos[0]?.id || 0)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const closePlayer = () => {
     setPlaying(false)
@@ -105,24 +125,6 @@ export function WorkPage() {
 
   return (
     <div>
-      {playing && videos.length > 0 ? (
-        <section>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">{w.title}</div>
-              <div className="mt-0.5 text-[11px] text-dim">播放与详情同一页 · 播放进度每 5 秒自动保存</div>
-            </div>
-            <button
-              type="button"
-              onClick={closePlayer}
-              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs text-muted transition-colors hover:text-fg"
-            >
-              <X className="h-3.5 w-3.5" /> 收起播放器
-            </button>
-          </div>
-          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
-        </section>
-      ) : (
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
         {(w.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
           <div className="absolute inset-0" aria-hidden>
@@ -206,7 +208,24 @@ export function WorkPage() {
           </div>
         </div>
       </div>
-      )}
+      {playing && videos.length > 0 ? (
+        <section id="work-player" className="mt-4 scroll-mt-20">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">正在播放 · {w.title}</div>
+              <div className="mt-0.5 text-[11px] text-dim">播放器在介绍下方 · 播放进度每 5 秒自动保存</div>
+            </div>
+            <button
+              type="button"
+              onClick={closePlayer}
+              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs text-muted transition-colors hover:text-fg"
+            >
+              <X className="h-3.5 w-3.5" /> 收起播放器
+            </button>
+          </div>
+          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
+        </section>
+      ) : null}
       {editing ? (
         <div className="mt-4">
           <WorkEditForm

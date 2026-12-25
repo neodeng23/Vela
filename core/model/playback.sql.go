@@ -60,8 +60,18 @@ SELECT p.work_id, p.position_sec, p.duration_sec, p.finished, p.updated_at, w.ti
   CAST(COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS INTEGER) AS poster_id
 FROM play_progress p JOIN work w ON w.id = p.work_id
 WHERE p.finished = 0 AND p.position_sec > 5
-ORDER BY p.updated_at DESC LIMIT ?
+  AND (CAST(?1 AS TEXT) = '' OR EXISTS (
+    SELECT 1 FROM media_file mf
+    WHERE mf.work_id = w.id AND mf.valid = 1
+      AND instr(',' || CAST(?1 AS TEXT) || ',', ',' || mf.library_id || ',') > 0
+  ))
+ORDER BY p.updated_at DESC LIMIT ?2
 `
+
+type ListContinueWatchingParams struct {
+	LibraryCsv string `json:"library_csv"`
+	Limit      int64  `json:"limit"`
+}
 
 type ListContinueWatchingRow struct {
 	WorkID      int64         `json:"work_id"`
@@ -74,8 +84,8 @@ type ListContinueWatchingRow struct {
 	PosterID    int64         `json:"poster_id"`
 }
 
-func (q *Queries) ListContinueWatching(ctx context.Context, limit int64) ([]ListContinueWatchingRow, error) {
-	rows, err := q.db.QueryContext(ctx, listContinueWatching, limit)
+func (q *Queries) ListContinueWatching(ctx context.Context, arg ListContinueWatchingParams) ([]ListContinueWatchingRow, error) {
+	rows, err := q.db.QueryContext(ctx, listContinueWatching, arg.LibraryCsv, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

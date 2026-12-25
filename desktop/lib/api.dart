@@ -100,7 +100,7 @@ class ApiClient {
   }
 
   Future<WorkPage> works({
-    int? libraryId,
+    Set<int> libraryIds = const {},
     String? q,
     String sort = 'recent',
     int page = 1,
@@ -111,7 +111,7 @@ class ApiClient {
       'page': '$page',
       'limit': '$limit',
     };
-    if (libraryId != null && libraryId > 0) query['library'] = '$libraryId';
+    if (libraryIds.isNotEmpty) query['library'] = libraryIds.join(',');
     if (q != null && q.trim().isNotEmpty) query['q'] = q.trim();
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
@@ -122,8 +122,14 @@ class ApiClient {
     return WorkDetail.fromJson(asMap(j));
   }
 
-  Future<List<ContinueItem>> continueWatching() async {
-    final j = await _request('GET', '/api/continue');
+  Future<List<ContinueItem>> continueWatching({
+    Set<int> libraryIds = const {},
+  }) async {
+    final j = await _request(
+      'GET',
+      '/api/continue',
+      query: libraryIds.isEmpty ? null : {'library': libraryIds.join(',')},
+    );
     final items = j is Map && j['items'] is List
         ? j['items'] as List
         : const [];

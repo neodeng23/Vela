@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
-import { Camera, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { Camera, Loader2, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { detectBrowserDecode, useDeviceProfile } from '../device'
@@ -12,11 +11,8 @@ function subtitleLabel(t: { title?: string; language?: string; codec: string; fi
   return t.title || t.file_name || t.language || t.codec
 }
 
-export default function WatchPage() {
-  const params = useParams({ strict: false }) as { workId?: string }
-  const workId = params.workId ?? ''
-  const initialFile = Number(new URLSearchParams(window.location.search).get('file') || 0)
-  const [fileId, setFileId] = useState<number>(initialFile)
+export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: string; initialFileId?: number }) {
+  const [fileId, setFileId] = useState<number>(initialFileId)
   const [audio, setAudio] = useState(0)
   const [subKey, setSubKey] = useState('off')
   const [forceTranscode, setForceTranscode] = useState(false)
@@ -44,6 +40,9 @@ export default function WatchPage() {
   const [isFullscreen, setIsFullscreen] = useState(false)
 
   const profile = useDeviceProfile()
+  const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+  const touch = profile.touch || coarse
+  const tablet = profile.tablet || (touch && typeof window !== 'undefined' && window.innerWidth >= 768)
   const caps = useMemo(
     () => ({
       decode: detectBrowserDecode(),
@@ -267,11 +266,11 @@ export default function WatchPage() {
     const onVol = () => {
       setVolume(v.volume)
       setMuted(v.muted)
-      patchPlayPrefs({ volume: v.volume, muted: v.muted })
+      prefsRef.current = patchPlayPrefs({ volume: v.volume, muted: v.muted })
     }
     const onRate = () => {
       setRate(v.playbackRate)
-      patchPlayPrefs({ rate: v.playbackRate })
+      prefsRef.current = patchPlayPrefs({ rate: v.playbackRate })
     }
     const onErr = () => {
       const code = v.error?.code
@@ -302,9 +301,26 @@ export default function WatchPage() {
   }, [])
 
   useEffect(() => {
-    const onFs = () => setIsFullscreen(document.fullscreenElement === containerRef.current)
+    const onFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null }
+      setIsFullscreen((document.fullscreenElement ?? doc.webkitFullscreenElement) === containerRef.current)
+    }
     document.addEventListener('fullscreenchange', onFs)
-    return () => document.removeEventListener('fullscreenchange', onFs)
+    document.addEventListener('webkitfullscreenchange', onFs)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs)
+      document.removeEventListener('webkitfullscreenchange', onFs)
+    }
+  }, [])
+
+  // Apply remembered volume/mute/rate as soon as the element exists, before metadata.
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const p = prefsRef.current
+    v.volume = Math.max(0, Math.min(1, p.volume))
+    v.muted = p.muted
+    v.playbackRate = p.rate
   }, [])
 
   const applySubtitles = useCallback(() => {
@@ -378,6 +394,13 @@ export default function WatchPage() {
       window.clearInterval(timer)
       v?.removeEventListener('pause', onPause)
       v?.removeEventListener('ended', onEnded)
+      const pos = Math.floor(v?.currentTime || 0)
+      if (pos > 0 && !v?.ended) {
+        api(`/api/progress/${workId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ media_file_id: fileId, position_sec: pos, duration_sec: Math.floor(v?.duration || 0), finished: false }),
+        }).catch(() => {})
+      }
     }
   }, [fileId, workId])
 
@@ -429,16 +452,47 @@ export default function WatchPage() {
   const toggleMute = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    v.muted = !v.muted
+    if (v.muted && v.volume === 0) {
+      v.volume = 0.5
+      v.muted = false
+    } else {
+      v.muted = !v.muted
+    }
   }, [])
 
   const toggleFullscreen = useCallback(() => {
-    const el = containerRef.current
+    const el = containerRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null
+    const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
     if (!el) return
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {})
-    } else {
-      el.requestFullscreen?.().catch(() => {})
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null
+      webkitExitFullscreen?: () => Promise<void> | void
+    }
+    const active = document.fullscreenElement ?? doc.webkitFullscreenElement
+    if (active) {
+      const exit = doc.exitFullscreen ?? doc.webkitExitFullscreen
+      try {
+        const r = exit?.call(doc)
+        if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
+      } catch {
+        /* ignore */
+      }
+      return
+    }
+    const req = el.requestFullscreen ?? el.webkitRequestFullscreen
+    if (req) {
+      try {
+        const r = req.call(el)
+        if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
+        return
+      } catch {
+        /* fall back to video native fullscreen */
+      }
+    }
+    try {
+      v?.webkitEnterFullscreen?.()
+    } catch {
+      /* unsupported */
     }
   }, [])
 
@@ -519,6 +573,24 @@ export default function WatchPage() {
     setFileId(id)
   }
 
+  useEffect(() => {
+    if (initialFileId > 0 && initialFileId !== fileId) onSelectFile(initialFileId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFileId])
+
+  const onStageClick = () => {
+    if (!touch) {
+      togglePlay()
+      return
+    }
+    if (!playing) {
+      togglePlay()
+      return
+    }
+    if (showControls) setShowControls(false)
+    else poke()
+  }
+
   const onSelectAudio = (ordinal: number) => {
     pendingSeekRef.current = videoRef.current?.currentTime ?? 0
     resumedRef.current = false
@@ -531,21 +603,27 @@ export default function WatchPage() {
     saveTrackPrefs(audio, key)
   }
 
-  const title = detail.data?.title ?? ''
   const audioTracks = tracks.data?.audio ?? []
+  const posterUrl = detail.data?.images?.find((i) => i.kind === 'poster')
+    ? `/image/${detail.data.images.find((i) => i.kind === 'poster')!.id}?w=1280`
+    : undefined
+  const ctlBtn = `flex items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 ${
+    touch || tablet ? 'h-10 w-10' : 'h-8 w-8'
+  }`
+  const loadingPlan = !plan.data && !plan.error
+  const noFiles = !files.length && !detail.isLoading
+  const controlsVisible = showControls || !playing
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <a href={`/work/${workId}`} className="text-sm text-muted hover:text-fg">
-          ← 返回详情
-        </a>
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold md:text-lg">{title}</h1>
-        {files.length > 1 ? (
+      {files.length > 1 ? (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted">文件</span>
           <select
             value={fileId}
             onChange={(e) => onSelectFile(Number(e.target.value))}
-            className="h-8 max-w-[240px] rounded border border-white/10 bg-surface px-2 text-xs"
+            aria-label="选择媒体文件"
+            className="h-9 max-w-full rounded-lg border border-white/10 bg-surface px-2 text-xs md:max-w-lg"
           >
             {files.map((f) => (
               <option key={f.id} value={f.id}>
@@ -553,200 +631,244 @@ export default function WatchPage() {
               </option>
             ))}
           </select>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <div
         ref={containerRef}
-        className="group relative overflow-hidden rounded-lg bg-black"
+        className="vela-player group relative mx-auto w-full overflow-hidden rounded-xl bg-black"
+        style={{ maxWidth: 'min(100%, calc(78vh * 16 / 9))' }}
         onMouseMove={poke}
-        onMouseLeave={() => setShowControls(false)}
+        onMouseLeave={() => {
+          if (!touch) setShowControls(false)
+        }}
       >
         <style>{`.vela-video::cue { font-size: ${prefsRef.current.subtitleSize}px; color: ${prefsRef.current.subtitleColor}; background-color: ${prefsRef.current.subtitleBackground}; }`}</style>
-        <video
-          ref={videoRef}
-          playsInline
-          className="vela-video max-h-[80vh] w-full bg-black"
-          onClick={togglePlay}
-          onDoubleClick={toggleFullscreen}
-        >
-          {subtitleTracks.map((t) => (
-            <track
-              key={t.key}
-              kind="subtitles"
-              src={t.url}
-              label={subtitleLabel(t)}
-              srcLang={t.language || 'und'}
-            />
-          ))}
-        </video>
+        <div className="vela-stage relative aspect-video w-full overflow-hidden bg-black">
+          <video
+            ref={videoRef}
+            poster={posterUrl}
+            playsInline
+            className="vela-video absolute inset-0 h-full w-full bg-black object-contain"
+            onClick={onStageClick}
+            onDoubleClick={toggleFullscreen}
+          >
+            {subtitleTracks.map((t) => (
+              <track
+                key={t.key}
+                kind="subtitles"
+                src={t.url}
+                label={subtitleLabel(t)}
+                srcLang={t.language || 'und'}
+              />
+            ))}
+          </video>
 
-        {plan.data?.processing ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-fg">
-            正在准备播放（remux 中）…
-          </div>
-        ) : null}
+          {loadingPlan ? (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-sm text-fg">
+              <Loader2 className="h-6 w-6 animate-spin" />
+              <span>正在获取播放方案…</span>
+            </div>
+          ) : null}
 
-        {stalled ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/75 text-sm text-fg">
-            <div>画面 4 秒未开始播放，可能无法解码当前视频</div>
-            <div className="flex gap-2">
-              <button
-                onClick={retryWithTranscode}
-                className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white"
-              >
+          {plan.data?.processing ? (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-sm text-fg">
+              <Loader2 className="h-6 w-6 animate-spin" />
+              <span>正在准备播放（remux / 转码中）…</span>
+            </div>
+          ) : null}
+
+          {noFiles ? (
+            <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">
+              这个作品还没有可播放的视频文件
+            </div>
+          ) : null}
+
+          {stalled ? (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/75 px-4 text-center text-sm text-fg">
+              <div>画面 4 秒未开始播放，可能无法解码当前视频</div>
+              <div className="flex gap-2">
+                <button onClick={retryWithTranscode} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white">
+                  强制转码重试
+                </button>
+                <button
+                  onClick={() => {
+                    setStalled(false)
+                    videoRef.current?.play().catch(() => {})
+                  }}
+                  className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
+                >
+                  继续等待
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {error ? (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-fg">
+              <div className="text-red-400">{error}</div>
+              <button onClick={retryWithTranscode} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg">
                 强制转码重试
               </button>
-              <button
-                onClick={() => {
-                  setStalled(false)
-                  videoRef.current?.play().catch(() => {})
-                }}
-                className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
-              >
-                继续等待
-              </button>
             </div>
-          </div>
-        ) : null}
+          ) : null}
 
-        {error ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-fg">
-            <div className="text-red-400">{error}</div>
+          {plan.data && !error && !stalled && !plan.data.processing && !playing ? (
             <button
-              onClick={retryWithTranscode}
-              className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
+              type="button"
+              onClick={togglePlay}
+              aria-label="播放"
+              className="absolute inset-0 z-[5] flex items-center justify-center bg-black/15"
             >
-              强制转码重试
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black/90">
+                <Play className="ml-1 h-7 w-7 fill-current" />
+              </span>
             </button>
-          </div>
-        ) : null}
+          ) : null}
 
-        {thumbHover != null ? (
-          <div
-            className="pointer-events-none absolute bottom-[88px] z-10 -translate-x-1/2"
-            style={{ left: `${thumbHover * 100}%` }}
-          >
-            {thumbMeta?.ready && thumbMeta.src ? (
-              <div>
-                <div
-                  className="overflow-hidden rounded border border-white/25 bg-black shadow-lg"
-                  style={{
-                    width: thumbMeta.tile_width,
-                    height: thumbMeta.tile_height,
-                    backgroundImage: `url(${thumbMeta.src})`,
-                    backgroundRepeat: 'no-repeat',
-                    backgroundPosition: `-${(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) % thumbMeta.cols) * thumbMeta.tile_width}px -${Math.floor(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) / thumbMeta.cols) * thumbMeta.tile_height}px`,
-                  }}
-                />
-                <div className="mt-0.5 text-center text-[11px] text-white drop-shadow">
-                  {fmtClock(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) * thumbMeta.interval_sec)}
+          {thumbHover != null && controlsVisible ? (
+            <div className="pointer-events-none absolute inset-x-3 bottom-[74px] z-10" style={{ left: `${thumbHover * 100}%` }}>
+              <div className="relative -translate-x-1/2">
+                {thumbMeta?.ready && thumbMeta.src ? (
+                  <div className="inline-block">
+                    <div
+                      className="overflow-hidden rounded border border-white/25 bg-black shadow-lg"
+                      style={{
+                        width: thumbMeta.tile_width,
+                        height: thumbMeta.tile_height,
+                        backgroundImage: `url(${thumbMeta.src})`,
+                        backgroundRepeat: 'no-repeat',
+                        backgroundPosition: `-${(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) % thumbMeta.cols) * thumbMeta.tile_width}px -${Math.floor(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) / thumbMeta.cols) * thumbMeta.tile_height}px`,
+                      }}
+                    />
+                    <div className="mt-0.5 text-center text-[11px] text-white drop-shadow">
+                      {fmtClock(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) * thumbMeta.interval_sec)}
+                    </div>
+                  </div>
+                ) : thumbMeta?.error ? (
+                  <div className="inline-block rounded bg-black/85 px-2 py-1 text-[11px] text-red-300">时间轴预览生成失败</div>
+                ) : (
+                  <div className="inline-block whitespace-nowrap rounded bg-black/85 px-2 py-1 text-[11px] text-muted">正在生成时间轴预览…</div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {controlsVisible ? (
+            <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-3 pb-2.5 pt-12 text-white">
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? duration : 0}
+                step={0.1}
+                value={Math.min(current, duration || current)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                onMouseMove={onSeekHover}
+                onMouseLeave={() => setThumbHover(null)}
+                aria-label="进度"
+                className="h-2 w-full cursor-pointer accent-[var(--color-accent)]"
+              />
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                <button type="button" onClick={togglePlay} title="播放/暂停 (空格)" aria-label={playing ? '暂停' : '播放'} className={ctlBtn}>
+                  {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+                </button>
+                <span className="tabular-nums text-white/75">
+                  {fmtClock(current)} / {fmtClock(duration)}
+                </span>
+                <div className="flex items-center gap-0.5">
+                  <button type="button" onClick={toggleMute} title="静音 (M)" aria-label="静音" className={ctlBtn}>
+                    {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => {
+                      const v = videoRef.current
+                      if (!v) return
+                      const val = Number(e.target.value)
+                      v.volume = val
+                      v.muted = val === 0
+                    }}
+                    aria-label="音量"
+                    className={`${touch || tablet ? 'w-24' : 'w-16 md:w-20'} accent-[var(--color-accent)]`}
+                  />
+                </div>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+                  <label className="flex items-center gap-1 text-[11px] text-white/70" title="字幕选择">
+                    <span>字幕</span>
+                    <select
+                      aria-label="字幕"
+                      value={subtitleTracks.length === 0 ? 'off' : subKey}
+                      disabled={subtitleTracks.length === 0}
+                      onChange={(e) => onSelectSubtitle(e.target.value)}
+                      className="h-9 max-w-[140px] rounded-lg border border-white/15 bg-black/70 px-1.5 text-xs text-white disabled:opacity-65 md:max-w-[170px]"
+                    >
+                      {subtitleTracks.length === 0 ? (
+                        <option value="off">无字幕</option>
+                      ) : (
+                        <>
+                          <option value="off">关闭</option>
+                          {subtitleTracks.map((t) => (
+                            <option key={t.key} value={t.key}>
+                              {subtitleLabel(t)}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+                  </label>
+                  {audioTracks.length > 1 ? (
+                    <label className="flex items-center gap-1 text-[11px] text-white/70" title="音轨选择">
+                      <span>音轨</span>
+                      <select
+                        aria-label="音轨"
+                        value={audio}
+                        onChange={(e) => onSelectAudio(Number(e.target.value))}
+                        className="h-9 max-w-[140px] rounded-lg border border-white/15 bg-black/70 px-1.5 text-xs text-white md:max-w-[170px]"
+                      >
+                        {audioTracks.map((t) => (
+                          <option key={t.ordinal} value={t.ordinal}>
+                            {`${t.ordinal + 1} · ${t.language || t.codec}${t.channels ? ` · ${t.channels}ch` : ''}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                  <label className="flex items-center gap-1 text-[11px] text-white/70" title="倍速">
+                    <span>倍速</span>
+                    <select
+                      aria-label="倍速"
+                      value={rate}
+                      onChange={(e) => {
+                        const r = Number(e.target.value)
+                        const v = videoRef.current
+                        if (v) v.playbackRate = r
+                        setRate(r)
+                        prefsRef.current = patchPlayPrefs({ rate: r })
+                      }}
+                      className="h-9 rounded-lg border border-white/15 bg-black/70 px-1.5 text-xs text-white"
+                    >
+                      {RATES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}x
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="button" onClick={screenshot} title="截帧 (C)" aria-label="截帧" className={ctlBtn}>
+                    <Camera className="h-5 w-5" />
+                  </button>
+                  <button type="button" onClick={toggleFullscreen} title="全屏 (F)" aria-label="全屏" className={ctlBtn}>
+                    {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
+                  </button>
                 </div>
               </div>
-            ) : thumbMeta?.error ? (
-              <div className="rounded bg-black/85 px-2 py-1 text-[11px] text-red-300">时间轴预览生成失败</div>
-            ) : (
-              <div className="rounded bg-black/85 px-2 py-1 text-[11px] text-muted">正在生成时间轴预览…</div>
-            )}
-          </div>
-        ) : null}
-
-        {showControls || !playing ? (
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-2 pt-10 text-white">
-            <input
-              type="range"
-              min={0}
-              max={duration > 0 ? duration : 0}
-              step={0.1}
-              value={Math.min(current, duration || current)}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              onMouseMove={onSeekHover}
-              onMouseLeave={() => setThumbHover(null)}
-              aria-label="进度"
-              className="h-2 w-full cursor-pointer accent-[var(--color-accent)]"
-            />
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              <button onClick={togglePlay} title="播放/暂停 (空格)" className="rounded p-1 hover:bg-white/10">
-                {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
-              </button>
-              <span className="tabular-nums text-muted">
-                {fmtClock(current)} / {fmtClock(duration)}
-              </span>
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                {subtitleTracks.length > 0 ? (
-                  <select
-                    value={subKey}
-                    onChange={(e) => onSelectSubtitle(e.target.value)}
-                    title="字幕"
-                    className="h-7 max-w-[160px] rounded border border-white/15 bg-black/60 px-1.5 text-xs"
-                  >
-                    <option value="off">字幕关</option>
-                    {subtitleTracks.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {subtitleLabel(t)}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                {audioTracks.length > 1 ? (
-                  <select
-                    value={audio}
-                    onChange={(e) => onSelectAudio(Number(e.target.value))}
-                    title="音轨"
-                    className="h-7 max-w-[160px] rounded border border-white/15 bg-black/60 px-1.5 text-xs"
-                  >
-                    {audioTracks.map((t) => (
-                      <option key={t.ordinal} value={t.ordinal}>
-                        {`音轨 ${t.ordinal + 1} · ${t.language || t.codec}${t.channels ? ` · ${t.channels}ch` : ''}`}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                <select
-                  value={rate}
-                  onChange={(e) => {
-                    const r = Number(e.target.value)
-                    const v = videoRef.current
-                    if (v) v.playbackRate = r
-                    setRate(r)
-                  }}
-                  title="倍速"
-                  className="h-7 rounded border border-white/15 bg-black/60 px-1.5 text-xs"
-                >
-                  {RATES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}x
-                    </option>
-                  ))}
-                </select>
-                <button onClick={toggleMute} title="静音 (M)" className="rounded p-1 hover:bg-white/10">
-                  {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => {
-                    const v = videoRef.current
-                    if (!v) return
-                    v.volume = Number(e.target.value)
-                    v.muted = Number(e.target.value) === 0
-                  }}
-                  aria-label="音量"
-                  className="h-1 w-16 accent-[var(--color-accent)]"
-                />
-                <button onClick={screenshot} title="截帧 (C)" className="rounded p-1 hover:bg-white/10">
-                  <Camera className="h-4 w-4" />
-                </button>
-                <button onClick={toggleFullscreen} title="全屏 (F)" className="rounded p-1 hover:bg-white/10">
-                  {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-                </button>
-              </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       {plan.data ? (
@@ -755,7 +877,9 @@ export default function WatchPage() {
             level {plan.data.level} · {plan.data.protocol}
             {plan.data.reason ? ` · ${plan.data.reason}` : ''}
           </span>
-          <span className="text-dim">快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧</span>
+          <span className="text-dim">
+            {touch ? '点画面显示/隐藏控制栏 · 全屏按钮可切浏览器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧'}
+          </span>
         </div>
       ) : null}
     </div>

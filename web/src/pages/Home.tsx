@@ -89,14 +89,13 @@ export default function HomePage() {
                   <p className="mt-3 line-clamp-2 max-w-2xl text-sm leading-relaxed text-fg/70">{hero.synopsis}</p>
                 ) : null}
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                  <Link
-                    to="/watch/$workId"
-                    params={{ workId: String(featured.id) }}
+                  <a
+                    href={`/work/${featured.id}?play=1`}
                     className="flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     立即播放
-                  </Link>
+                  </a>
                   <Link
                     to="/work/$workId"
                     params={{ workId: String(featured.id) }}

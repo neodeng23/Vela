@@ -1,19 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
-import { api, type Plan, type WorkDetail } from '../api'
+import { Camera, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { api, fmtClock, type Plan, type Tracks, type WorkDetail } from '../api'
+import { detectBrowserDecode, useDeviceProfile } from '../device'
 
-function detectDecode(): string {
-  const v = document.createElement('video')
-  const out: string[] = []
-  if (v.canPlayType('video/mp4; codecs="hvc1.1.6.L153.B0"')) out.push('hevc')
-  if (v.canPlayType('video/mp4; codecs="hvc1.2.4.L153.B0"')) out.push('hevc10')
-  return out.join(',')
-}
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-function deviceLimits() {
-  const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-  return mobile ? { maxBitrate: 10_000_000, maxWidth: 1920 } : { maxBitrate: 0, maxWidth: 0 }
+function subtitleLabel(t: { title?: string; language?: string; codec: string; file_name?: string }): string {
+  return t.title || t.file_name || t.language || t.codec
 }
 
 export default function WatchPage() {
@@ -21,10 +16,36 @@ export default function WatchPage() {
   const workId = params.workId ?? ''
   const initialFile = Number(new URLSearchParams(window.location.search).get('file') || 0)
   const [fileId, setFileId] = useState<number>(initialFile)
+  const [audio, setAudio] = useState(0)
+  const [subKey, setSubKey] = useState('off')
+  const [forceTranscode, setForceTranscode] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const hlsRef = useRef<{ destroy: () => void } | null>(null)
   const resumedRef = useRef(false)
+  const pendingSeekRef = useRef(0)
+  const hideTimer = useRef<number | null>(null)
   const [error, setError] = useState('')
+  const [stalled, setStalled] = useState(false)
+
+  const [playing, setPlaying] = useState(false)
+  const [current, setCurrent] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [volume, setVolume] = useState(1)
+  const [muted, setMuted] = useState(false)
+  const [rate, setRate] = useState(1)
+  const [showControls, setShowControls] = useState(true)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+
+  const profile = useDeviceProfile()
+  const caps = useMemo(
+    () => ({
+      decode: detectBrowserDecode(),
+      maxBitrate: profile.maxBitrate,
+      maxWidth: profile.maxWidth,
+    }),
+    [profile],
+  )
 
   const detail = useQuery({
     queryKey: ['work', workId],
@@ -35,20 +56,32 @@ export default function WatchPage() {
     if (!fileId && files.length > 0) setFileId(files[0].id)
   }, [fileId, files])
 
-  const caps = useRef({ decode: detectDecode(), ...deviceLimits() })
+  const tracks = useQuery({
+    queryKey: ['tracks', fileId],
+    enabled: fileId > 0,
+    queryFn: () => api<Tracks>(`/api/files/${fileId}/tracks`),
+  })
+  const subtitleTracks = useMemo(
+    () => (tracks.data?.subtitles ?? []).filter((t) => t.convertible && t.url),
+    [tracks.data],
+  )
+
   const plan = useQuery({
-    queryKey: ['plan', fileId],
+    queryKey: ['plan', fileId, audio, forceTranscode, caps],
     enabled: fileId > 0,
     queryFn: () => {
       const qs = new URLSearchParams()
-      if (caps.current.decode) qs.set('decode', caps.current.decode)
-      if (caps.current.maxBitrate) qs.set('maxBitrate', String(caps.current.maxBitrate))
-      if (caps.current.maxWidth) qs.set('maxWidth', String(caps.current.maxWidth))
+      if (caps.decode) qs.set('decode', caps.decode)
+      if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
+      if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
+      if (audio > 0) qs.set('audio', String(audio))
+      if (forceTranscode) qs.set('force', 'transcode')
       return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
     },
     refetchInterval: (query) => (query.state.data?.processing ? 1000 : false),
   })
 
+  // Attach the planned source (direct/remux range or HLS) to the video element.
   useEffect(() => {
     const v = videoRef.current
     const p = plan.data
@@ -62,6 +95,7 @@ export default function WatchPage() {
     }
     cleanup()
     setError('')
+    setStalled(false)
     if (p.protocol === 'hls') {
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return
@@ -76,10 +110,12 @@ export default function WatchPage() {
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (data.fatal) setError('HLS 播放失败：' + data.type)
         })
+        v.play().catch(() => {})
       })
     } else {
       v.src = p.src
       v.load()
+      v.play().catch(() => {})
     }
     return () => {
       cancelled = true
@@ -87,7 +123,102 @@ export default function WatchPage() {
     }
   }, [plan.data?.src, plan.data?.protocol, plan.data?.processing])
 
-  // resume from saved position once metadata is known
+  // Black-screen watch: after a source starts, if playback time doesn't advance
+  // for 4.5s, surface a "强制转码重试" path.
+  useEffect(() => {
+    const p = plan.data
+    if (!p?.src || p.processing) return
+    let cancelled = false
+    const start = videoRef.current?.currentTime ?? 0
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      const v = videoRef.current
+      if (!v || document.hidden) return
+      if (v.ended) return
+      if (v.currentTime - start < 0.05 && !v.paused) setStalled(true)
+    }, 4500)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [plan.data?.src, plan.data?.processing])
+
+  // Media element state → React state.
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const onTime = () => setCurrent(v.currentTime || 0)
+    const onDur = () => setDuration(isFinite(v.duration) ? v.duration : 0)
+    const onPlay = () => setPlaying(true)
+    const onPause = () => {
+      setPlaying(false)
+      setShowControls(true)
+    }
+    const onEnded = () => {
+      setPlaying(false)
+      setShowControls(true)
+    }
+    const onVol = () => {
+      setVolume(v.volume)
+      setMuted(v.muted)
+    }
+    const onRate = () => setRate(v.playbackRate)
+    const onErr = () => {
+      const code = v.error?.code
+      setError(code ? `视频播放出错（MediaError ${code}）` : '视频播放出错')
+    }
+    v.addEventListener('timeupdate', onTime)
+    v.addEventListener('durationchange', onDur)
+    v.addEventListener('loadedmetadata', onDur)
+    v.addEventListener('play', onPlay)
+    v.addEventListener('playing', onPlay)
+    v.addEventListener('pause', onPause)
+    v.addEventListener('ended', onEnded)
+    v.addEventListener('volumechange', onVol)
+    v.addEventListener('ratechange', onRate)
+    v.addEventListener('error', onErr)
+    return () => {
+      v.removeEventListener('timeupdate', onTime)
+      v.removeEventListener('durationchange', onDur)
+      v.removeEventListener('loadedmetadata', onDur)
+      v.removeEventListener('play', onPlay)
+      v.removeEventListener('playing', onPlay)
+      v.removeEventListener('pause', onPause)
+      v.removeEventListener('ended', onEnded)
+      v.removeEventListener('volumechange', onVol)
+      v.removeEventListener('ratechange', onRate)
+      v.removeEventListener('error', onErr)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(document.fullscreenElement === containerRef.current)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => document.removeEventListener('fullscreenchange', onFs)
+  }, [])
+
+  const applySubtitles = useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    const idx = subtitleTracks.findIndex((t) => t.key === subKey)
+    for (let i = 0; i < v.textTracks.length; i++) {
+      v.textTracks[i].mode = i === idx ? 'showing' : 'disabled'
+    }
+  }, [subKey, subtitleTracks])
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    applySubtitles()
+    v.addEventListener('loadedmetadata', applySubtitles)
+    const t = window.setTimeout(applySubtitles, 300)
+    return () => {
+      v.removeEventListener('loadedmetadata', applySubtitles)
+      window.clearTimeout(t)
+    }
+  }, [applySubtitles, plan.data?.src])
+
+  // Resume from saved progress / preserved time after source switches.
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
@@ -95,15 +226,18 @@ export default function WatchPage() {
       if (resumedRef.current) return
       resumedRef.current = true
       const pr = detail.data?.progress
-      if (pr && !pr.finished && pr.position_sec > 5 && pr.position_sec < (v.duration || 1e9) - 10) {
-        v.currentTime = pr.position_sec
+      const pending = pendingSeekRef.current
+      pendingSeekRef.current = 0
+      const target = pending > 5 ? pending : pr && !pr.finished ? pr.position_sec : 0
+      if (target > 5 && target < (v.duration || 1e9) - 10) {
+        v.currentTime = target
       }
     }
     v.addEventListener('loadedmetadata', onMeta)
     return () => v.removeEventListener('loadedmetadata', onMeta)
-  }, [detail.data?.progress])
+  }, [detail.data?.progress, fileId])
 
-  // save play progress every 5s, on pause and at end
+  // Save play progress every 5s, on pause and at end.
   useEffect(() => {
     if (!fileId || !workId) return
     const save = (finished: boolean) => {
@@ -133,7 +267,151 @@ export default function WatchPage() {
     }
   }, [fileId, workId])
 
+  const poke = useCallback(() => {
+    setShowControls(true)
+    if (hideTimer.current) window.clearTimeout(hideTimer.current)
+    hideTimer.current = window.setTimeout(() => {
+      const v = videoRef.current
+      if (v && !v.paused && !v.ended) setShowControls(false)
+    }, 3000)
+  }, [])
+
+  useEffect(() => {
+    poke()
+    return () => {
+      if (hideTimer.current) window.clearTimeout(hideTimer.current)
+    }
+  }, [poke, playing])
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.paused || v.ended) {
+      v.play().catch(() => {})
+    } else {
+      v.pause()
+    }
+    poke()
+  }, [poke])
+
+  const seekTo = useCallback((t: number) => {
+    const v = videoRef.current
+    if (!v) return
+    const max = isFinite(v.duration) ? v.duration : t
+    const next = Math.max(0, Math.min(max, t))
+    v.currentTime = next
+    setCurrent(next)
+  }, [])
+
+  const seekBy = useCallback(
+    (delta: number) => {
+      const v = videoRef.current
+      if (!v) return
+      seekTo((v.currentTime || 0) + delta)
+    },
+    [seekTo],
+  )
+
+  const toggleMute = useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    v.muted = !v.muted
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {})
+    } else {
+      el.requestFullscreen?.().catch(() => {})
+    }
+  }, [])
+
+  const screenshot = useCallback(() => {
+    const v = videoRef.current
+    if (!v || !v.videoWidth) return
+    const canvas = document.createElement('canvas')
+    canvas.width = v.videoWidth
+    canvas.height = v.videoHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    try {
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+    } catch {
+      setError('当前视频源不允许截帧')
+      return
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) return
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `vela-${workId}-${Math.floor(v.currentTime || 0)}.png`
+      a.click()
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    }, 'image/png')
+  }, [workId])
+
+  const retryWithTranscode = useCallback(() => {
+    const v = videoRef.current
+    pendingSeekRef.current = v?.currentTime ?? 0
+    resumedRef.current = false
+    setStalled(false)
+    setError('')
+    setForceTranscode(true)
+  }, [])
+
+  // Keyboard shortcuts (ignore while typing in inputs/selects).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable)) return
+      const k = e.key
+      if (k === ' ' || k === 'k' || k === 'K') {
+        e.preventDefault()
+        togglePlay()
+      } else if (k === 'ArrowLeft') {
+        e.preventDefault()
+        seekBy(-10)
+      } else if (k === 'ArrowRight') {
+        e.preventDefault()
+        seekBy(10)
+      } else if (k === 'f' || k === 'F') {
+        e.preventDefault()
+        toggleFullscreen()
+      } else if (k === 'm' || k === 'M') {
+        e.preventDefault()
+        toggleMute()
+      } else if (k === 'c' || k === 'C') {
+        if (!e.metaKey && !e.ctrlKey) {
+          e.preventDefault()
+          screenshot()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, screenshot])
+
+  const onSelectFile = (id: number) => {
+    resumedRef.current = false
+    pendingSeekRef.current = 0
+    setAudio(0)
+    setSubKey('off')
+    setForceTranscode(false)
+    setStalled(false)
+    setError('')
+    setFileId(id)
+  }
+
+  const onSelectAudio = (ordinal: number) => {
+    pendingSeekRef.current = videoRef.current?.currentTime ?? 0
+    resumedRef.current = false
+    setAudio(ordinal)
+  }
+
   const title = detail.data?.title ?? ''
+  const audioTracks = tracks.data?.audio ?? []
 
   return (
     <div>
@@ -145,10 +423,7 @@ export default function WatchPage() {
         {files.length > 1 ? (
           <select
             value={fileId}
-            onChange={(e) => {
-              resumedRef.current = false
-              setFileId(Number(e.target.value))
-            }}
+            onChange={(e) => onSelectFile(Number(e.target.value))}
             className="h-8 max-w-[240px] rounded border border-white/10 bg-surface px-2 text-xs"
           >
             {files.map((f) => (
@@ -159,19 +434,175 @@ export default function WatchPage() {
           </select>
         ) : null}
       </div>
-      <div className="relative overflow-hidden rounded-lg bg-black">
-        <video ref={videoRef} controls playsInline className="max-h-[80vh] w-full" />
+
+      <div
+        ref={containerRef}
+        className="group relative overflow-hidden rounded-lg bg-black"
+        onMouseMove={poke}
+        onMouseLeave={() => setShowControls(false)}
+      >
+        <video
+          ref={videoRef}
+          playsInline
+          className="max-h-[80vh] w-full bg-black"
+          onClick={togglePlay}
+          onDoubleClick={toggleFullscreen}
+        >
+          {subtitleTracks.map((t) => (
+            <track
+              key={t.key}
+              kind="subtitles"
+              src={t.url}
+              label={subtitleLabel(t)}
+              srcLang={t.language || 'und'}
+            />
+          ))}
+        </video>
+
         {plan.data?.processing ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-fg">
             正在准备播放（remux 中）…
           </div>
         ) : null}
+
+        {stalled ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/75 text-sm text-fg">
+            <div>画面 4 秒未开始播放，可能无法解码当前视频</div>
+            <div className="flex gap-2">
+              <button
+                onClick={retryWithTranscode}
+                className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white"
+              >
+                强制转码重试
+              </button>
+              <button
+                onClick={() => {
+                  setStalled(false)
+                  videoRef.current?.play().catch(() => {})
+                }}
+                className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
+              >
+                继续等待
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-fg">
+            <div className="text-red-400">{error}</div>
+            <button
+              onClick={retryWithTranscode}
+              className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
+            >
+              强制转码重试
+            </button>
+          </div>
+        ) : null}
+
+        {showControls || !playing ? (
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-2 pt-10 text-white">
+            <input
+              type="range"
+              min={0}
+              max={duration > 0 ? duration : 0}
+              step={0.1}
+              value={Math.min(current, duration || current)}
+              onChange={(e) => seekTo(Number(e.target.value))}
+              aria-label="进度"
+              className="h-1 w-full cursor-pointer accent-[var(--color-accent)]"
+            />
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <button onClick={togglePlay} title="播放/暂停 (空格)" className="rounded p-1 hover:bg-white/10">
+                {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+              </button>
+              <span className="tabular-nums text-muted">
+                {fmtClock(current)} / {fmtClock(duration)}
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {subtitleTracks.length > 0 ? (
+                  <select
+                    value={subKey}
+                    onChange={(e) => setSubKey(e.target.value)}
+                    title="字幕"
+                    className="h-7 max-w-[160px] rounded border border-white/15 bg-black/60 px-1.5 text-xs"
+                  >
+                    <option value="off">字幕关</option>
+                    {subtitleTracks.map((t) => (
+                      <option key={t.key} value={t.key}>
+                        {subtitleLabel(t)}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                {audioTracks.length > 1 ? (
+                  <select
+                    value={audio}
+                    onChange={(e) => onSelectAudio(Number(e.target.value))}
+                    title="音轨"
+                    className="h-7 max-w-[160px] rounded border border-white/15 bg-black/60 px-1.5 text-xs"
+                  >
+                    {audioTracks.map((t) => (
+                      <option key={t.ordinal} value={t.ordinal}>
+                        {`音轨 ${t.ordinal + 1} · ${t.language || t.codec}${t.channels ? ` · ${t.channels}ch` : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <select
+                  value={rate}
+                  onChange={(e) => {
+                    const r = Number(e.target.value)
+                    const v = videoRef.current
+                    if (v) v.playbackRate = r
+                    setRate(r)
+                  }}
+                  title="倍速"
+                  className="h-7 rounded border border-white/15 bg-black/60 px-1.5 text-xs"
+                >
+                  {RATES.map((r) => (
+                    <option key={r} value={r}>
+                      {r}x
+                    </option>
+                  ))}
+                </select>
+                <button onClick={toggleMute} title="静音 (M)" className="rounded p-1 hover:bg-white/10">
+                  {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => {
+                    const v = videoRef.current
+                    if (!v) return
+                    v.volume = Number(e.target.value)
+                    v.muted = Number(e.target.value) === 0
+                  }}
+                  aria-label="音量"
+                  className="h-1 w-16 accent-[var(--color-accent)]"
+                />
+                <button onClick={screenshot} title="截帧 (C)" className="rounded p-1 hover:bg-white/10">
+                  <Camera className="h-4 w-4" />
+                </button>
+                <button onClick={toggleFullscreen} title="全屏 (F)" className="rounded p-1 hover:bg-white/10">
+                  {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
-      {error ? <div className="mt-2 text-sm text-red-400">{error}</div> : null}
+
       {plan.data ? (
-        <div className="mt-2 text-xs text-muted">
-          level {plan.data.level} · {plan.data.protocol}
-          {plan.data.reason ? ` · ${plan.data.reason}` : ''}
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <span>
+            level {plan.data.level} · {plan.data.protocol}
+            {plan.data.reason ? ` · ${plan.data.reason}` : ''}
+          </span>
+          <span className="text-dim">快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧</span>
         </div>
       ) : null}
     </div>

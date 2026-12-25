@@ -23,13 +23,13 @@ func TestRemuxArgs(t *testing.T) {
 }
 
 func TestSegmentArgs(t *testing.T) {
-	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, "h264_videotoolbox"), " ")
+	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, "h264_videotoolbox"), " ")
 	for _, want := range []string{"-ss 12.000 -i in.mkv", "-t 6.000", "-c:v h264_videotoolbox -allow_sw 0", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k", "-f mpegts seg.ts"} {
 		if !strings.Contains(hw, want) {
 			t.Fatalf("hw args missing %q: %s", want, hw)
 		}
 	}
-	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, "libx264"), " ")
+	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, "libx264"), " ")
 	if !strings.Contains(sw, "-c:v libx264") || strings.Contains(sw, "-ss") || strings.Contains(sw, "scale=") || strings.Contains(sw, "-b:v") {
 		t.Fatalf("sw args = %s", sw)
 	}
@@ -77,5 +77,12 @@ func TestExecCapturesStderr(t *testing.T) {
 	err := m.Exec(context.Background(), []string{"-c", "echo boom >&2; exit 3"})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("exec err = %v", err)
+	}
+}
+
+func TestSegmentArgsAudioTrack(t *testing.T) {
+	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 2, "libx264"), " ")
+	if !strings.Contains(args, "-map 0:a:2?") {
+		t.Fatalf("audio map missing: %s", args)
 	}
 }

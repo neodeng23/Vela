@@ -5,6 +5,7 @@ import HomePage from './pages/Home'
 import LibraryPage from './pages/Library'
 import SearchPage, { NotFound, WorkPage } from './pages/Work'
 import WatchPage from './pages/Watch'
+import { PersonPage, TagPage } from './pages/Entity'
 
 const AdminPage = lazy(() => import('./pages/Admin'))
 
@@ -27,8 +28,10 @@ const workRoute = createRoute({ getParentRoute: () => rootRoute, path: '/work/$w
 const watchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/watch/$workId', component: WatchPage })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const adminRoute = createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminRoute })
+const personRoute = createRoute({ getParentRoute: () => rootRoute, path: '/person/$id', component: PersonPage })
+const tagRoute = createRoute({ getParentRoute: () => rootRoute, path: '/tag/$id', component: TagPage })
 
-const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, workRoute, watchRoute, searchRoute, adminRoute])
+const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, workRoute, watchRoute, searchRoute, adminRoute, personRoute, tagRoute])
 
 export const router = createRouter({ routeTree, defaultPreload: 'intent' })
 

@@ -41,6 +41,7 @@ type fileRefJSON struct {
 	FileName     string `json:"file_name"`
 	SizeBytes    int64  `json:"size_bytes"`
 	Valid        int64  `json:"valid"`
+	Projection   string `json:"projection"`
 }
 
 type scrapeRecordJSON struct {
@@ -182,7 +183,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range files {
-		out.Files = append(out.Files, fileRefJSON{ID: f.ID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid})
+		out.Files = append(out.Files, fileRefJSON{ID: f.ID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
 	}
 	records, err := s.q.ListScrapeRecordsByWork(ctx, id)
 	if err != nil {

@@ -1,6 +1,7 @@
 import { Link, Outlet } from '@tanstack/react-router'
 import { Clapperboard, Home, Search, Settings, PlayCircle } from 'lucide-react'
 import type { WorkCard } from './api'
+import { getDeviceProfile } from './device'
 import { fmtDuration } from './api'
 
 function NavItem({ to, label, icon }: { to: string; label: string; icon: React.ReactNode }) {
@@ -54,6 +55,7 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
 }
 
 export function PosterCard({ work }: { work: WorkCard }) {
+  const posterW = getDeviceProfile().posterWidth
   const progress =
     work.position_sec && work.progress_duration && work.progress_duration > 0
       ? Math.min(100, Math.round((work.position_sec / work.progress_duration) * 100))
@@ -67,7 +69,7 @@ export function PosterCard({ work }: { work: WorkCard }) {
       <div className="relative overflow-hidden rounded">
         {work.poster ? (
           <img
-            src={work.poster + '?w=300'}
+            src={work.poster + '?w=' + posterW}
             alt={work.title}
             loading="lazy"
             decoding="async"

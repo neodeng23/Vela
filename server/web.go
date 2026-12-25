@@ -45,6 +45,9 @@ func (s *server) handleWeb(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(name, "assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
+			if strings.HasSuffix(name, ".webmanifest") {
+				w.Header().Set("Content-Type", "application/manifest+json")
+			}
 			http.FileServerFS(sub).ServeHTTP(w, r)
 			return
 		}

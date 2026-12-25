@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { fmtBytes } from '../format'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -11,6 +12,7 @@ import {
   ChevronRight,
   CircleAlert,
   Clock,
+  Copy,
   Database,
   Download,
   ExternalLink,
@@ -38,7 +40,6 @@ import {
 } from 'lucide-react'
 import {
   api,
-  fmtBytes,
   type Job,
   type Library,
   type Person,
@@ -47,13 +48,14 @@ import {
   type Tag,
 } from '../api'
 
-type Tab = 'overview' | 'libraries' | 'unmatched' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account'
+type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account'
 type Icon = React.ComponentType<{ className?: string }>
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: '概览' },
   { key: 'libraries', label: '媒体库' },
   { key: 'unmatched', label: '未匹配' },
+  { key: 'duplicates', label: '重复媒体' },
   { key: 'people', label: '演员' },
   { key: 'tags', label: '标签' },
   { key: 'jobs', label: '任务中心' },
@@ -68,6 +70,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
     items: [
       { key: 'libraries', label: '媒体库', icon: LibraryIcon },
       { key: 'unmatched', label: '未匹配', icon: CircleAlert },
+      { key: 'duplicates', label: '重复媒体', icon: Copy },
       { key: 'people', label: '演员', icon: Users },
       { key: 'tags', label: '标签', icon: TagsIcon },
     ],
@@ -176,6 +179,7 @@ export default function AdminPage() {
         {tab === 'overview' ? <OverviewTab onNavigate={setTab} /> : null}
         {tab === 'libraries' ? <LibrariesTab /> : null}
         {tab === 'unmatched' ? <UnmatchedTab /> : null}
+        {tab === 'duplicates' ? <DuplicatesTab /> : null}
         {tab === 'people' ? <PeopleTab /> : null}
         {tab === 'tags' ? <TagsTab /> : null}
         {tab === 'jobs' ? <JobsTab /> : null}
@@ -835,13 +839,61 @@ function UnmatchedTab() {
 
 // ─────────────────────────── 演员 / 标签 ───────────────────────────
 
+const PERSON_CATEGORY_TABS: { key: string; label: string }[] = [
+  { key: '', label: '全部' },
+  { key: 'domestic', label: '国内演员' },
+  { key: 'western', label: '欧美演员' },
+  { key: 'western_adult', label: '欧美成人演员' },
+  { key: 'japanese_adult', label: '日本成人演员' },
+  { key: 'other', label: '其他演员' },
+]
+const PERSON_CATEGORY_LABELS: Record<string, string> = {
+  domestic: '国内演员',
+  western: '欧美演员',
+  western_adult: '欧美成人演员',
+  japanese_adult: '日本成人演员',
+  other: '其他演员',
+}
+
 function PeopleTab() {
   const [text, setText] = useState('')
-  const q = useQuery({ queryKey: ['persons', 'admin'], queryFn: () => api<{ items: Person[] }>('/api/persons?limit=120') })
-  const items = (q.data?.items ?? []).filter((p) => !text.trim() || p.name.toLowerCase().includes(text.trim().toLowerCase()))
+  const [category, setCategory] = useState('')
+  const q = useQuery({
+    queryKey: ['persons', 'admin', category],
+    queryFn: () =>
+      api<{ items: Person[]; categories?: Record<string, number> }>(
+        `/api/persons?limit=2000${category ? `&category=${encodeURIComponent(category)}` : ''}`,
+      ),
+  })
+  const counts = q.data?.categories ?? {}
+  const total = Object.values(counts).reduce((n, v) => n + v, 0)
+  const items = (q.data?.items ?? []).filter(
+    (p) => !text.trim() || p.name.toLowerCase().includes(text.trim().toLowerCase()),
+  )
   return (
     <div>
-      <PageHead title="演员" desc="按作品数排序的前 120 位。点进演员页可合并重复演员、从 Gfriends 搜索并导入头像。" />
+      <PageHead
+        title="演员"
+        desc="按演员类型分组查看；点进演员页可合并重复演员、改分类、更换头像（Gfriends / 本地上传 / 图片地址，支持裁剪）。"
+      />
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {PERSON_CATEGORY_TABS.map((t) => {
+          const n = t.key ? (counts[t.key] ?? 0) : total
+          const active = category === t.key
+          return (
+            <button
+              key={t.key || 'all'}
+              type="button"
+              onClick={() => setCategory(t.key)}
+              className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
+                active ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
+              }`}
+            >
+              {t.label} <span className={active ? 'opacity-70' : 'text-dim'}>{n}</span>
+            </button>
+          )
+        })}
+      </div>
       <div className="relative mb-3 max-w-72">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选演员名…" className={`${input} w-full pl-9`} />
@@ -858,7 +910,7 @@ function PeopleTab() {
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-medium">{p.name}</span>
                 <span className="block text-[11px] text-muted">{p.work_count ?? 0} 部作品</span>
-                <span className="block truncate text-[10px] text-dim">{p.kind || ''}</span>
+                <span className="block truncate text-[10px] text-dim">{PERSON_CATEGORY_LABELS[p.category ?? ''] ?? '未分类'}</span>
               </span>
             </Link>
           ))}
@@ -888,6 +940,164 @@ function TagsTab() {
               <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-muted">{t.work_count ?? 0}</span>
             </Link>
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─────────────────────────── 重复媒体 ───────────────────────────
+
+type DuplicateFile = {
+  id: number
+  library_id: number
+  library_name: string
+  library_source: string
+  work_id?: number
+  work_title?: string
+  work_kind?: string
+  jav_number?: string
+  poster_id?: number
+  file_name: string
+  relative_path: string
+  size_bytes: number
+  duration_sec?: number
+  width?: number
+  height?: number
+}
+
+type DuplicateGroup = {
+  sha1: string
+  count: number
+  size_bytes: number
+  wasted_bytes: number
+  files: DuplicateFile[]
+}
+
+type DuplicateList = {
+  items: DuplicateGroup[]
+  total_groups: number
+  total_files: number
+  wasted_bytes: number
+}
+
+function DuplicatesTab() {
+  const qc = useQueryClient()
+  const q = useQuery({
+    queryKey: ['duplicates-media'],
+    queryFn: () => api<DuplicateList>('/api/duplicates/media'),
+  })
+  const [keeps, setKeeps] = useState<Record<string, number>>({})
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const keepOf = (g: DuplicateGroup): number =>
+    keeps[g.sha1] && g.files.some((f) => f.id === keeps[g.sha1]) ? keeps[g.sha1] : (g.files[0]?.id ?? 0)
+  const resolve = async (g: DuplicateGroup) => {
+    const keep = keepOf(g)
+    const rest = g.files.filter((f) => f.id !== keep).map((f) => f.id)
+    if (!keep || rest.length === 0) return
+    if (!confirm(`保留文件 #${keep}，删除同组其余 ${rest.length} 个重复文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`)) return
+    setBusy(g.sha1)
+    setMsg('')
+    try {
+      const res = await api<{ ok: boolean; deleted: number; failed: number; results: { file_id: number; ok: boolean; error?: string }[] }>(
+        '/api/duplicates/media/resolve',
+        { method: 'POST', body: JSON.stringify({ keep_file_id: keep, delete_file_ids: rest }) },
+      )
+      setMsg(
+        res.failed === 0
+          ? `已保留 #${keep}，删除 ${res.deleted} 个重复文件`
+          : `完成：保留 #${keep}，删除 ${res.deleted} 个，失败 ${res.failed}（${res.results.filter((r) => !r.ok).slice(0, 2).map((r) => r.error).join('；')}）`,
+      )
+      await qc.invalidateQueries({ queryKey: ['duplicates-media'] })
+      await qc.invalidateQueries({ queryKey: ['works'] })
+      await qc.invalidateQueries({ queryKey: ['libraries'] })
+    } catch (e) {
+      setMsg('删除失败：' + (e as Error).message)
+    } finally {
+      setBusy('')
+    }
+  }
+  const data = q.data
+  return (
+    <div>
+      <PageHead
+        title="重复媒体"
+        desc="按文件内容 SHA1 聚合的重复视频（同一内容出现在多个库/作品下）。每组选择一个保留文件，其余会被删除。"
+      />
+      <Notice text={msg} />
+      {data && data.total_groups > 0 ? (
+        <div className="mb-4 grid grid-cols-3 gap-3">
+          <div className={`${panel} p-3`}><div className="text-xs text-muted">重复分组</div><div className="mt-1 text-xl font-bold">{data.total_groups}</div></div>
+          <div className={`${panel} p-3`}><div className="text-xs text-muted">重复文件</div><div className="mt-1 text-xl font-bold">{data.total_files}</div></div>
+          <div className={`${panel} p-3`}><div className="text-xs text-muted">可释放空间</div><div className="mt-1 text-xl font-bold">{fmtBytes(data.wasted_bytes)}</div></div>
+        </div>
+      ) : null}
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : !data || data.items.length === 0 ? (
+        <EmptyHint>没有发现内容重复的媒体文件</EmptyHint>
+      ) : (
+        <div className="space-y-4">
+          {data.items.map((g) => {
+            const keep = keepOf(g)
+            return (
+              <div key={g.sha1} className={`${panel} p-4`}>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-muted">{g.sha1.slice(0, 12)}</span>
+                  <span className="text-sm font-semibold">{g.count} 个重复文件</span>
+                  <span className="text-xs text-muted">每个 {fmtBytes(g.size_bytes)} · 可释放 {fmtBytes(g.wasted_bytes)}</span>
+                  <button
+                    type="button"
+                    onClick={() => void resolve(g)}
+                    disabled={busy === g.sha1}
+                    className="ml-auto rounded-full border border-red-500/35 px-3.5 py-1.5 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
+                  >
+                    {busy === g.sha1 ? '删除中…' : `删除其余 ${g.count - 1} 个`}
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {g.files.map((f) => {
+                    const active = keep === f.id
+                    return (
+                      <label
+                        key={f.id}
+                        className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                          active ? 'border-accent/60 bg-accent/[0.06]' : 'border-white/[0.06] hover:border-white/15'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`dup-${g.sha1}`}
+                          checked={active}
+                          onChange={() => setKeeps((prev) => ({ ...prev, [g.sha1]: f.id }))}
+                          className="h-4 w-4 accent-[var(--color-accent)]"
+                        />
+                        {f.poster_id ? (
+                          <img src={`/image/${f.poster_id}?w=200`} alt="" loading="lazy" className="h-12 w-9 shrink-0 rounded bg-surface2 object-cover" />
+                        ) : (
+                          <span className="flex h-12 w-9 shrink-0 items-center justify-center rounded bg-surface2 text-[10px] text-dim">无图</span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
+                            <span className="truncate font-medium">{f.work_title || f.file_name}</span>
+                            {f.work_id ? <span className="text-[11px] text-dim">作品 #{f.work_id}</span> : null}
+                            {f.jav_number ? <span className="font-mono text-[11px] text-muted">{f.jav_number}</span> : null}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-dim">
+                            {f.library_name}（{f.library_source}） · {f.relative_path}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right text-[11px] text-muted">
+                          <span className="block">{fmtBytes(f.size_bytes)}</span>
+                          {f.width && f.height ? <span className="block text-dim">{f.width}×{f.height}</span> : null}
+                        </span>
+                        {active ? <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-white">保留</span> : <span className="shrink-0 text-[10px] text-dim">将删除</span>}
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

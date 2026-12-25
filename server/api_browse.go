@@ -28,6 +28,7 @@ type workCardJSON struct {
 	Rating        float64 `json:"rating,omitempty"`
 	ReleaseFamily string  `json:"release_family,omitempty"`
 	DurationSec   int64   `json:"duration_sec,omitempty"`
+	CoverShape    string  `json:"cover_shape,omitempty"`
 	PosterID      int64   `json:"poster_id,omitempty"`
 	Poster        string  `json:"poster,omitempty"`
 	PositionSec   int64   `json:"position_sec,omitempty"`
@@ -134,6 +135,8 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), `
 SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.duration_sec,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
+       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_width,
+       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_height,
        COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0)
 FROM work w LEFT JOIN play_progress p ON p.work_id = w.id
 WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
@@ -148,8 +151,8 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		var year, dur, pos, pdur, finished sql.NullInt64
 		var rating sql.NullFloat64
 		var jav, fam sql.NullString
-		var posterID int64
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &pos, &pdur, &finished); err != nil {
+		var posterID, posterW, posterH int64
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -158,6 +161,7 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		it.Rating = rating.Float64
 		it.ReleaseFamily = fam.String
 		it.DurationSec = dur.Int64
+		it.CoverShape = coverShapeForImage(posterW, posterH, it.Kind)
 		it.PosterID = posterID
 		it.Poster = posterURL(posterID)
 		it.PositionSec = pos.Int64
@@ -342,6 +346,7 @@ func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) 
 	for _, row := range rows {
 		item := map[string]any{
 			"work_id": row.WorkID, "title": row.Title, "kind": row.Kind,
+			"cover_shape":  coverShapeForKind(row.Kind),
 			"position_sec": row.PositionSec, "duration_sec": row.DurationSec.Int64,
 			"updated_at": row.UpdatedAt, "poster": posterURL(row.PosterID),
 		}

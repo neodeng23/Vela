@@ -4,6 +4,7 @@ import { Camera, Loader2, Maximize, Minimize, Pause, Play, Volume2, VolumeX } fr
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { detectBrowserDecode, useDeviceProfile } from '../device'
+import { useMonitorFullscreen } from '../fullscreen'
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -24,6 +25,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const hideTimer = useRef<number | null>(null)
   const prefAppliedRef = useRef(false)
   const thumbReqRef = useRef(false)
+  const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(containerRef, videoRef)
   const [error, setError] = useState('')
   const [stalled, setStalled] = useState(false)
   const [thumbMeta, setThumbMeta] = useState<ThumbsMeta | null>(null)
@@ -37,7 +39,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const [muted, setMuted] = useState(prefsRef.current.muted)
   const [rate, setRate] = useState(prefsRef.current.rate)
   const [showControls, setShowControls] = useState(true)
-  const [isFullscreen, setIsFullscreen] = useState(false)
 
   const profile = useDeviceProfile()
   const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
@@ -300,19 +301,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [])
 
-  useEffect(() => {
-    const onFs = () => {
-      const doc = document as Document & { webkitFullscreenElement?: Element | null }
-      setIsFullscreen((document.fullscreenElement ?? doc.webkitFullscreenElement) === containerRef.current)
-    }
-    document.addEventListener('fullscreenchange', onFs)
-    document.addEventListener('webkitfullscreenchange', onFs)
-    return () => {
-      document.removeEventListener('fullscreenchange', onFs)
-      document.removeEventListener('webkitfullscreenchange', onFs)
-    }
-  }, [])
-
   // Apply remembered volume/mute/rate as soon as the element exists, before metadata.
   useEffect(() => {
     const v = videoRef.current
@@ -460,42 +448,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [])
 
-  const toggleFullscreen = useCallback(() => {
-    const el = containerRef.current as (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null
-    const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
-    if (!el) return
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element | null
-      webkitExitFullscreen?: () => Promise<void> | void
-    }
-    const active = document.fullscreenElement ?? doc.webkitFullscreenElement
-    if (active) {
-      const exit = doc.exitFullscreen ?? doc.webkitExitFullscreen
-      try {
-        const r = exit?.call(doc)
-        if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
-      } catch {
-        /* ignore */
-      }
-      return
-    }
-    const req = el.requestFullscreen ?? el.webkitRequestFullscreen
-    if (req) {
-      try {
-        const r = req.call(el)
-        if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
-        return
-      } catch {
-        /* fall back to video native fullscreen */
-      }
-    }
-    try {
-      v?.webkitEnterFullscreen?.()
-    } catch {
-      /* unsupported */
-    }
-  }, [])
-
   const screenshot = useCallback(() => {
     const v = videoRef.current
     if (!v || !v.videoWidth) return
@@ -610,6 +562,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const ctlBtn = `flex items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 ${
     touch || tablet ? 'h-10 w-10' : 'h-8 w-8'
   }`
+  const ctlBtnWide = `flex items-center justify-center gap-1 rounded-full px-2.5 text-white transition-colors hover:bg-white/15 ${
+    touch || tablet ? 'h-10' : 'h-8'
+  }`
   const loadingPlan = !plan.data && !plan.error
   const noFiles = !files.length && !detail.isLoading
   const controlsVisible = showControls || !playing
@@ -664,16 +619,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             ))}
           </video>
 
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            title="全屏 (F)"
-            aria-label="全屏"
-            className="absolute right-3 top-3 z-20 flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/65 px-3 text-xs font-medium text-white transition-colors hover:bg-black/85"
-          >
-            {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-            <span>{isFullscreen ? '退出全屏' : '全屏'}</span>
-          </button>
 
           {loadingPlan ? (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-sm text-fg">
@@ -872,8 +817,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                   <button type="button" onClick={screenshot} title="截帧 (C)" aria-label="截帧" className={ctlBtn}>
                     <Camera className="h-5 w-5" />
                   </button>
-                  <button type="button" onClick={toggleFullscreen} title="全屏 (F)" aria-label="全屏" className={ctlBtn}>
+                  <button type="button" onClick={toggleFullscreen} title="全屏 (F) · 显示器全屏" aria-label="全屏" className={ctlBtnWide}>
                     {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
+                    <span className="text-[11px]">{isFullscreen ? '退出全屏' : '全屏'}</span>
                   </button>
                 </div>
               </div>
@@ -889,7 +835,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             {plan.data.reason ? ` · ${plan.data.reason}` : ''}
           </span>
           <span className="text-dim">
-            {touch ? '点画面显示/隐藏控制栏 · 全屏按钮可切浏览器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧'}
+            {touch ? '点画面显示/隐藏控制栏 · 全屏按钮切显示器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧'}
           </span>
         </div>
       ) : null}

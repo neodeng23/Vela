@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { api, type GfriendsItem, type MergeCandidate, type Person, type Tag, type WorkList } from '../api'
+import { api, type MergeCandidate, type Person, type Tag, type WorkList } from '../api'
+import { AvatarPicker } from '../AvatarPicker'
 import { PosterGrid } from '../components'
 
 const REASON_LABELS: Record<string, string> = {
@@ -10,14 +11,22 @@ const REASON_LABELS: Record<string, string> = {
   same_birthday: '同生日',
 }
 
+const CATEGORY_LABELS: Record<string, string> = {
+  domestic: '国内演员',
+  western: '欧美演员',
+  western_adult: '欧美成人演员',
+  japanese_adult: '日本成人演员',
+  other: '其他演员',
+}
+
 function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const qc = useQueryClient()
   const params = useParams({ strict: false }) as { id?: string }
   const id = params.id ?? ''
   const numericId = Number(id)
   const [msg, setMsg] = useState('')
-  const [gfriendBusy, setGfriendBusy] = useState('')
   const [mergeBusy, setMergeBusy] = useState<number | null>(null)
+  const [catBusy, setCatBusy] = useState(false)
 
   const meta = useQuery({
     queryKey: [kind, id],
@@ -34,12 +43,6 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
     enabled: kind === 'person' && numericId > 0,
     retry: false,
     queryFn: () => api<{ items: MergeCandidate[] }>(`/api/persons/${id}/merge-candidates`),
-  })
-  const gfriends = useQuery({
-    queryKey: ['person-gfriends', id],
-    enabled: kind === 'person' && numericId > 0,
-    retry: false,
-    queryFn: () => api<{ items: GfriendsItem[] }>(`/api/persons/${id}/gfriends`),
   })
 
   const doMerge = async (other: Person) => {
@@ -63,20 +66,18 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
     }
   }
 
-  const setAvatar = async (g: GfriendsItem) => {
-    setGfriendBusy(g.category + '/' + g.file)
+  const setCategory = async (category: string) => {
+    setCatBusy(true)
     setMsg('')
     try {
-      await api(`/api/persons/${id}/gfriends`, {
-        method: 'POST',
-        body: JSON.stringify({ category: g.category, file: g.file }),
-      })
-      setMsg('已设置头像')
+      await api(`/api/persons/${id}`, { method: 'PATCH', body: JSON.stringify({ category }) })
+      setMsg('已更新演员分类')
       qc.invalidateQueries({ queryKey: [kind, id] })
+      qc.invalidateQueries({ queryKey: ['persons'] })
     } catch (e) {
-      setMsg('设置头像失败：' + (e as Error).message)
+      setMsg('更新分类失败：' + (e as Error).message)
     } finally {
-      setGfriendBusy('')
+      setCatBusy(false)
     }
   }
 
@@ -91,12 +92,48 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         </Link>
         {person?.image_id ? (
           <img src={`/image/${person.image_id}?w=200`} alt={title} className="h-16 w-16 rounded-full object-cover" />
-        ) : null}
+        ) : (
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-surface2 text-lg font-semibold text-muted">
+            {title.slice(0, 1)}
+          </span>
+        )}
         <h1 className="text-xl font-bold">{title}</h1>
+        {person ? (
+          <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-xs text-muted">
+            {CATEGORY_LABELS[person.category ?? ''] ?? '未分类'}
+          </span>
+        ) : null}
         {kind === 'person' && meta.data && 'kind' in meta.data && meta.data.kind ? (
           <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-muted">{meta.data.kind}</span>
         ) : null}
         {works.data ? <span className="text-xs text-muted">共 {works.data.total} 部</span> : null}
+        {person ? (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <AvatarPicker
+              person={person}
+              onPicked={() => {
+                setMsg('已更新头像')
+                qc.invalidateQueries({ queryKey: [kind, id] })
+                qc.invalidateQueries({ queryKey: ['persons'] })
+              }}
+            />
+            <label className="flex items-center gap-1.5 text-xs text-muted">
+              分类
+              <select
+                value={person.category ?? 'other'}
+                disabled={catBusy}
+                onChange={(e) => void setCategory(e.target.value)}
+                className="h-8 rounded-full border border-white/10 bg-surface px-2.5 text-xs text-fg outline-none focus:border-white/25"
+              >
+                {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
       </div>
       {msg ? <div className="mb-3 text-xs text-muted">{msg}</div> : null}
       {meta.error ? <div className="text-sm text-red-400">加载失败：{String(meta.error)}</div> : null}
@@ -124,35 +161,6 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
               </div>
             ))}
           </div>
-        </div>
-      ) : null}
-
-      {kind === 'person' ? (
-        <div className="mb-5 rounded-lg border border-white/5 bg-surface p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">Gfriends 头像候选</span>
-            {gfriends.error ? <span className="text-xs text-muted">（{String(gfriends.error).replace(/^Error:\s*/, '')}）</span> : null}
-            {gfriends.data?.items.length === 0 ? <span className="text-xs text-muted">没有匹配的头像</span> : null}
-          </div>
-          {gfriends.data && gfriends.data.items.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {gfriends.data.items.slice(0, 12).map((g) => {
-                const busy = gfriendBusy === g.category + '/' + g.file
-                return (
-                  <div key={g.category + '/' + g.file} className="w-24 text-center text-[11px]">
-                    <img src={g.url} alt={g.display} loading="lazy" className="mx-auto h-28 w-20 rounded bg-bg object-cover" />
-                    <button
-                      onClick={() => setAvatar(g)}
-                      disabled={gfriendBusy !== ''}
-                      className="mt-1 w-full rounded-full border border-white/15 px-2 py-0.5 text-muted hover:text-fg disabled:opacity-40"
-                    >
-                      {busy ? '设置中…' : '设为头像'}
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          ) : null}
         </div>
       ) : null}
 

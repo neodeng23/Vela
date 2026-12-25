@@ -54,6 +54,9 @@ func migrate(db *sql.DB) error {
 	if err := ensureColumn(db, "image", "mid_path", "TEXT"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "person", "category", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	return nil
 }
 

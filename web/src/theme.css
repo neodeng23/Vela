@@ -34,6 +34,7 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 12px;
+  align-items: start;
 }
 
 @media (min-width: 768px) {
@@ -49,13 +50,20 @@ body {
   scrollbar-width: none;
 }
 
-.poster-v {
-  aspect-ratio: 2 / 3;
+.poster-cover {
   width: 100%;
   object-fit: cover;
   border-radius: 4px;
   background: #1a1a1a;
   display: block;
+}
+
+.poster-cover[data-shape='portrait'] {
+  aspect-ratio: 2 / 3;
+}
+
+.poster-cover[data-shape='landscape'] {
+  aspect-ratio: 3 / 2;
 }
 
 .content-vis {

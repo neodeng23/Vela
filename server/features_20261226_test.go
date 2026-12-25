@@ -1,0 +1,217 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/neodeng23/Vela/core/model"
+)
+
+func TestDuplicateMediaListAndResolve(t *testing.T) {
+	s, db := newTestServer(t)
+	root := t.TempDir()
+	now := model.Now()
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('D','jav','local',?,?)`, root, now)
+	work := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','W','ABC-001',?,?)`, now, now)
+	paths := []string{"a/one.mp4", "b/two.mp4"}
+	var ids []int64
+	for _, rel := range paths {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("same bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, sha1, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, ?, 'video', 'SAMESHA', 10, ?, ?, 'matched', 1, ?)`, lib, work, rel, filepath.Base(rel), now))
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/duplicates/media", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list duplicates = %d %s", rec.Code, rec.Body.String())
+	}
+	var listing struct {
+		TotalGroups int64 `json:"total_groups"`
+		Items       []struct {
+			Sha1  string `json:"sha1"`
+			Count int    `json:"count"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if listing.TotalGroups != 1 || len(listing.Items) != 1 || listing.Items[0].Count != 2 || listing.Items[0].Sha1 != "SAMESHA" {
+		t.Fatalf("unexpected duplicate listing: %s", rec.Body.String())
+	}
+	body := `{"keep_file_id":` + strconv.FormatInt(ids[0], 10) + `,"delete_file_ids":[` + strconv.FormatInt(ids[1], 10) + `]}`
+	rec = doRequest(h, http.MethodPost, "/api/duplicates/media/resolve", body)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"deleted":1`) {
+		t.Fatalf("resolve = %d %s", rec.Code, rec.Body.String())
+	}
+	var valid int
+	if err := db.QueryRow(`SELECT valid FROM media_file WHERE id=?`, ids[1]).Scan(&valid); err != nil {
+		t.Fatal(err)
+	}
+	if valid != 0 {
+		t.Fatalf("deleted file valid = %d", valid)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(paths[1]))); !os.IsNotExist(err) {
+		t.Fatalf("deleted file still exists: %v", err)
+	}
+	// rejecting a file with a different hash
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, sha1, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, ?, 'video', 'OTHER', 10, 'c/three.mp4', 'three.mp4', 'matched', 1, ?)`, lib, work, now)
+	var other int64
+	_ = db.QueryRow(`SELECT id FROM media_file WHERE sha1='OTHER'`).Scan(&other)
+	rec = doRequest(h, http.MethodPost, "/api/duplicates/media/resolve", `{"keep_file_id":`+strconv.FormatInt(ids[0], 10)+`,"delete_file_ids":[`+strconv.FormatInt(other, 10)+`]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":false`) {
+		t.Fatalf("mismatched resolve = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPersonCategoryAndAgentEndpoints(t *testing.T) {
+	s, db := newTestServer(t)
+	now := model.Now()
+	p := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, updated_at, created_at) VALUES ('P','p','jav_performer',?,?)`, now, now)
+	s.backfillPersonCategories(t.Context())
+	var cat string
+	if err := db.QueryRow(`SELECT category FROM person WHERE id=?`, p).Scan(&cat); err != nil {
+		t.Fatal(err)
+	}
+	if cat != "japanese_adult" {
+		t.Fatalf("backfilled category = %q", cat)
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodPatch, "/api/persons/"+strconv.FormatInt(p, 10), `{"category":"western"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"category":"western"`) {
+		t.Fatalf("patch person = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/persons?category=western", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"categories"`) || !strings.Contains(rec.Body.String(), `"western":1`) {
+		t.Fatalf("list persons category = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/agent/v1/manifest", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"duplicates.media.resolve"`) || !strings.Contains(rec.Body.String(), `"works.batch"`) {
+		t.Fatalf("agent manifest = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/agent/v1/state", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"counts"`) || !strings.Contains(rec.Body.String(), `"duplicate_groups"`) {
+		t.Fatalf("agent state = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBackfillImageDimensionsAndCoverShape(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','jav','local',?,?)`, t.TempDir(), now)
+	work := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','W','X-1',?,?)`, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, ?, 'video', 10, 'a.mp4', 'a.mp4', 'matched', 1, ?)`, lib, work, now)
+	img := image.NewRGBA(image.Rect(0, 0, 300, 200))
+	img.Set(0, 0, color.RGBA{R: 200, G: 10, B: 10, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	rel := "images/work_x/poster.jpg"
+	full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	imgID := mustInsert(t, db, `INSERT INTO image (kind, work_id, path, created_at) VALUES ('poster', ?, ?, ?)`, work, rel, now)
+	s.backfillImageDimensions(t.Context())
+	var w, h int64
+	if err := db.QueryRow(`SELECT width, height FROM image WHERE id=?`, imgID).Scan(&w, &h); err != nil {
+		t.Fatal(err)
+	}
+	if w != 300 || h != 200 {
+		t.Fatalf("backfilled dims = %dx%d", w, h)
+	}
+	hrec := s.routes()
+	rec := doRequest(hrec, http.MethodGet, "/api/works/"+strconv.FormatInt(work, 10), "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cover_shape":"landscape"`) {
+		t.Fatalf("work cover shape = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(hrec, http.MethodGet, "/api/works?library="+strconv.FormatInt(lib, 10), "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cover_shape":"landscape"`) {
+		t.Fatalf("list cover shape = %d %s", rec.Code, rec.Body.String())
+	}
+	// A portrait poster on a jav work wins over the kind fallback (e.g. FC2).
+	work2 := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','W2','X-2',?,?)`, now, now)
+	img2 := image.NewRGBA(image.Rect(0, 0, 150, 200))
+	var buf2 bytes.Buffer
+	if err := jpeg.Encode(&buf2, img2, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	rel2 := "images/work_x/poster2.jpg"
+	full2 := filepath.Join(s.dataDir, filepath.FromSlash(rel2))
+	if err := os.MkdirAll(filepath.Dir(full2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full2, buf2.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	imgID2 := mustInsert(t, db, `INSERT INTO image (kind, work_id, path, created_at) VALUES ('poster', ?, ?, ?)`, work2, rel2, now)
+	s.backfillImageDimensions(t.Context())
+	var w2, h2 int64
+	if err := db.QueryRow(`SELECT width, height FROM image WHERE id=?`, imgID2).Scan(&w2, &h2); err != nil || w2 != 150 || h2 != 200 {
+		t.Fatalf("portrait dims = %dx%d err=%v", w2, h2, err)
+	}
+	rec = doRequest(hrec, http.MethodGet, "/api/works/"+strconv.FormatInt(work2, 10), "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cover_shape":"portrait"`) {
+		t.Fatalf("detail portrait shape = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAvatarUploadMultipart(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	p := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, updated_at, created_at) VALUES ('Up','up','person',?,?)`, now, now)
+	img := image.NewRGBA(image.Rect(0, 0, 120, 160))
+	img.Set(0, 0, color.RGBA{R: 20, G: 120, B: 220, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "custom.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("crop", `{"x":0,"y":0,"w":1,"h":1}`)
+	_ = mw.WriteField("source", "upload")
+	mw.Close()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/persons/%d/avatar", p), &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"upload"`) {
+		t.Fatalf("multipart avatar = %d %s", rec.Code, rec.Body.String())
+	}
+	var imgID, overrideID, iw, ih int64
+	if err := db.QueryRow(`SELECT image_id, image_override_id FROM person WHERE id=?`, p).Scan(&imgID, &overrideID); err != nil || imgID == 0 || overrideID != imgID {
+		t.Fatalf("avatar refs: %d %d err=%v", imgID, overrideID, err)
+	}
+	if err := db.QueryRow(`SELECT width, height FROM image WHERE id=?`, imgID).Scan(&iw, &ih); err != nil || iw != 512 || ih != 512 {
+		t.Fatalf("uploaded dims = %dx%d err=%v", iw, ih, err)
+	}
+}

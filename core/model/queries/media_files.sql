@@ -53,3 +53,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetMediaFile :one
 SELECT * FROM media_file WHERE id = ?;
+
+-- name: ListDuplicateMediaFiles :many
+SELECT * FROM (
+  SELECT mf.id, mf.library_id, mf.work_id, mf.sha1, mf.size_bytes, mf.relative_path, mf.file_name,
+         mf.duration_sec, mf.width, mf.height, mf.valid, mf.created_at,
+         COALESCE(l.name, '') AS library_name, COALESCE(l.source, '') AS library_source,
+         COALESCE(w.title, '') AS work_title, COALESCE(w.kind, '') AS work_kind, COALESCE(w.jav_number, '') AS jav_number,
+         CAST(COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS INTEGER) AS poster_id,
+         COUNT(*) OVER (PARTITION BY mf.sha1) AS dup_count
+  FROM media_file mf
+  LEFT JOIN library l ON l.id = mf.library_id
+  LEFT JOIN work w ON w.id = mf.work_id
+  WHERE mf.valid = 1 AND mf.file_kind = 'video' AND mf.sha1 IS NOT NULL AND mf.sha1 != ''
+) WHERE dup_count > 1
+ORDER BY sha1, (poster_id > 0) DESC, id;

@@ -135,6 +135,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 
   Widget _buildDetail(WorkDetail d) {
     final posterId = d.posterImageId;
+    final landscape = d.coverShape == 'landscape';
+    final posterW = landscape ? 360.0 : 200.0;
+    final posterH = landscape ? 240.0 : 300.0;
     final meta = [
       if (d.year > 0) '${d.year}',
       if (d.javNumber.isNotEmpty) d.javNumber,
@@ -160,8 +163,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: SizedBox(
-                width: 200,
-                height: 300,
+                width: posterW,
+                height: posterH,
                 child: posterId > 0
                     ? Image.network(
                         widget.api.imageUrl(posterId, width: 480),

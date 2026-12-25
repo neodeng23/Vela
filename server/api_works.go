@@ -30,12 +30,15 @@ type imageRefJSON struct {
 	ID        int64  `json:"id"`
 	Kind      string `json:"kind"`
 	Path      string `json:"path"`
+	Width     int64  `json:"width,omitempty"`
+	Height    int64  `json:"height,omitempty"`
 	SourceURL string `json:"source_url,omitempty"`
 	Source    string `json:"source,omitempty"`
 }
 
 type fileRefJSON struct {
 	ID           int64  `json:"id"`
+	LibraryID    int64  `json:"library_id"`
 	FileKind     string `json:"file_kind"`
 	RelativePath string `json:"relative_path"`
 	FileName     string `json:"file_name"`
@@ -81,6 +84,7 @@ type workDetailJSON struct {
 	Director            string             `json:"director,omitempty"`
 	SeriesName          string             `json:"series_name,omitempty"`
 	ReleaseFamily       string             `json:"release_family,omitempty"`
+	CoverShape          string             `json:"cover_shape,omitempty"`
 	IsDecoded           int64              `json:"is_decoded"`
 	FieldOwners         json.RawMessage    `json:"field_owners,omitempty"`
 	UpdatedAt           string             `json:"updated_at"`
@@ -121,7 +125,8 @@ func workToJSON(w model.Work) workDetailJSON {
 		TMDBID: w.TmdbID.String, IMDbID: w.ImdbID.String, ExternalIDs: rawOrEmpty(w.ExternalIds.String),
 		JavNumber: w.JavNumber.String, Maker: w.Maker.String, Label: w.Label.String,
 		Director: w.Director.String, SeriesName: w.SeriesName.String,
-		ReleaseFamily: w.ReleaseFamily.String, IsDecoded: w.IsDecoded,
+		ReleaseFamily: w.ReleaseFamily.String, CoverShape: coverShapeForKind(w.Kind),
+		IsDecoded:   w.IsDecoded,
 		FieldOwners: rawOrEmpty(w.FieldOwners), UpdatedAt: w.UpdatedAt, CreatedAt: w.CreatedAt,
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},
 		Files: []fileRefJSON{}, ScrapeRecords: []scrapeRecordJSON{},
@@ -185,7 +190,10 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, im := range images {
-		out.Images = append(out.Images, imageRefJSON{ID: im.ID, Kind: im.Kind, Path: im.Path, SourceURL: im.SourceUrl.String, Source: im.Source.String})
+		out.Images = append(out.Images, imageRefJSON{ID: im.ID, Kind: im.Kind, Path: im.Path, Width: im.Width.Int64, Height: im.Height.Int64, SourceURL: im.SourceUrl.String, Source: im.Source.String})
+		if im.Kind == "poster" && im.Width.Int64 > 0 && im.Height.Int64 > 0 {
+			out.CoverShape = coverShapeForImage(im.Width.Int64, im.Height.Int64, out.Kind)
+		}
 	}
 	files, err := s.q.ListMediaFilesByWork(ctx, sql.NullInt64{Int64: id, Valid: true})
 	if err != nil {
@@ -193,7 +201,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range files {
-		out.Files = append(out.Files, fileRefJSON{ID: f.ID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
+		out.Files = append(out.Files, fileRefJSON{ID: f.ID, LibraryID: f.LibraryID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
 	}
 	records, err := s.q.ListScrapeRecordsByWork(ctx, id)
 	if err != nil {

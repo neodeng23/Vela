@@ -6,6 +6,8 @@ import {
   Clapperboard,
   Home,
   Library as LibraryIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   PlayCircle,
   Search,
@@ -47,18 +49,31 @@ function HeaderSearch() {
 }
 
 
-function LibrarySidebar() {
+function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
   const { libraries, loading, selected, selectOnly, toggle, clear } = useLibraryFilter()
   const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
   return (
     <div className="rounded-xl border border-white/[0.06] bg-surface p-2.5">
-      <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
+      <div className="flex items-center justify-between gap-1 px-2 pb-1.5 pt-1">
         <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-dim">媒体库</span>
-        {selected.length > 0 ? (
-          <button type="button" onClick={clear} className="text-[11px] text-muted hover:text-fg">
-            全部
-          </button>
-        ) : null}
+        <div className="flex items-center gap-1">
+          {selected.length > 0 ? (
+            <button type="button" onClick={clear} className="text-[11px] text-muted hover:text-fg">
+              全部
+            </button>
+          ) : null}
+          {onCollapse ? (
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="收起媒体库栏"
+              aria-label="收起媒体库栏"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-white/[0.06] hover:text-fg"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
       </div>
       <button
         type="button"
@@ -170,8 +185,29 @@ function MobileNavItem({ to, label, icon }: { to: string; label: string; icon: R
   )
 }
 
+const SIDEBAR_KEY = 'vela.sidebarCollapsed'
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function Shell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
+  const toggleSidebar = () =>
+    setSidebarCollapsed((v) => {
+      const next = !v
+      try {
+        localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0')
+      } catch {
+        /* ignore storage failures */
+      }
+      return next
+    })
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-bg/95">
@@ -213,9 +249,25 @@ export function Shell() {
         </main>
       ) : (
         <div className="mx-auto flex w-full max-w-[1900px] flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
-          <aside className="hidden w-52 shrink-0 lg:block">
+          <aside
+            className={`hidden shrink-0 transition-[width] duration-200 lg:block ${
+              sidebarCollapsed ? 'w-12' : 'w-52'
+            }`}
+          >
             <div className="sticky top-24">
-              <LibrarySidebar />
+              {sidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  title="展开媒体库栏"
+                  aria-label="展开媒体库栏"
+                  className="group mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg"
+                >
+                  <PanelLeftOpen className="h-4.5 w-4.5" />
+                </button>
+              ) : (
+                <LibrarySidebar onCollapse={toggleSidebar} />
+              )}
             </div>
           </aside>
           <main className="min-w-0 flex-1">
@@ -289,6 +341,7 @@ export function PosterCard({
   onToggle?: () => void
 }) {
   const posterW = getDeviceProfile().posterWidth
+  const coverShape = work.cover_shape === 'landscape' ? 'landscape' : 'portrait'
   const progress =
     work.position_sec && work.progress_duration && work.progress_duration > 0
       ? Math.min(100, Math.round((work.position_sec / work.progress_duration) * 100))
@@ -302,10 +355,11 @@ export function PosterCard({
             alt={work.title}
             loading="lazy"
             decoding="async"
-            className="poster-v transition-transform duration-200 group-hover:scale-[1.03]"
+            data-shape={coverShape}
+            className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="poster-v flex items-center justify-center bg-surface2 p-2 text-center text-xs text-dim">
+          <div data-shape={coverShape} className="poster-cover flex items-center justify-center bg-surface2 p-2 text-center text-xs text-dim">
             {work.title.slice(0, 18)}
           </div>
         )}
@@ -380,7 +434,7 @@ export function PosterGridSkeleton({ count = 18 }: { count?: number }) {
     <div className="poster-grid" aria-hidden>
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="animate-pulse">
-          <div className="poster-v rounded-[4px] bg-surface" />
+          <div data-shape="portrait" className="poster-cover rounded-[4px] bg-surface" />
           <div className="mt-2 h-3.5 w-5/6 rounded bg-surface" />
           <div className="mt-1.5 h-3 w-1/2 rounded bg-surface" />
         </div>

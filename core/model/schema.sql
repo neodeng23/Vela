@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS person (
   name                  TEXT NOT NULL,
   normalized_name       TEXT NOT NULL UNIQUE,
   kind                  TEXT NOT NULL DEFAULT 'person' CHECK (kind IN ('person', 'jav_performer')),
+  category              TEXT NOT NULL DEFAULT '',       -- domestic | western | western_adult | japanese_adult | other | ''
   tmdb_id               TEXT,
   gender                TEXT CHECK (gender IN ('female', 'male', 'other') OR gender IS NULL),
   birthday              TEXT,

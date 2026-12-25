@@ -64,8 +64,9 @@ flutter build windows --release
 ## 验证状态与已知限制
 
 - 已在 macOS 上用 Flutter 3.47.2 跑过 `flutter pub get`、`flutter analyze`（0 issue）、`flutter test`（4/4，模型/地址解析），并用 `ApiClient` 对真后端做过冒烟（库/列表/详情/plan 解析）。
-- **Windows 编译与实跑未做**（macOS 主机不能 `flutter build windows`）；需在 DlfPC 上首次编译验证窗口/独立模式/播放。
+- （早期状态）Windows 编译需在 DlfPC 上做（macOS 主机不能 `flutter build windows`）；首次编译已于 2026-12-25 通过，GUI/播放实跑仍待 neo。
 - 窗口关闭时若独立模式的 server 是本客户端拉起的，会随客户端一起结束（`onWindowClose`）。
 - **2026-12-25 DlfPC 首次 Windows 编译通过**：`flutter build windows --release` 67.4s exit 0（Flutter 3.47.2 + VS BuildTools 2022 17.14 + Win10 SDK 10.0.26100）；产物及 `vela-server.exe`/`ffmpeg.exe`/`ffprobe.exe` 已放到 `D:\Vela\output`（vela.exe sha256 `16fcd700…9acecf`；vela-server.exe 由 Mac 交叉编译，含 Windows 文件锁实现 `core/scrape/slot_lock_windows.go`）。
 - 播放器用 media_kit 自带控件；顶栏已接音轨/字幕切换菜单（`player.stream.tracks` → `setAudioTrack`/`setSubtitleTrack`），外挂字幕未接；桌面端管理区仍在浏览器 `/admin`。
 - Windows 上的 GUI 实际运行（连 Mac 后端 / 独立模式拉起 `vela-server.exe` / 播放）待 neo 在 DlfPC 上实跑验证。
+- **2026-12-25 晚重编（`69cbb88`）**：去掉 shared_preferences，配置落 `<exe dir>\vela-data\desktop.json`；runner `main.cpp` 把 TMP/TEMP/TMPDIR 指到 `<exe dir>\vela-data\tmp`；独立模式 `--data`/日志也在 `vela-data`。DlfPC：`flutter pub get` / analyze 0 issue / test 5/5 / `flutter build windows --release` 34.0s exit 0；`vela.exe` sha256 `406804C4…52E2F` 已复制到 `D:\Vela\output`。`vela-server.exe`（69cbb88）不传 `--data` 实测在 `D:\Vela\output\vela-data` 建 vela.db/tmp，`C:\Users\...\AppData\Roaming\Vela` 不存在。文档监听已删除（手动扫描 + 定时扫描），Gfriends 索引预置在 `D:\Vela\output\vela-data\gfriends\gfriends-filetree.json`，缺失时自动从 GitHub 下载。GUI 仍未实跑。

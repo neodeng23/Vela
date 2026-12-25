@@ -117,6 +117,7 @@ type Person struct {
 	Name                string         `json:"name"`
 	NormalizedName      string         `json:"normalized_name"`
 	Kind                string         `json:"kind"`
+	Category            string         `json:"category"`
 	TmdbID              sql.NullString `json:"tmdb_id"`
 	Gender              sql.NullString `json:"gender"`
 	Birthday            sql.NullString `json:"birthday"`

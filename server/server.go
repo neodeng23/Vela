@@ -117,8 +117,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/persons/merge", s.handlePersonMerge)
 	mux.HandleFunc("GET /api/persons/{id}", s.handleGetPerson)
 	mux.HandleFunc("GET /api/persons/{id}/merge-candidates", s.handlePersonMergeCandidates)
+	mux.HandleFunc("PATCH /api/persons/{id}", s.handlePatchPerson)
 	mux.HandleFunc("GET /api/persons/{id}/gfriends", s.handlePersonGfriends)
-	mux.HandleFunc("POST /api/persons/{id}/gfriends", s.handleImportPersonGfriends)
+	mux.HandleFunc("POST /api/persons/{id}/avatar", s.handlePersonAvatar)
 	mux.HandleFunc("GET /api/tags", s.handleListTags)
 	mux.HandleFunc("GET /api/tags/{id}", s.handleGetTag)
 	mux.HandleFunc("GET /api/continue", s.handleContinueWatching)
@@ -144,6 +145,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("OPTIONS /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
+	mux.HandleFunc("GET /api/duplicates/media", s.handleListDuplicateMedia)
+	mux.HandleFunc("POST /api/duplicates/media/resolve", s.handleResolveDuplicateMedia)
+	mux.HandleFunc("GET /api/agent/v1/manifest", s.handleAgentManifest)
+	mux.HandleFunc("GET /api/agent/v1/state", s.handleAgentState)
 	mux.HandleFunc("GET /api/scrape/sources", s.handleScrapeSources)
 	mux.HandleFunc("DELETE /api/scrape/sources/{source}/cooldown", s.handleClearScrapeCooldown)
 	mux.HandleFunc("GET /api/scrape/routing", s.handleGetScrapeRouting)
@@ -248,6 +253,8 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 	if err := q.MarkJobsInterrupted(ctx, nsStr(model.Now())); err != nil {
 		slog.Warn("mark interrupted jobs", "err", err)
 	}
+	s.backfillImageDimensions(ctx)
+	s.backfillPersonCategories(ctx)
 
 	go s.runScheduler(ctx)
 	handler := s.routes()

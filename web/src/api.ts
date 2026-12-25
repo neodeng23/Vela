@@ -7,6 +7,7 @@ export type WorkCard = {
   rating?: number
   release_family?: string
   duration_sec?: number
+  cover_shape?: 'landscape' | 'portrait'
   poster_id?: number
   poster?: string
   position_sec?: number
@@ -37,6 +38,7 @@ export type Library = {
 
 export type WorkFile = {
   id: number
+  library_id: number
   file_kind: string
   relative_path: string
   file_name: string
@@ -61,7 +63,8 @@ export type WorkDetail = {
   director?: string
   series_name?: string
   release_family?: string
-  images?: { id: number; kind: string; path: string }[]
+  cover_shape?: 'landscape' | 'portrait'
+  images?: { id: number; kind: string; path: string; width?: number; height?: number }[]
   persons?: { person_id: number; name: string; role: string; character?: string }[]
   tags?: { id: number; name: string }[]
   files?: WorkFile[]
@@ -155,13 +158,6 @@ export function posterSrc(id?: number, width?: number): string | undefined {
   return `/image/${id}${width ? `?w=${width}` : ''}`
 }
 
-export function fmtBytes(n: number): string {
-  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + ' GB'
-  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(0) + ' MB'
-  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(0) + ' KB'
-  return n + ' B'
-}
-
 export function fmtDuration(sec?: number): string {
   if (!sec) return ''
   const s = Math.round(sec)
@@ -170,7 +166,7 @@ export function fmtDuration(sec?: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
-export type Person = { id: number; name: string; kind?: string; image_id?: number; work_count?: number }
+export type Person = { id: number; name: string; kind?: string; category?: string; image_id?: number; work_count?: number }
 export type Tag = { id: number; name: string; work_count?: number }
 
 export type AudioTrack = {

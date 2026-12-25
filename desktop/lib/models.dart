@@ -59,6 +59,7 @@ class WorkCard {
     required this.javNumber,
     required this.rating,
     required this.durationSec,
+    required this.coverShape,
     required this.posterId,
     required this.poster,
     required this.positionSec,
@@ -73,6 +74,7 @@ class WorkCard {
   final String javNumber;
   final double rating;
   final int durationSec;
+  final String coverShape;
   final int posterId;
   final String poster;
   final int positionSec;
@@ -87,6 +89,7 @@ class WorkCard {
     javNumber: asStr(j['jav_number']),
     rating: asDouble(j['rating']),
     durationSec: asInt(j['duration_sec']),
+    coverShape: asStr(j['cover_shape']),
     posterId: asInt(j['poster_id']),
     poster: asStr(j['poster']),
     positionSec: asInt(j['position_sec']),
@@ -246,6 +249,7 @@ class WorkDetail {
     required this.director,
     required this.seriesName,
     required this.releaseFamily,
+    required this.coverShape,
     required this.persons,
     required this.tags,
     required this.images,
@@ -268,6 +272,7 @@ class WorkDetail {
   final String director;
   final String seriesName;
   final String releaseFamily;
+  final String coverShape;
   final List<PersonRef> persons;
   final List<TagRef> tags;
   final List<ImageRef> images;
@@ -299,6 +304,7 @@ class WorkDetail {
       director: asStr(j['director']),
       seriesName: asStr(j['series_name']),
       releaseFamily: asStr(j['release_family']),
+      coverShape: asStr(j['cover_shape']),
       persons: (j['persons'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => PersonRef.fromJson(Map<String, dynamic>.from(e)))

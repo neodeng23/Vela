@@ -6,7 +6,7 @@ UPDATE work SET
 WHERE id = ?;
 
 -- name: ListPersonsWithCounts :many
-SELECT p.id, p.name, p.kind, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
 FROM person p
 LEFT JOIN work_person wp ON wp.person_id = p.id
 WHERE p.merged_into IS NULL
@@ -14,8 +14,14 @@ GROUP BY p.id
 ORDER BY work_count DESC, p.name
 LIMIT ?;
 
+-- name: CountPersonsByCategory :many
+SELECT category, COUNT(*) AS count
+FROM person
+WHERE merged_into IS NULL
+GROUP BY category;
+
 -- name: GetPersonByID :one
-SELECT id, name, kind, image_id FROM person WHERE id = ? AND merged_into IS NULL;
+SELECT id, name, kind, category, image_id FROM person WHERE id = ? AND merged_into IS NULL;
 
 -- name: ListTagsWithCounts :many
 SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
@@ -91,9 +97,32 @@ UPDATE image SET person_id = ? WHERE person_id = ?;
 -- name: SetPersonImage :exec
 UPDATE person SET image_id = ?, updated_at = ? WHERE id = ?;
 
+-- name: SetPersonImageOverride :exec
+UPDATE person SET image_id = ?, image_override_id = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetPersonCategory :exec
+UPDATE person SET category = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetPersonOwners :exec
+UPDATE person SET field_owners = ?, updated_at = ? WHERE id = ?;
+
 -- name: GetPersonRaw :one
 SELECT * FROM person WHERE id = ?;
 
 -- name: InsertPersonAvatar :execresult
-INSERT INTO image (kind, person_id, path, source_url, source, created_at)
-VALUES ('avatar', ?, ?, ?, ?, ?);
+INSERT INTO image (kind, person_id, path, width, height, source_url, source, created_at)
+VALUES ('avatar', ?, ?, ?, ?, ?, ?, ?);
+
+-- name: ListImagesMissingDimensions :many
+SELECT id, path FROM image WHERE width IS NULL OR width <= 0 OR height IS NULL OR height <= 0 ORDER BY id;
+
+-- name: SetImageDimensions :exec
+UPDATE image SET width = ?, height = ? WHERE id = ?;
+
+-- name: ListAllPersonWorkContexts :many
+SELECT wp.person_id, w.kind AS work_kind, COALESCE(w.production_countries, '') AS production_countries,
+       COALESCE(w.release_family, '') AS release_family, COALESCE(l.kind, '') AS library_kind
+FROM work_person wp
+JOIN work w ON w.id = wp.work_id
+LEFT JOIN media_file mf ON mf.work_id = w.id AND mf.valid = 1
+LEFT JOIN library l ON l.id = mf.library_id;

@@ -330,33 +330,44 @@ func TestPersonCandidatesGfriendsMergeAnd115Subtitles(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"display":"小泽玛利亚.jpg"`) {
 		t.Fatalf("gfriends search = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/gfriends", `{"category":"nope","file":"x.jpg"}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad gfriends import = %d", rec.Code)
+	if rec := doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/avatar", `{"category":"nope","file":"x.jpg"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad avatar import = %d %s", rec.Code, rec.Body.String())
 	}
-	// Successful import against a local test server standing in for GitHub raw.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("FAKEJPEGDATA"))
-	}))
-	defer ts.Close()
-	oldBase := gfriendsRawBase
-	gfriendsRawBase = ts.URL + "/Content/"
-	rec = doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/gfriends", `{"category":"0-Hand-Storage","file":"AI-Fix-小泽玛利亚.jpg"}`)
-	gfriendsRawBase = oldBase
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatalf("gfriends import = %d %s", rec.Code, rec.Body.String())
-	}
-	var imgID int64
-	_ = db.QueryRow(`SELECT image_id FROM person WHERE id=?`, p1).Scan(&imgID)
-	if imgID == 0 {
-		t.Fatal("person image_id not set after gfriends import")
-	}
-	var imgPath string
-	_ = db.QueryRow(`SELECT path FROM image WHERE id=?`, imgID).Scan(&imgPath)
-	if !strings.HasPrefix(imgPath, "images/people/") {
-		t.Fatalf("imported avatar path = %q", imgPath)
-	}
-	if _, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(imgPath))); err != nil {
-		t.Fatalf("avatar file missing: %v", err)
+	// Successful avatar install against a local test server serving a valid image.
+	if _, ferr := exec.LookPath("ffmpeg"); ferr == nil {
+		src := image.NewRGBA(image.Rect(0, 0, 120, 160))
+		for y := 0; y < 160; y++ {
+			for x := 0; x < 120; x++ {
+				src.Set(x, y, color.RGBA{R: uint8(x * 2), G: uint8(y), B: 128, A: 255})
+			}
+		}
+		var jb bytes.Buffer
+		_ = jpeg.Encode(&jb, src, &jpeg.Options{Quality: 85})
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(jb.Bytes())
+		}))
+		defer ts.Close()
+		oldBase := gfriendsRawBase
+		gfriendsRawBase = ts.URL + "/Content/"
+		rec = doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/avatar", `{"category":"0-Hand-Storage","file":"AI-Fix-小泽玛利亚.jpg","crop":{"x":0,"y":0,"w":1,"h":1}}`)
+		gfriendsRawBase = oldBase
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+			t.Fatalf("avatar import = %d %s", rec.Code, rec.Body.String())
+		}
+		var imgID, overrideID, imgW, imgH int64
+		_ = db.QueryRow(`SELECT image_id, image_override_id FROM person WHERE id=?`, p1).Scan(&imgID, &overrideID)
+		if imgID == 0 || overrideID != imgID {
+			t.Fatalf("person avatar refs not set after import: image=%d override=%d", imgID, overrideID)
+		}
+		var imgPath string
+		_ = db.QueryRow(`SELECT path, width, height FROM image WHERE id=?`, imgID).Scan(&imgPath, &imgW, &imgH)
+		if !strings.HasPrefix(imgPath, "images/people/") || imgW != 512 || imgH != 512 {
+			t.Fatalf("imported avatar path = %q dims=%dx%d", imgPath, imgW, imgH)
+		}
+		if _, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(imgPath))); err != nil {
+			t.Fatalf("avatar file missing: %v", err)
+		}
 	}
 	rec = doRequest(h, http.MethodPost, "/api/persons/merge", `{"source_id":`+strconv.FormatInt(p2, 10)+`,"target_id":`+strconv.FormatInt(p1, 10)+`}`)
 	if rec.Code != http.StatusOK {

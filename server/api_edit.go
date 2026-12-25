@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/personcat"
 )
 
 type personJSON struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
+	Category  string `json:"category,omitempty"`
 	ImageID   int64  `json:"image_id,omitempty"`
 	WorkCount int64  `json:"work_count,omitempty"`
 }
@@ -41,19 +43,34 @@ func queryLimit(r *http.Request, def, max int) int {
 }
 
 func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.q.ListPersonsWithCounts(r.Context(), int64(queryLimit(r, 200, 2000)))
+	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	if category != "" && !personcat.Valid(category) {
+		writeError(w, http.StatusBadRequest, "invalid category")
+		return
+	}
+	ctx := r.Context()
+	rows, err := s.q.ListPersonsWithCounts(ctx, int64(queryLimit(r, 200, 2000)))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]personJSON, 0, len(rows))
 	for _, row := range rows {
+		if category != "" && row.Category != category {
+			continue
+		}
 		out = append(out, personJSON{
-			ID: row.ID, Name: row.Name, Kind: row.Kind,
+			ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category,
 			ImageID: row.ImageID.Int64, WorkCount: row.WorkCount,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	counts := map[string]int64{}
+	if cr, cerr := s.q.CountPersonsByCategory(ctx); cerr == nil {
+		for _, c := range cr {
+			counts[c.Category] = c.Count
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "categories": counts})
 }
 
 func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +89,7 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, personJSON{
-		ID: row.ID, Name: row.Name, Kind: row.Kind, ImageID: row.ImageID.Int64,
+		ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category, ImageID: row.ImageID.Int64,
 	})
 }
 
@@ -340,4 +357,58 @@ func (s *server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	http.ServeContent(w, r, name, st.ModTime(), f)
+}
+
+type personPatchRequest struct {
+	Category *string `json:"category"`
+}
+
+// handlePatchPerson updates manual person fields; category is marked user-owned
+// so automatic classification never overwrites it.
+func (s *server) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	var req personPatchRequest
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.Category == nil {
+		writeError(w, http.StatusBadRequest, "no editable fields provided")
+		return
+	}
+	cat := strings.TrimSpace(*req.Category)
+	if !personcat.Valid(cat) {
+		writeError(w, http.StatusBadRequest, "invalid category")
+		return
+	}
+	ctx := r.Context()
+	p, err := s.q.GetPersonRaw(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && p.MergedInto.Valid) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	owners := map[string]string{}
+	if p.FieldOwners != "" {
+		_ = json.Unmarshal([]byte(p.FieldOwners), &owners)
+	}
+	owners["category"] = "user"
+	encoded, _ := json.Marshal(owners)
+	now := model.Now()
+	if err := s.q.SetPersonCategory(ctx, model.SetPersonCategoryParams{Category: cat, UpdatedAt: now, ID: id}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.q.SetPersonOwners(ctx, model.SetPersonOwnersParams{FieldOwners: string(encoded), UpdatedAt: now, ID: id}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "category": cat})
 }

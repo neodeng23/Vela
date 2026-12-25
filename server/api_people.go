@@ -242,117 +242,6 @@ func (s *server) handlePersonGfriends(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"person_id": id, "items": items})
 }
 
-func (s *server) handleImportPersonGfriends(w http.ResponseWriter, r *http.Request) {
-	id, err := strconvParseID(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid person id")
-		return
-	}
-	var req struct {
-		Category string `json:"category"`
-		File     string `json:"file"`
-	}
-	if err := jsonDecodeBody(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-	p, err := s.q.GetPersonRaw(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "person not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if p.ImageOverrideID.Valid {
-		writeError(w, http.StatusConflict, "avatar override is set")
-		return
-	}
-	if s.dataDir == "" {
-		writeError(w, http.StatusInternalServerError, "data dir unavailable")
-		return
-	}
-	idx, err := s.loadGfriendsIndex(r.Context())
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	var chosen *gfriendsEntry
-	for _, list := range idx.byName {
-		for i := range list {
-			if list[i].Category == req.Category && list[i].File == req.File {
-				chosen = &list[i]
-				break
-			}
-		}
-		if chosen != nil {
-			break
-		}
-	}
-	if chosen == nil {
-		writeError(w, http.StatusBadRequest, "gfriends entry not found in index")
-		return
-	}
-	ext := strings.ToLower(path.Ext(chosen.File))
-	switch ext {
-	case ".jpg", ".jpeg", ".png", ".webp":
-	default:
-		writeError(w, http.StatusBadRequest, "unsupported avatar image type")
-		return
-	}
-	reqCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	hreq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, chosen.URL, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(hreq)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("gfriends download failed: HTTP %d", resp.StatusCode))
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil || len(data) == 0 {
-		writeError(w, http.StatusBadGateway, "empty avatar download")
-		return
-	}
-	relDir := filepath.Join("images", "people", fmt.Sprint(id))
-	if err := os.MkdirAll(filepath.Join(s.dataDir, relDir), 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	relPath := filepath.ToSlash(filepath.Join(relDir, fmt.Sprintf("avatar-%d%s", time.Now().UnixNano(), ext)))
-	full := filepath.Join(s.dataDir, filepath.FromSlash(relPath))
-	if err := os.WriteFile(full, data, 0o644); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	res, err := s.q.InsertPersonAvatar(r.Context(), model.InsertPersonAvatarParams{
-		PersonID: sql.NullInt64{Int64: id, Valid: true}, Path: relPath,
-		SourceUrl: nsStr(chosen.URL), Source: nsStr("gfriends"), CreatedAt: model.Now(),
-	})
-	if err != nil {
-		_ = os.Remove(full)
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	imgID, _ := res.LastInsertId()
-	if err := s.q.SetPersonImage(r.Context(), model.SetPersonImageParams{
-		ImageID: sql.NullInt64{Int64: imgID, Valid: true}, UpdatedAt: model.Now(), ID: id,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "image_id": imgID, "path": relPath})
-}
-
 func levenshtein(a, b string) int {
 	ar, br := []rune(a), []rune(b)
 	if len(ar) == 0 {
@@ -524,7 +413,7 @@ func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Requ
 			continue
 		}
 		cands = append(cands, mergeCandidate{
-			Person: personJSON{ID: p.ID, Name: p.Name, Kind: p.Kind, ImageID: p.ImageID.Int64, WorkCount: counts[p.ID]},
+			Person: personJSON{ID: p.ID, Name: p.Name, Kind: p.Kind, Category: p.Category, ImageID: p.ImageID.Int64, WorkCount: counts[p.ID]},
 			Score:  score, Reasons: reasons,
 		})
 	}

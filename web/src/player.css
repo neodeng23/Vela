@@ -40,3 +40,8 @@
     height: 22px;
   }
 }
+
+.vela-player:fullscreen::backdrop,
+.vela-player:-webkit-full-screen::backdrop {
+  background: #000;
+}

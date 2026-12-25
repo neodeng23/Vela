@@ -49,6 +49,7 @@ class _ShellPageState extends State<ShellPage> {
   String? _error;
   String _status = '';
   bool _starting = true;
+  bool _sidebarCollapsed = false;
   int _tab = 0;
 
   @override
@@ -209,10 +210,49 @@ class _ShellPageState extends State<ShellPage> {
                 if (constraints.maxWidth >= 900) {
                   return Row(
                     children: [
-                      SizedBox(
-                        width: 210,
-                        child: _LibrarySidebar(scope: scope),
-                      ),
+                      if (_sidebarCollapsed)
+                        SizedBox(
+                          width: 52,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Tooltip(
+                                message: '展开媒体库栏',
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      setState(() => _sidebarCollapsed = false),
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: VelaColors.surface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: VelaColors.line,
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.keyboard_double_arrow_right,
+                                      size: 18,
+                                      color: VelaColors.muted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        SizedBox(
+                          width: 210,
+                          child: _LibrarySidebar(
+                            scope: scope,
+                            onCollapse: () =>
+                                setState(() => _sidebarCollapsed = true),
+                          ),
+                        ),
                       const VerticalDivider(
                         width: 1,
                         thickness: 1,
@@ -345,9 +385,10 @@ class _TopBar extends StatelessWidget {
 }
 
 class _LibrarySidebar extends StatelessWidget {
-  const _LibrarySidebar({required this.scope});
+  const _LibrarySidebar({required this.scope, this.onCollapse});
 
   final LibraryScope scope;
+  final VoidCallback? onCollapse;
 
   @override
   Widget build(BuildContext context) {
@@ -387,6 +428,22 @@ class _LibrarySidebar extends StatelessWidget {
                             '全部',
                             style: TextStyle(
                               fontSize: 11,
+                              color: VelaColors.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (onCollapse != null)
+                      Tooltip(
+                        message: '收起媒体库栏',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: onCollapse,
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.keyboard_double_arrow_left,
+                              size: 15,
                               color: VelaColors.muted,
                             ),
                           ),

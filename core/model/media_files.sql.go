@@ -200,6 +200,87 @@ func (q *Queries) InsertMediaStream(ctx context.Context, arg InsertMediaStreamPa
 	return err
 }
 
+const listDuplicateMediaFiles = `-- name: ListDuplicateMediaFiles :many
+SELECT id, library_id, work_id, sha1, size_bytes, relative_path, file_name, duration_sec, width, height, valid, created_at, library_name, library_source, work_title, work_kind, jav_number, poster_id, dup_count FROM (
+  SELECT mf.id, mf.library_id, mf.work_id, mf.sha1, mf.size_bytes, mf.relative_path, mf.file_name,
+         mf.duration_sec, mf.width, mf.height, mf.valid, mf.created_at,
+         COALESCE(l.name, '') AS library_name, COALESCE(l.source, '') AS library_source,
+         COALESCE(w.title, '') AS work_title, COALESCE(w.kind, '') AS work_kind, COALESCE(w.jav_number, '') AS jav_number,
+         CAST(COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS INTEGER) AS poster_id,
+         COUNT(*) OVER (PARTITION BY mf.sha1) AS dup_count
+  FROM media_file mf
+  LEFT JOIN library l ON l.id = mf.library_id
+  LEFT JOIN work w ON w.id = mf.work_id
+  WHERE mf.valid = 1 AND mf.file_kind = 'video' AND mf.sha1 IS NOT NULL AND mf.sha1 != ''
+) WHERE dup_count > 1
+ORDER BY sha1, (poster_id > 0) DESC, id
+`
+
+type ListDuplicateMediaFilesRow struct {
+	ID            int64          `json:"id"`
+	LibraryID     int64          `json:"library_id"`
+	WorkID        sql.NullInt64  `json:"work_id"`
+	Sha1          sql.NullString `json:"sha1"`
+	SizeBytes     int64          `json:"size_bytes"`
+	RelativePath  string         `json:"relative_path"`
+	FileName      string         `json:"file_name"`
+	DurationSec   sql.NullInt64  `json:"duration_sec"`
+	Width         sql.NullInt64  `json:"width"`
+	Height        sql.NullInt64  `json:"height"`
+	Valid         int64          `json:"valid"`
+	CreatedAt     string         `json:"created_at"`
+	LibraryName   string         `json:"library_name"`
+	LibrarySource string         `json:"library_source"`
+	WorkTitle     string         `json:"work_title"`
+	WorkKind      string         `json:"work_kind"`
+	JavNumber     string         `json:"jav_number"`
+	PosterID      int64          `json:"poster_id"`
+	DupCount      int64          `json:"dup_count"`
+}
+
+func (q *Queries) ListDuplicateMediaFiles(ctx context.Context) ([]ListDuplicateMediaFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDuplicateMediaFiles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDuplicateMediaFilesRow{}
+	for rows.Next() {
+		var i ListDuplicateMediaFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LibraryID,
+			&i.WorkID,
+			&i.Sha1,
+			&i.SizeBytes,
+			&i.RelativePath,
+			&i.FileName,
+			&i.DurationSec,
+			&i.Width,
+			&i.Height,
+			&i.Valid,
+			&i.CreatedAt,
+			&i.LibraryName,
+			&i.LibrarySource,
+			&i.WorkTitle,
+			&i.WorkKind,
+			&i.JavNumber,
+			&i.PosterID,
+			&i.DupCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMediaFilesByLibrary = `-- name: ListMediaFilesByLibrary :many
 SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1,
        size_bytes, relative_path, file_name, parsed_number, edition, parse_error,

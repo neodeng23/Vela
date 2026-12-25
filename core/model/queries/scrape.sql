@@ -44,8 +44,8 @@ VALUES (?, ?, ?, ?, ?);
 SELECT * FROM person WHERE normalized_name = ?;
 
 -- name: CreatePerson :execresult
-INSERT INTO person (name, normalized_name, kind, gender, updated_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO person (name, normalized_name, kind, category, gender, updated_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: DeleteWorkTagsScrape :exec
 DELETE FROM work_tag WHERE work_id = ? AND source LIKE 'scrape:%';
@@ -63,7 +63,8 @@ INSERT OR IGNORE INTO work_tag (work_id, tag_id, source) VALUES (?, ?, ?);
 DELETE FROM image WHERE work_id = ? AND kind = 'poster' AND source LIKE 'scrape:%';
 
 -- name: InsertImage :execresult
-INSERT INTO image (kind, work_id, path, source_url, source, created_at) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO image (kind, work_id, path, width, height, source_url, source, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListWorkPersons :many
 SELECT wp.person_id, wp.role, wp.character_name, wp.order_index, p.name

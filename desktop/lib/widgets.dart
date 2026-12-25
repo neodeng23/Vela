@@ -5,16 +5,17 @@ import 'api.dart';
 import 'models.dart';
 import 'theme.dart';
 
+/// Single platform-wide size format: always xx.xx + unit, 1024-based.
 String formatBytes(int bytes) {
-  if (bytes <= 0) return '';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  if (bytes < 0) return '0.00 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
   var value = bytes.toDouble();
   var idx = 0;
   while (value >= 1024 && idx < units.length - 1) {
     value /= 1024;
     idx++;
   }
-  return '${value.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
+  return '${value.toStringAsFixed(2)} ${units[idx]}';
 }
 
 String formatDuration(int seconds) {
@@ -217,7 +218,8 @@ class PosterCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
+          AspectRatio(
+            aspectRatio: item.coverShape == 'landscape' ? 3 / 2 : 2 / 3,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: item.posterId > 0
@@ -304,28 +306,39 @@ class PosterGrid extends StatelessWidget {
           2,
           12,
         );
-        final cardWidth = (usable - spacing * (cols - 1)) / cols;
-        // poster 2:3 + 2-line title + meta line
-        final extent = cardWidth * 1.5 + 46;
-        final delegate = SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: cols,
-          mainAxisSpacing: 18,
-          crossAxisSpacing: spacing,
-          mainAxisExtent: extent,
-        );
-        if (shrinkWrap) {
-          return GridView.builder(
-            shrinkWrap: true,
-            primary: false,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: padding,
-            gridDelegate: delegate,
-            itemCount: items.length,
-            itemBuilder: (context, i) => PosterCard(
-              api: api,
-              item: items[i],
-              onTap: () => onTap(items[i]),
+        final rows = <Widget>[];
+        for (var start = 0; start < items.length; start += cols) {
+          final chunk = items.sublist(
+            start,
+            start + cols > items.length ? items.length : start + cols,
+          );
+          rows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var c = 0; c < cols; c++) ...[
+                    if (c > 0) const SizedBox(width: spacing),
+                    Expanded(
+                      child: c < chunk.length
+                          ? PosterCard(
+                              api: api,
+                              item: chunk[c],
+                              onTap: () => onTap(chunk[c]),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
+              ),
             ),
+          );
+        }
+        if (shrinkWrap) {
+          return Padding(
+            padding: padding,
+            child: Column(children: rows),
           );
         }
         return CustomScrollView(
@@ -333,16 +346,7 @@ class PosterGrid extends StatelessWidget {
           slivers: [
             SliverPadding(
               padding: padding,
-              sliver: SliverGrid(
-                gridDelegate: delegate,
-                delegate: SliverChildBuilderDelegate((context, i) {
-                  return PosterCard(
-                    api: api,
-                    item: items[i],
-                    onTap: () => onTap(items[i]),
-                  );
-                }, childCount: items.length),
-              ),
+              sliver: SliverList(delegate: SliverChildListDelegate(rows)),
             ),
             if (footerSliver != null) footerSliver!,
           ],

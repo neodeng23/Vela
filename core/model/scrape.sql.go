@@ -11,14 +11,15 @@ import (
 )
 
 const createPerson = `-- name: CreatePerson :execresult
-INSERT INTO person (name, normalized_name, kind, gender, updated_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO person (name, normalized_name, kind, category, gender, updated_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreatePersonParams struct {
 	Name           string         `json:"name"`
 	NormalizedName string         `json:"normalized_name"`
 	Kind           string         `json:"kind"`
+	Category       string         `json:"category"`
 	Gender         sql.NullString `json:"gender"`
 	UpdatedAt      string         `json:"updated_at"`
 	CreatedAt      string         `json:"created_at"`
@@ -29,6 +30,7 @@ func (q *Queries) CreatePerson(ctx context.Context, arg CreatePersonParams) (sql
 		arg.Name,
 		arg.NormalizedName,
 		arg.Kind,
+		arg.Category,
 		arg.Gender,
 		arg.UpdatedAt,
 		arg.CreatedAt,
@@ -86,7 +88,7 @@ func (q *Queries) DeleteWorkTagsScrape(ctx context.Context, workID int64) error 
 }
 
 const getPersonByNormalizedName = `-- name: GetPersonByNormalizedName :one
-SELECT id, name, normalized_name, kind, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE normalized_name = ?
+SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE normalized_name = ?
 `
 
 func (q *Queries) GetPersonByNormalizedName(ctx context.Context, normalizedName string) (Person, error) {
@@ -97,6 +99,7 @@ func (q *Queries) GetPersonByNormalizedName(ctx context.Context, normalizedName 
 		&i.Name,
 		&i.NormalizedName,
 		&i.Kind,
+		&i.Category,
 		&i.TmdbID,
 		&i.Gender,
 		&i.Birthday,
@@ -217,13 +220,16 @@ func (q *Queries) GetWork(ctx context.Context, id int64) (Work, error) {
 }
 
 const insertImage = `-- name: InsertImage :execresult
-INSERT INTO image (kind, work_id, path, source_url, source, created_at) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO image (kind, work_id, path, width, height, source_url, source, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertImageParams struct {
 	Kind      string         `json:"kind"`
 	WorkID    sql.NullInt64  `json:"work_id"`
 	Path      string         `json:"path"`
+	Width     sql.NullInt64  `json:"width"`
+	Height    sql.NullInt64  `json:"height"`
 	SourceUrl sql.NullString `json:"source_url"`
 	Source    sql.NullString `json:"source"`
 	CreatedAt string         `json:"created_at"`
@@ -234,6 +240,8 @@ func (q *Queries) InsertImage(ctx context.Context, arg InsertImageParams) (sql.R
 		arg.Kind,
 		arg.WorkID,
 		arg.Path,
+		arg.Width,
+		arg.Height,
 		arg.SourceUrl,
 		arg.Source,
 		arg.CreatedAt,

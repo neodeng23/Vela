@@ -16,7 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/personcat"
 )
 
 // Service runs the scrape pipeline against the DB.
@@ -780,12 +782,20 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		if err := s.Q.DeleteWorkPersons(ctx, w.ID); err != nil {
 			return err
 		}
+		actorCategory := personcat.ForScrapeKind(string(kind))
+		if kind == KindMovie || kind == KindSeries {
+			countriesRaw := w.ProductionCountries.String
+			if cv, ok := val("production_countries"); ok {
+				countriesRaw = jsonString(cv)
+			}
+			actorCategory = personcat.FromProductionCountriesJSON(countriesRaw)
+		}
 		for i, a := range actors {
 			name := strings.TrimSpace(a.Name)
 			if name == "" {
 				continue
 			}
-			pid, err := s.ensurePerson(ctx, name, a.Gender, kind)
+			pid, err := s.ensurePerson(ctx, name, a.Gender, kind, actorCategory)
 			if err != nil {
 				return err
 			}
@@ -831,13 +841,15 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 	// poster
 	if v, ok := val("cover"); ok {
 		url := v.(string)
-		if path, err := s.downloadCover(ctx, w.ID, url); err != nil {
+		if path, width, height, err := s.downloadCover(ctx, w.ID, url); err != nil {
 			slog.Warn("scrape cover download failed", "work", w.ID, "err", err)
 		} else {
 			_ = s.Q.DeleteWorkPosters(ctx, sql.NullInt64{Int64: w.ID, Valid: true})
 			if _, err := s.Q.InsertImage(ctx, model.InsertImageParams{
 				Kind: "poster", WorkID: sql.NullInt64{Int64: w.ID, Valid: true},
-				Path: path, SourceUrl: nsStr(url), Source: nsStr(sel.owners["cover"]),
+				Path: path, Width: sql.NullInt64{Int64: int64(width), Valid: width > 0},
+				Height:    sql.NullInt64{Int64: int64(height), Valid: height > 0},
+				SourceUrl: nsStr(url), Source: nsStr(sel.owners["cover"]),
 				CreatedAt: s.nowStr(),
 			}); err != nil {
 				return err
@@ -847,10 +859,15 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 	return nil
 }
 
-func (s *Service) ensurePerson(ctx context.Context, name, gender string, kind Kind) (int64, error) {
+func (s *Service) ensurePerson(ctx context.Context, name, gender string, kind Kind, category string) (int64, error) {
 	nn := normalizeName(name)
 	row, err := s.Q.GetPersonByNormalizedName(ctx, nn)
 	if err == nil {
+		if row.Category == "" && category != "" {
+			_ = s.Q.SetPersonCategory(ctx, model.SetPersonCategoryParams{
+				Category: category, UpdatedAt: s.nowStr(), ID: row.ID,
+			})
+		}
 		return row.ID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -861,7 +878,7 @@ func (s *Service) ensurePerson(ctx context.Context, name, gender string, kind Ki
 		pk = "jav_performer"
 	}
 	res, err := s.Q.CreatePerson(ctx, model.CreatePersonParams{
-		Name: name, NormalizedName: nn, Kind: pk,
+		Name: name, NormalizedName: nn, Kind: pk, Category: category,
 		Gender: nsStr(gender), UpdatedAt: s.nowStr(), CreatedAt: s.nowStr(),
 	})
 	if err != nil {
@@ -890,31 +907,32 @@ func (s *Service) ensureTag(ctx context.Context, name, source string) (int64, er
 }
 
 // downloadCover saves the poster under <dataDir>/images/work_<id>/poster.<ext>
-// and returns the path relative to dataDir.
-func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (string, error) {
+// and returns the path relative to dataDir together with intrinsic dimensions.
+func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (string, int, int, error) {
 	if s.DataDir == "" || url == "" {
-		return "", errors.New("no data dir or url")
+		return "", 0, 0, errors.New("no data dir or url")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	req.Header.Set("User-Agent", browserUA)
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("cover HTTP %d", resp.StatusCode)
+		return "", 0, 0, fmt.Errorf("cover HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	if len(data) == 0 {
-		return "", errors.New("empty cover")
+		return "", 0, 0, errors.New("empty cover")
 	}
+	width, height, _ := imageinfo.Dimensions(data)
 	ext := ".jpg"
 	if ct := resp.Header.Get("Content-Type"); strings.Contains(ct, "png") {
 		ext = ".png"
@@ -924,12 +942,12 @@ func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (
 	rel := filepath.Join("images", fmt.Sprintf("work_%d", workID), "poster"+ext)
 	full := filepath.Join(s.DataDir, rel)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	if err := os.WriteFile(full, data, 0o644); err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
-	return rel, nil
+	return rel, width, height, nil
 }
 
 func jsonString(v any) string {

@@ -10,6 +10,41 @@ import (
 	"database/sql"
 )
 
+const countPersonsByCategory = `-- name: CountPersonsByCategory :many
+SELECT category, COUNT(*) AS count
+FROM person
+WHERE merged_into IS NULL
+GROUP BY category
+`
+
+type CountPersonsByCategoryRow struct {
+	Category string `json:"category"`
+	Count    int64  `json:"count"`
+}
+
+func (q *Queries) CountPersonsByCategory(ctx context.Context) ([]CountPersonsByCategoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, countPersonsByCategory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountPersonsByCategoryRow{}
+	for rows.Next() {
+		var i CountPersonsByCategoryRow
+		if err := rows.Scan(&i.Category, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteConflictingAliases = `-- name: DeleteConflictingAliases :exec
 DELETE FROM person_alias WHERE person_alias.person_id = ? AND normalized_alias IN (SELECT pa.normalized_alias FROM person_alias pa WHERE pa.person_id = ?)
 `
@@ -43,14 +78,15 @@ func (q *Queries) DeleteWorkPersonsByPerson(ctx context.Context, personID int64)
 }
 
 const getPersonByID = `-- name: GetPersonByID :one
-SELECT id, name, kind, image_id FROM person WHERE id = ? AND merged_into IS NULL
+SELECT id, name, kind, category, image_id FROM person WHERE id = ? AND merged_into IS NULL
 `
 
 type GetPersonByIDRow struct {
-	ID      int64         `json:"id"`
-	Name    string        `json:"name"`
-	Kind    string        `json:"kind"`
-	ImageID sql.NullInt64 `json:"image_id"`
+	ID       int64         `json:"id"`
+	Name     string        `json:"name"`
+	Kind     string        `json:"kind"`
+	Category string        `json:"category"`
+	ImageID  sql.NullInt64 `json:"image_id"`
 }
 
 func (q *Queries) GetPersonByID(ctx context.Context, id int64) (GetPersonByIDRow, error) {
@@ -60,13 +96,14 @@ func (q *Queries) GetPersonByID(ctx context.Context, id int64) (GetPersonByIDRow
 		&i.ID,
 		&i.Name,
 		&i.Kind,
+		&i.Category,
 		&i.ImageID,
 	)
 	return i, err
 }
 
 const getPersonRaw = `-- name: GetPersonRaw :one
-SELECT id, name, normalized_name, kind, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ?
+SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ?
 `
 
 func (q *Queries) GetPersonRaw(ctx context.Context, id int64) (Person, error) {
@@ -77,6 +114,7 @@ func (q *Queries) GetPersonRaw(ctx context.Context, id int64) (Person, error) {
 		&i.Name,
 		&i.NormalizedName,
 		&i.Kind,
+		&i.Category,
 		&i.TmdbID,
 		&i.Gender,
 		&i.Birthday,
@@ -118,13 +156,15 @@ func (q *Queries) GetTagByID(ctx context.Context, id int64) (GetTagByIDRow, erro
 }
 
 const insertPersonAvatar = `-- name: InsertPersonAvatar :execresult
-INSERT INTO image (kind, person_id, path, source_url, source, created_at)
-VALUES ('avatar', ?, ?, ?, ?, ?)
+INSERT INTO image (kind, person_id, path, width, height, source_url, source, created_at)
+VALUES ('avatar', ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertPersonAvatarParams struct {
 	PersonID  sql.NullInt64  `json:"person_id"`
 	Path      string         `json:"path"`
+	Width     sql.NullInt64  `json:"width"`
+	Height    sql.NullInt64  `json:"height"`
 	SourceUrl sql.NullString `json:"source_url"`
 	Source    sql.NullString `json:"source"`
 	CreatedAt string         `json:"created_at"`
@@ -134,6 +174,8 @@ func (q *Queries) InsertPersonAvatar(ctx context.Context, arg InsertPersonAvatar
 	return q.db.ExecContext(ctx, insertPersonAvatar,
 		arg.PersonID,
 		arg.Path,
+		arg.Width,
+		arg.Height,
 		arg.SourceUrl,
 		arg.Source,
 		arg.CreatedAt,
@@ -141,7 +183,7 @@ func (q *Queries) InsertPersonAvatar(ctx context.Context, arg InsertPersonAvatar
 }
 
 const listActivePersonsRaw = `-- name: ListActivePersonsRaw :many
-SELECT id, name, normalized_name, kind, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE merged_into IS NULL ORDER BY id
+SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE merged_into IS NULL ORDER BY id
 `
 
 func (q *Queries) ListActivePersonsRaw(ctx context.Context) ([]Person, error) {
@@ -158,6 +200,7 @@ func (q *Queries) ListActivePersonsRaw(ctx context.Context) ([]Person, error) {
 			&i.Name,
 			&i.NormalizedName,
 			&i.Kind,
+			&i.Category,
 			&i.TmdbID,
 			&i.Gender,
 			&i.Birthday,
@@ -266,6 +309,84 @@ func (q *Queries) ListAllPersonAliases(ctx context.Context) ([]PersonAlias, erro
 	return items, nil
 }
 
+const listAllPersonWorkContexts = `-- name: ListAllPersonWorkContexts :many
+SELECT wp.person_id, w.kind AS work_kind, COALESCE(w.production_countries, '') AS production_countries,
+       COALESCE(w.release_family, '') AS release_family, COALESCE(l.kind, '') AS library_kind
+FROM work_person wp
+JOIN work w ON w.id = wp.work_id
+LEFT JOIN media_file mf ON mf.work_id = w.id AND mf.valid = 1
+LEFT JOIN library l ON l.id = mf.library_id
+`
+
+type ListAllPersonWorkContextsRow struct {
+	PersonID            int64  `json:"person_id"`
+	WorkKind            string `json:"work_kind"`
+	ProductionCountries string `json:"production_countries"`
+	ReleaseFamily       string `json:"release_family"`
+	LibraryKind         string `json:"library_kind"`
+}
+
+func (q *Queries) ListAllPersonWorkContexts(ctx context.Context) ([]ListAllPersonWorkContextsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllPersonWorkContexts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllPersonWorkContextsRow{}
+	for rows.Next() {
+		var i ListAllPersonWorkContextsRow
+		if err := rows.Scan(
+			&i.PersonID,
+			&i.WorkKind,
+			&i.ProductionCountries,
+			&i.ReleaseFamily,
+			&i.LibraryKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listImagesMissingDimensions = `-- name: ListImagesMissingDimensions :many
+SELECT id, path FROM image WHERE width IS NULL OR width <= 0 OR height IS NULL OR height <= 0 ORDER BY id
+`
+
+type ListImagesMissingDimensionsRow struct {
+	ID   int64  `json:"id"`
+	Path string `json:"path"`
+}
+
+func (q *Queries) ListImagesMissingDimensions(ctx context.Context) ([]ListImagesMissingDimensionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listImagesMissingDimensions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListImagesMissingDimensionsRow{}
+	for rows.Next() {
+		var i ListImagesMissingDimensionsRow
+		if err := rows.Scan(&i.ID, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMediaStreamsByFile = `-- name: ListMediaStreamsByFile :many
 SELECT id, media_file_id, "index", kind, codec, language, title, channels, is_default, forced, external_path FROM media_stream WHERE media_file_id = ? ORDER BY "index"
 `
@@ -306,7 +427,7 @@ func (q *Queries) ListMediaStreamsByFile(ctx context.Context, mediaFileID int64)
 }
 
 const listPersonsWithCounts = `-- name: ListPersonsWithCounts :many
-SELECT p.id, p.name, p.kind, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
 FROM person p
 LEFT JOIN work_person wp ON wp.person_id = p.id
 WHERE p.merged_into IS NULL
@@ -319,6 +440,7 @@ type ListPersonsWithCountsRow struct {
 	ID        int64         `json:"id"`
 	Name      string        `json:"name"`
 	Kind      string        `json:"kind"`
+	Category  string        `json:"category"`
 	ImageID   sql.NullInt64 `json:"image_id"`
 	WorkCount int64         `json:"work_count"`
 }
@@ -336,6 +458,7 @@ func (q *Queries) ListPersonsWithCounts(ctx context.Context, limit int64) ([]Lis
 			&i.ID,
 			&i.Name,
 			&i.Kind,
+			&i.Category,
 			&i.ImageID,
 			&i.WorkCount,
 		); err != nil {
@@ -496,6 +619,21 @@ func (q *Queries) MovePersonImages(ctx context.Context, arg MovePersonImagesPara
 	return err
 }
 
+const setImageDimensions = `-- name: SetImageDimensions :exec
+UPDATE image SET width = ?, height = ? WHERE id = ?
+`
+
+type SetImageDimensionsParams struct {
+	Width  sql.NullInt64 `json:"width"`
+	Height sql.NullInt64 `json:"height"`
+	ID     int64         `json:"id"`
+}
+
+func (q *Queries) SetImageDimensions(ctx context.Context, arg SetImageDimensionsParams) error {
+	_, err := q.db.ExecContext(ctx, setImageDimensions, arg.Width, arg.Height, arg.ID)
+	return err
+}
+
 const setImageMidPath = `-- name: SetImageMidPath :exec
 UPDATE image SET mid_path = ? WHERE id = ?
 `
@@ -524,6 +662,21 @@ func (q *Queries) SetImageThumbPath(ctx context.Context, arg SetImageThumbPathPa
 	return err
 }
 
+const setPersonCategory = `-- name: SetPersonCategory :exec
+UPDATE person SET category = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPersonCategoryParams struct {
+	Category  string `json:"category"`
+	UpdatedAt string `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) SetPersonCategory(ctx context.Context, arg SetPersonCategoryParams) error {
+	_, err := q.db.ExecContext(ctx, setPersonCategory, arg.Category, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const setPersonImage = `-- name: SetPersonImage :exec
 UPDATE person SET image_id = ?, updated_at = ? WHERE id = ?
 `
@@ -539,6 +692,27 @@ func (q *Queries) SetPersonImage(ctx context.Context, arg SetPersonImageParams) 
 	return err
 }
 
+const setPersonImageOverride = `-- name: SetPersonImageOverride :exec
+UPDATE person SET image_id = ?, image_override_id = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPersonImageOverrideParams struct {
+	ImageID         sql.NullInt64 `json:"image_id"`
+	ImageOverrideID sql.NullInt64 `json:"image_override_id"`
+	UpdatedAt       string        `json:"updated_at"`
+	ID              int64         `json:"id"`
+}
+
+func (q *Queries) SetPersonImageOverride(ctx context.Context, arg SetPersonImageOverrideParams) error {
+	_, err := q.db.ExecContext(ctx, setPersonImageOverride,
+		arg.ImageID,
+		arg.ImageOverrideID,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const setPersonMergedInto = `-- name: SetPersonMergedInto :exec
 UPDATE person SET merged_into = ?, updated_at = ? WHERE id = ?
 `
@@ -551,6 +725,21 @@ type SetPersonMergedIntoParams struct {
 
 func (q *Queries) SetPersonMergedInto(ctx context.Context, arg SetPersonMergedIntoParams) error {
 	_, err := q.db.ExecContext(ctx, setPersonMergedInto, arg.MergedInto, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setPersonOwners = `-- name: SetPersonOwners :exec
+UPDATE person SET field_owners = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPersonOwnersParams struct {
+	FieldOwners string `json:"field_owners"`
+	UpdatedAt   string `json:"updated_at"`
+	ID          int64  `json:"id"`
+}
+
+func (q *Queries) SetPersonOwners(ctx context.Context, arg SetPersonOwnersParams) error {
+	_, err := q.db.ExecContext(ctx, setPersonOwners, arg.FieldOwners, arg.UpdatedAt, arg.ID)
 	return err
 }
 

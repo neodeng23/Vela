@@ -1,0 +1,13 @@
+analyzer:
+  errors:
+    unused_import: warning
+    dead_code: warning
+  exclude:
+    - build/**
+    - windows/**
+
+linter:
+  rules:
+    - avoid_print
+    - prefer_const_constructors
+    - prefer_final_fields

@@ -3,3 +3,11 @@
 node_modules/
 
 *.tsbuildinfo
+
+# Flutter desktop
+desktop/.dart_tool/
+desktop/build/
+desktop/.flutter-plugins
+desktop/.flutter-plugins-dependencies
+desktop/windows/flutter/ephemeral/
+desktop/*.iml

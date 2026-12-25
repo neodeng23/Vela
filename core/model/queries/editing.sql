@@ -36,3 +36,64 @@ UPDATE media_file SET projection = ? WHERE id = ?;
 
 -- name: SetImageThumbPath :exec
 UPDATE image SET thumb_path = ? WHERE id = ?;
+
+-- name: UpdatePlayTracks :exec
+INSERT INTO play_progress (work_id, position_sec, duration_sec, finished, audio_stream_index, subtitle_stream_index, updated_at)
+VALUES (?, 0, 0, 0, ?, ?, ?)
+ON CONFLICT(work_id) DO UPDATE SET
+  audio_stream_index = excluded.audio_stream_index,
+  subtitle_stream_index = excluded.subtitle_stream_index,
+  updated_at = excluded.updated_at;
+
+-- name: ListSubtitleFilesByWork :many
+SELECT * FROM media_file WHERE work_id = ? AND file_kind = 'subtitle' AND valid = 1 ORDER BY file_name;
+
+-- name: SetImageMidPath :exec
+UPDATE image SET mid_path = ? WHERE id = ?;
+
+-- name: ListAllImages :many
+SELECT * FROM image ORDER BY id;
+
+-- name: DeleteImageByID :exec
+DELETE FROM image WHERE id = ?;
+
+-- name: ListActivePersonsRaw :many
+SELECT * FROM person WHERE merged_into IS NULL ORDER BY id;
+
+-- name: ListAllPersonAliases :many
+SELECT * FROM person_alias ORDER BY person_id, id;
+
+-- name: UpdatePersonProfile :exec
+UPDATE person SET
+  kana = ?, romaji = ?, gender = ?, birthday = ?, height_cm = ?, bust_cm = ?, waist_cm = ?,
+  hips_cm = ?, cup = ?, birthplace = ?, blood_type = ?, debut_year = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: SetPersonMergedInto :exec
+UPDATE person SET merged_into = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteConflictingAliases :exec
+DELETE FROM person_alias WHERE person_alias.person_id = ? AND normalized_alias IN (SELECT pa.normalized_alias FROM person_alias pa WHERE pa.person_id = ?);
+
+-- name: MovePersonAliases :exec
+UPDATE person_alias SET person_id = ?, source = ? WHERE person_id = ?;
+
+-- name: MergeWorkPersonRows :exec
+INSERT OR IGNORE INTO work_person (work_id, person_id, role, character_name, order_index)
+SELECT wp.work_id, ?, wp.role, wp.character_name, wp.order_index FROM work_person wp WHERE wp.person_id = ?;
+
+-- name: DeleteWorkPersonsByPerson :exec
+DELETE FROM work_person WHERE person_id = ?;
+
+-- name: MovePersonImages :exec
+UPDATE image SET person_id = ? WHERE person_id = ?;
+
+-- name: SetPersonImage :exec
+UPDATE person SET image_id = ?, updated_at = ? WHERE id = ?;
+
+-- name: GetPersonRaw :one
+SELECT * FROM person WHERE id = ?;
+
+-- name: InsertPersonAvatar :execresult
+INSERT INTO image (kind, person_id, path, source_url, source, created_at)
+VALUES ('avatar', ?, ?, ?, ?, ?);

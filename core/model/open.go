@@ -27,6 +27,10 @@ func Open(path string) (*sql.DB, *Queries, error) {
 		db.Close()
 		return nil, nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	return db, New(db), nil
 }
 
@@ -42,4 +46,41 @@ func (q *Queries) DB() *sql.DB {
 		return db
 	}
 	return nil
+}
+
+// migrate applies the additive column migrations that CREATE TABLE IF NOT
+// EXISTS cannot add to an existing database.
+func migrate(db *sql.DB) error {
+	if err := ensureColumn(db, "image", "mid_path", "TEXT"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl)
+	return err
 }

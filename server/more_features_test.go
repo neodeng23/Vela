@@ -1,0 +1,518 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scrape"
+)
+
+type serverPreviewFakeSource struct{}
+
+func (f *serverPreviewFakeSource) Name() string          { return "javdb" }
+func (f *serverPreviewFakeSource) Policy() scrape.Policy { return scrape.Policy{MaxRequests: 4} }
+func (f *serverPreviewFakeSource) Search(context.Context, scrape.Query) ([]scrape.Candidate, error) {
+	return []scrape.Candidate{{Source: "javdb", ID: "P1", Title: "cand"}}, nil
+}
+func (f *serverPreviewFakeSource) Fetch(context.Context, scrape.Candidate) (*scrape.Draft, error) {
+	return &scrape.Draft{Source: "javdb", Title: "Preview Title"}, nil
+}
+
+func herrDo(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func mustInsert(t *testing.T, db *sql.DB, query string, args ...any) int64 {
+	t.Helper()
+	res, err := db.Exec(query, args...)
+	if err != nil {
+		t.Fatalf("insert failed: %v\n%s", err, query)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+func TestLibraryPatchAndScheduler(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	root := t.TempDir()
+	now := "2026-12-25T00:00:00Z"
+	res, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('Local','movie','local',?,?)`, root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := res.LastInsertId()
+	h := s.routes()
+
+	rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10),
+		`{"scan_settings":{"scan_interval_minutes":15,"watch":true}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `scan_interval_minutes`) {
+		t.Fatalf("patch library = %d %s", rec.Code, rec.Body.String())
+	}
+	var cfg string
+	_ = db.QueryRow(`SELECT scan_settings FROM library WHERE id=?`, libID).Scan(&cfg)
+	if !strings.Contains(cfg, `"watch":true`) {
+		t.Fatalf("scan_settings = %s", cfg)
+	}
+	if rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10), `{"scan_settings":{"scan_interval_minutes":-1}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative interval = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10), `{"scan_settings":[1,2]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("array scan_settings = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPatch, "/api/libraries/99999", `{"visibility":"all"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing library = %d", rec.Code)
+	}
+
+	// localDirSignature changes when a file changes.
+	sig1, err := localDirSignature(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sig2, _ := localDirSignature(root)
+	if sig1 == sig2 {
+		t.Fatal("localDirSignature did not change after adding a file")
+	}
+
+	waitJobs := func(n int) []string {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			rows, err := db.Query(`SELECT status FROM job WHERE library_id=? AND type='scan' ORDER BY id`, libID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sts []string
+			for rows.Next() {
+				var st string
+				_ = rows.Scan(&st)
+				sts = append(sts, st)
+			}
+			rows.Close()
+			if len(sts) >= n {
+				done := true
+				for _, st := range sts {
+					if st == "running" {
+						done = false
+					}
+				}
+				if done {
+					return sts
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %d jobs (have %v)", n, sts)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	st := newSchedulerState()
+	nowT := time.Now()
+	s.schedulerTick(t.Context(), st, nowT)
+	waitJobs(1)
+	if st.watchSig[libID] == 0 {
+		t.Fatal("watch signature not stored")
+	}
+	// Add another file, tick again: watch triggers a second scan.
+	if err := os.WriteFile(filepath.Join(root, "b.mp4"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.schedulerTick(t.Context(), st, nowT.Add(10*time.Second))
+	waitJobs(2)
+	// Interval hasn't elapsed: no third job.
+	s.schedulerTick(t.Context(), st, nowT.Add(11*time.Second))
+	time.Sleep(100 * time.Millisecond)
+	var count int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM job WHERE library_id=? AND type='scan'`, libID).Scan(&count)
+	if count != 2 {
+		t.Fatalf("scan jobs = %d, want 2", count)
+	}
+}
+
+func TestPlayTracksRemembered(t *testing.T) {
+	s, db := newTestServer(t)
+	now := model.Now()
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','Film',?,?)`, now, now)
+	h := s.routes()
+	rec := doRequest(h, http.MethodPut, "/api/progress/"+strconv.FormatInt(workID, 10)+"/tracks", `{"audio_stream_index":1,"subtitle_stream_index":2}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put tracks = %d %s", rec.Code, rec.Body.String())
+	}
+	// plain progress save must not clear remembered tracks
+	if rec := doRequest(h, http.MethodPut, "/api/progress/"+strconv.FormatInt(workID, 10), `{"position_sec":42,"duration_sec":100}`); rec.Code != http.StatusOK {
+		t.Fatalf("put progress = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/works/"+strconv.FormatInt(workID, 10), "")
+	if !strings.Contains(rec.Body.String(), `"audio_stream_index":1`) || !strings.Contains(rec.Body.String(), `"subtitle_stream_index":2`) {
+		t.Fatalf("detail progress = %.500s", rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodPut, "/api/progress/"+strconv.FormatInt(workID, 10)+"/tracks", `{"audio_stream_index":64}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad track index = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodPut, "/api/progress/99999/tracks", `{}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing work tracks = %d", rec.Code)
+	}
+}
+
+func TestBatchWorksLocalMoveAndDelete(t *testing.T) {
+	s, db := newTestServer(t)
+	rootA, rootB := t.TempDir(), t.TempDir()
+	now := model.Now()
+	libA := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('A','movie','local',?,?)`, rootA, now)
+	libB := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('B','movie','local',?,?)`, rootB, now)
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	if err := os.WriteFile(filepath.Join(rootA, "m.mp4"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at)
+	                      VALUES (?, ?, 'video', 4, 'm.mp4', 'm.mp4', 'matched', 1, ?)`, libA, workID, now)
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"move","work_ids":[`+strconv.FormatInt(workID, 10)+`],"target_library_id":`+strconv.FormatInt(libB, 10)+`}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) || !strings.Contains(rec.Body.String(), `"failed":0`) {
+		t.Fatalf("batch move = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(rootB, "m.mp4")); err != nil {
+		t.Fatalf("moved file missing: %v", err)
+	}
+	var libNow int64
+	_ = db.QueryRow(`SELECT library_id FROM media_file WHERE id=?`, fileID).Scan(&libNow)
+	if libNow != libB {
+		t.Fatalf("library_id = %d, want %d", libNow, libB)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"delete","work_ids":[`+strconv.FormatInt(workID, 10)+`]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"failed":0`) {
+		t.Fatalf("batch delete = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(rootB, "m.mp4")); !os.IsNotExist(err) {
+		t.Fatal("deleted file still exists")
+	}
+	var valid int
+	_ = db.QueryRow(`SELECT valid FROM media_file WHERE id=?`, fileID).Scan(&valid)
+	if valid != 0 {
+		t.Fatalf("valid = %d", valid)
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"explode","work_ids":[1]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad action = %d", rec.Code)
+	}
+}
+
+func TestThumbsLayoutAndCache(t *testing.T) {
+	l := computeThumbsLayout(60)
+	if l.Count != 6 || l.Cols != 6 || l.Rows != 1 || l.Width != 960 || l.Height != 90 {
+		t.Fatalf("layout 60s = %+v", l)
+	}
+	l = computeThumbsLayout(7200)
+	if l.Count != 720 || l.Cols != 12 || l.Rows != 60 || l.Width != 1920 || l.Height != 5400 {
+		t.Fatalf("layout 7200s = %+v", l)
+	}
+	if l0 := computeThumbsLayout(0); l0.Count != 1 || l0.Cols != 1 {
+		t.Fatalf("layout 0s = %+v", l0)
+	}
+
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	root := t.TempDir()
+	now := model.Now()
+	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','movie','local',?,?)`, root, now)
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	fileID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, duration_sec, created_at)
+	                      VALUES (?, ?, 'video', 123, 'a.mp4', 'a.mp4', 'matched', 1, 60, ?)`, libID, workID, now)
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"count":6`) || !strings.Contains(rec.Body.String(), `"ready":false`) {
+		t.Fatalf("thumbs meta = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs.jpg", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("thumbs before ready = %d", rec.Code)
+	}
+	f, _ := s.q.GetMediaFile(t.Context(), fileID)
+	cachePath := s.thumbsPath(f, computeThumbsLayout(60))
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte("FAKEJPEG"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs.jpg", "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "FAKEJPEG" || rec.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("thumbs jpg = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs", "")
+	if !strings.Contains(rec.Body.String(), `"ready":true`) {
+		t.Fatalf("thumbs meta ready = %s", rec.Body.String())
+	}
+}
+
+func TestImageMidAndCleanup(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(s.dataDir, "images"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := model.Now()
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	img := image.NewRGBA(image.Rect(0, 0, 640, 480))
+	for y := 0; y < 480; y++ {
+		for x := 0; x < 640; x++ {
+			img.Set(x, y, color.RGBA{R: 10, G: 100, B: 200, A: 255})
+		}
+	}
+	f, _ := os.Create(filepath.Join(s.dataDir, "images", "p.jpg"))
+	_ = jpeg.Encode(f, img, &jpeg.Options{Quality: 85})
+	f.Close()
+	imgID := mustInsert(t, db, `INSERT INTO image (kind, work_id, path, created_at) VALUES ('poster', ?, 'images/p.jpg', ?)`, workID, now)
+	// An orphan row whose work does not exist + a stray file on disk.
+	orphanID := mustInsert(t, db, `INSERT INTO image (kind, path, created_at) VALUES ('poster', 'images/orphan.jpg', ?)`, now)
+	_ = os.WriteFile(filepath.Join(s.dataDir, "images", "orphan.jpg"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(s.dataDir, "images", "stray.jpg"), []byte("y"), 0o644)
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/image/"+strconv.FormatInt(imgID, 10)+"?w=800", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/jpeg" || rec.Body.Len() == 0 {
+		t.Fatalf("mid image = %d %s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	var midPath sql.NullString
+	_ = db.QueryRow(`SELECT mid_path FROM image WHERE id=?`, imgID).Scan(&midPath)
+	if !midPath.Valid || midPath.String != "images/mid/"+strconv.FormatInt(imgID, 10)+".jpg" {
+		t.Fatalf("mid_path = %+v", midPath)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/images/cleanup", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"removed_rows":1`) || !strings.Contains(rec.Body.String(), `"kept":1`) {
+		t.Fatalf("cleanup = %d %s", rec.Code, rec.Body.String())
+	}
+	var orphanCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM image WHERE id=?`, orphanID).Scan(&orphanCount)
+	if orphanCount != 0 {
+		t.Fatal("orphan image row not removed")
+	}
+	for _, name := range []string{"orphan.jpg", "stray.jpg"} {
+		if _, err := os.Stat(filepath.Join(s.dataDir, "images", name)); !os.IsNotExist(err) {
+			t.Fatalf("orphan file %s not removed", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(s.dataDir, "images", "p.jpg")); err != nil {
+		t.Fatalf("referenced image removed: %v", err)
+	}
+}
+
+func TestPersonCandidatesGfriendsMergeAnd115Subtitles(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	p1 := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, birthday, updated_at, created_at) VALUES ('小泽玛利亚','p1','jav_performer','1984-01-01',?,?)`, now, now)
+	p2 := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, birthday, updated_at, created_at) VALUES ('小泽玛利亞','p2','jav_performer','1984-01-01',?,?)`, now, now)
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	if _, err := db.Exec(`INSERT INTO work_person (work_id, person_id, role) VALUES (?, ?, 'actress')`, workID, p2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO person_alias (person_id, alias, normalized_alias, source) VALUES (?, '小泽玛利亚', 'alias-shared', 'gfriends')`, p2); err != nil {
+		t.Fatal(err)
+	}
+	gfPath := filepath.Join(s.dataDir, "gf.json")
+	if err := os.WriteFile(gfPath, []byte(`{"Content":{"0-Hand-Storage":{"小泽玛利亚.jpg":"AI-Fix-小泽玛利亚.jpg?t=1"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.q.SetSetting(t.Context(), model.SetSettingParams{Key: "gfriends.index_path", Value: gfPath, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/persons/"+strconv.FormatInt(p1, 10)+"/merge-candidates", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"gfriends_alias"`) || !strings.Contains(rec.Body.String(), `"similar_name"`) || !strings.Contains(rec.Body.String(), `"same_birthday"`) {
+		t.Fatalf("merge candidates = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, "/api/persons/"+strconv.FormatInt(p1, 10)+"/gfriends", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"display":"小泽玛利亚.jpg"`) {
+		t.Fatalf("gfriends search = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/gfriends", `{"category":"nope","file":"x.jpg"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad gfriends import = %d", rec.Code)
+	}
+	// Successful import against a local test server standing in for GitHub raw.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("FAKEJPEGDATA"))
+	}))
+	defer ts.Close()
+	oldBase := gfriendsRawBase
+	gfriendsRawBase = ts.URL + "/Content/"
+	rec = doRequest(h, http.MethodPost, "/api/persons/"+strconv.FormatInt(p1, 10)+"/gfriends", `{"category":"0-Hand-Storage","file":"AI-Fix-小泽玛利亚.jpg"}`)
+	gfriendsRawBase = oldBase
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("gfriends import = %d %s", rec.Code, rec.Body.String())
+	}
+	var imgID int64
+	_ = db.QueryRow(`SELECT image_id FROM person WHERE id=?`, p1).Scan(&imgID)
+	if imgID == 0 {
+		t.Fatal("person image_id not set after gfriends import")
+	}
+	var imgPath string
+	_ = db.QueryRow(`SELECT path FROM image WHERE id=?`, imgID).Scan(&imgPath)
+	if !strings.HasPrefix(imgPath, "images/people/") {
+		t.Fatalf("imported avatar path = %q", imgPath)
+	}
+	if _, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(imgPath))); err != nil {
+		t.Fatalf("avatar file missing: %v", err)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/persons/merge", `{"source_id":`+strconv.FormatInt(p2, 10)+`,"target_id":`+strconv.FormatInt(p1, 10)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("merge = %d %s", rec.Code, rec.Body.String())
+	}
+	var mergedInto sql.NullInt64
+	_ = db.QueryRow(`SELECT merged_into FROM person WHERE id=?`, p2).Scan(&mergedInto)
+	if !mergedInto.Valid || mergedInto.Int64 != p1 {
+		t.Fatalf("merged_into = %+v", mergedInto)
+	}
+	var wpPerson int64
+	_ = db.QueryRow(`SELECT person_id FROM work_person WHERE work_id=?`, workID).Scan(&wpPerson)
+	if wpPerson != p1 {
+		t.Fatalf("work_person moved to %d, want %d", wpPerson, p1)
+	}
+	var aliasPerson int64
+	_ = db.QueryRow(`SELECT person_id FROM person_alias WHERE normalized_alias='alias-shared'`).Scan(&aliasPerson)
+	if aliasPerson != p1 {
+		t.Fatalf("alias person = %d, want %d", aliasPerson, p1)
+	}
+	if rec := doRequest(h, http.MethodPost, "/api/persons/merge", `{"source_id":`+strconv.FormatInt(p2, 10)+`,"target_id":`+strconv.FormatInt(p1, 10)+`}`); rec.Code != http.StatusConflict {
+		t.Fatalf("double merge = %d", rec.Code)
+	}
+
+	// 115 sidecar subtitle listing (no network needed).
+	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','rootcid',?)`, now)
+	w2 := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','T','ABC-123',?,?)`, now, now)
+	videoID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, cid, size_bytes, relative_path, file_name, match_status, valid, created_at)
+	                      VALUES (?, ?, 'video', 'vcid', 1000, 'ABC-123.mp4', 'ABC-123.mp4', 'matched', 1, ?)`, libID, w2, now)
+	subID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, cid, size_bytes, relative_path, file_name, match_status, valid, created_at)
+	                    VALUES (?, ?, 'subtitle', 'scid', 100, 'ABC-123.chs.srt', 'ABC-123.chs.srt', 'matched', 1, ?)`, libID, w2, now)
+	if _, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, cid, size_bytes, relative_path, file_name, match_status, valid, created_at)
+	                    VALUES (?, ?, 'subtitle', 's2', 100, 'ABC-123.sup', 'ABC-123.sup', 'matched', 1, ?)`, libID, w2, now); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(videoID, 10)+"/tracks", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("115 tracks = %d %s", rec.Code, rec.Body.String())
+	}
+	var tr tracksJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+		t.Fatal(err)
+	}
+	foundSrt, foundSup := false, false
+	for _, st := range tr.Subtitles {
+		if st.Key == "s115-"+strconv.FormatInt(subID, 10) && st.Convertible && st.URL != "" {
+			foundSrt = true
+		}
+		if st.FileName == "ABC-123.sup" && !st.Convertible {
+			foundSup = true
+		}
+	}
+	if !foundSrt || !foundSup {
+		t.Fatalf("115 sidecars not listed correctly: %+v", tr.Subtitles)
+	}
+}
+
+func TestScrapePreviewEndpoints(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('jav','Old',?,?)`, now, now)
+	svc := s.scrapeService()
+	svc.SetSource(&serverPreviewFakeSource{})
+	h := s.routes()
+	body := bytes.NewBufferString(`{}`)
+	req, _ := http.NewRequest(http.MethodPost, "/api/works/"+strconv.FormatInt(workID, 10)+"/scrape/preview", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := herrDo(h, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview http = %d %s", rec.Code, rec.Body.String())
+	}
+	var pv struct {
+		Token  string `json:"token"`
+		Status string `json:"status"`
+		Fields []struct {
+			Key      string `json:"key"`
+			Proposed any    `json:"proposed"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pv); err != nil {
+		t.Fatal(err)
+	}
+	if pv.Status != "ok" || pv.Token == "" || len(pv.Fields) == 0 {
+		t.Fatalf("preview response = %s", rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodPost, "/api/works/"+strconv.FormatInt(workID, 10)+"/scrape/apply", `{"token":"`+pv.Token+`","fields":["title"]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Fatalf("apply http = %d %s", rec.Code, rec.Body.String())
+	}
+	var title string
+	_ = db.QueryRow(`SELECT title FROM work WHERE id=?`, workID).Scan(&title)
+	if title != "Preview Title" {
+		t.Fatalf("title = %q", title)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/works/"+strconv.FormatInt(workID, 10)+"/scrape/apply", `{"token":"`+pv.Token+`","fields":["title"]}`)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("reused token = %d", rec.Code)
+	}
+}
+
+func TestThumbsActualGeneration(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	root := t.TempDir()
+	media := filepath.Join(root, "clip.mp4")
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "color=c=blue:s=320x180:d=3:r=5",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", media)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg fixture failed: %v: %s", err, out)
+	}
+	now := model.Now()
+	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','movie','local',?,?)`, root, now)
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	fileID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, duration_sec, created_at)
+	                            VALUES (?, ?, 'video', 1000, 'clip.mp4', 'clip.mp4', 'matched', 1, 3, ?)`, libID, workID, now)
+	h := s.routes()
+	path := "/api/files/" + strconv.FormatInt(fileID, 10) + "/thumbs"
+	rec := doRequest(h, http.MethodGet, path+"?generate=1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("generate request = %d %s", rec.Code, rec.Body.String())
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		rec = doRequest(h, http.MethodGet, path, "")
+		if strings.Contains(rec.Body.String(), `"ready":true`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("thumbs never became ready: %s", rec.Body.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs.jpg", "")
+	if rec.Code != http.StatusOK || rec.Body.Len() < 100 || !bytes.HasPrefix(rec.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Fatalf("thumbs jpeg = %d len=%d", rec.Code, rec.Body.Len())
+	}
+}

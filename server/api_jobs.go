@@ -48,6 +48,42 @@ func jobToJSON(j model.Job) jobJSON {
 	return out
 }
 
+func (s *server) enqueueScan(ctx context.Context, lib model.Library) (int64, error) {
+	var full scan.C115
+	if lib.Source == "115" {
+		cli := s.current115()
+		if cli == nil {
+			return 0, errScanNo115
+		}
+		var ok bool
+		full, ok = cli.(scan.C115)
+		if !ok {
+			return 0, errScanType115
+		}
+	}
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
+	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scan", LibraryID: libID})
+	if err != nil {
+		return 0, err
+	}
+	if running > 0 {
+		return 0, errScanRunning
+	}
+	now := model.Now()
+	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
+		Type: "scan", LibraryID: libID, Status: "running", Progress: 0,
+		Detail: nsStr(`{"phase":"starting"}`), CreatedAt: now, StartedAt: nsStr(now),
+	})
+	if err != nil {
+		return 0, err
+	}
+	jobID, _ := res.LastInsertId()
+	go s.runScan(jobID, lib, full)
+	return jobID, nil
+}
+
 func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -64,49 +100,18 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	var full scan.C115
-	if lib.Source == "115" {
-		cli := s.current115()
-		if cli == nil {
-			writeError(w, http.StatusBadRequest, "115 client not configured (login first)")
-			return
-		}
-		var ok bool
-		full, ok = cli.(scan.C115)
-		if !ok {
-			writeError(w, http.StatusInternalServerError, "115 client does not support scanning")
-			return
-		}
-	}
-
-	s.scanMu.Lock()
-	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
-	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scan", LibraryID: libID})
+	jobID, err := s.enqueueScan(ctx, lib)
 	if err != nil {
-		s.scanMu.Unlock()
-		writeError(w, http.StatusInternalServerError, err.Error())
+		switch {
+		case errors.Is(err, errScanRunning):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, errScanNo115), errors.Is(err, errScanType115):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
-	if running > 0 {
-		s.scanMu.Unlock()
-		writeError(w, http.StatusConflict, "a scan is already running for this library")
-		return
-	}
-	now := model.Now()
-	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
-		Type: "scan", LibraryID: libID, Status: "running", Progress: 0,
-		Detail: nsStr(`{"phase":"starting"}`), CreatedAt: now, StartedAt: nsStr(now),
-	})
-	if err != nil {
-		s.scanMu.Unlock()
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	jobID, _ := res.LastInsertId()
-	s.scanMu.Unlock()
-
-	go s.runScan(jobID, lib, full)
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 

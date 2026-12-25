@@ -39,6 +39,85 @@ export default function AdminPage() {
   )
 }
 
+function LibraryRow({
+  l,
+  onScan,
+  onMsg,
+}: {
+  l: Library
+  onScan: (id: number) => void
+  onMsg: (m: string) => void
+}) {
+  const qc = useQueryClient()
+  const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number; watch?: boolean }
+  const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
+  const [watch, setWatch] = useState(!!cfg.watch)
+  const [saving, setSaving] = useState(false)
+  const save = async () => {
+    const n = Number(intervalMin)
+    if (!Number.isFinite(n) || n < 0) {
+      onMsg('定时扫描间隔必须是非负数字（分钟）')
+      return
+    }
+    setSaving(true)
+    try {
+      await api(`/api/libraries/${l.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          scan_settings: { ...(l.scan_settings ?? {}), scan_interval_minutes: Math.floor(n), watch },
+        }),
+      })
+      await qc.invalidateQueries({ queryKey: ['libraries'] })
+      onMsg(`已保存 ${l.name} 的扫描设置`)
+    } catch (e) {
+      onMsg('保存失败：' + (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-white/5 bg-surface px-3 py-2.5 last:border-0">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium">
+          {l.name} <span className="text-xs text-dim">#{l.id}</span>
+        </div>
+        <div className="text-xs text-muted">
+          {l.source} · {l.kind} · {l.video_count} 视频 / {l.matched_count} 匹配 / {l.unmatched_count} 未匹配
+          {l.root_path ? ` · ${l.root_path}` : l.root_cid ? ` · cid ${l.root_cid}` : ''}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label className="flex items-center gap-1 text-muted" title="每隔多少分钟自动扫描一次（0 = 关闭）">
+          定时
+          <input
+            value={intervalMin}
+            onChange={(e) => setIntervalMin(e.target.value)}
+            inputMode="numeric"
+            className="h-7 w-14 rounded border border-white/10 bg-bg px-1.5 text-right"
+          />
+          分
+        </label>
+        {l.source === 'local' ? (
+          <label className="flex items-center gap-1 text-muted" title="本地库目录变化时自动触发一次扫描">
+            <input type="checkbox" checked={watch} onChange={(e) => setWatch(e.target.checked)} className="accent-[var(--color-accent)]" />
+            目录监听
+          </label>
+        ) : null}
+        <button
+          onClick={save}
+          disabled={saving}
+          className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-muted hover:text-fg disabled:opacity-40"
+        >
+          {saving ? '保存中…' : '保存设置'}
+        </button>
+        <button onClick={() => onScan(l.id)} className="rounded-full border border-white/15 px-4 py-1.5 text-xs">
+          扫描
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function LibrariesTab() {
   const qc = useQueryClient()
   const [msg, setMsg] = useState('')
@@ -54,23 +133,13 @@ function LibrariesTab() {
   }
   return (
     <div>
+      <div className="mb-3 text-xs text-muted">
+        定时扫描按分钟轮询；本地库可开目录监听（检测到文件变化后自动增量扫描，115 库仅支持定时）。
+      </div>
       {msg ? <div className="mb-3 text-xs text-muted">{msg}</div> : null}
       <div className="overflow-hidden rounded-lg border border-white/5">
         {(libs.data?.items ?? []).map((l) => (
-          <div key={l.id} className="flex flex-wrap items-center gap-3 border-b border-white/5 bg-surface px-3 py-2.5 last:border-0">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">
-                {l.name} <span className="text-xs text-dim">#{l.id}</span>
-              </div>
-              <div className="text-xs text-muted">
-                {l.source} · {l.kind} · {l.video_count} 视频 / {l.matched_count} 匹配 / {l.unmatched_count} 未匹配
-                {l.root_path ? ` · ${l.root_path}` : l.root_cid ? ` · cid ${l.root_cid}` : ''}
-              </div>
-            </div>
-            <button onClick={() => scan(l.id)} className="rounded-full border border-white/15 px-4 py-1.5 text-xs">
-              扫描
-            </button>
-          </div>
+          <LibraryRow key={l.id} l={l} onScan={scan} onMsg={setMsg} />
         ))}
       </div>
     </div>
@@ -221,6 +290,21 @@ function ScrapeTab() {
 }
 
 function AccountTab() {
+  const [cleanMsg, setCleanMsg] = useState('')
+  const [cleaning, setCleaning] = useState(false)
+  const cleanupImages = async () => {
+    if (!confirm('清理无引用图片行与磁盘孤儿文件？此操作删除孤立图片，不可恢复。')) return
+    setCleaning(true)
+    setCleanMsg('')
+    try {
+      const r = await api<{ removed_rows: number; removed_files: number; kept: number }>('/api/images/cleanup', { method: 'POST' })
+      setCleanMsg(`清理完成：删除 ${r.removed_rows} 行 / ${r.removed_files} 个文件，保留 ${r.kept} 张`)
+    } catch (e) {
+      setCleanMsg('清理失败：' + (e as Error).message)
+    } finally {
+      setCleaning(false)
+    }
+  }
   const status = useQuery({
     queryKey: ['115-status'],
     queryFn: () => api<{ configured: boolean; alive?: boolean; space?: { total: number; used: number; free: number }; error?: string }>('/api/115/status'),
@@ -246,6 +330,16 @@ function AccountTab() {
         <a href="/api/backup" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
           下载数据库备份
         </a>
+        <a href="/settings/playback" className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg">
+          播放设置
+        </a>
+        <button
+          onClick={cleanupImages}
+          disabled={cleaning}
+          className="rounded-full border border-white/15 px-3 py-1.5 text-muted hover:text-fg disabled:opacity-40"
+        >
+          {cleaning ? '清理图片中…' : '清理无引用图片'}
+        </button>
       </div>
     </div>
   )

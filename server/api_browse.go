@@ -162,12 +162,14 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel := im.Path
-	if wv, _ := strconv.Atoi(r.URL.Query().Get("w")); wv > 0 && wv <= 480 {
+	wv, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	if wv > 0 && wv <= 480 {
 		if im.ThumbPath.Valid && im.ThumbPath.String != "" {
 			rel = im.ThumbPath.String
 		} else {
 			thumbRel := "images/thumbs/" + strconv.FormatInt(id, 10) + ".jpg"
 			thumbFull := filepath.Join(root, filepath.FromSlash(thumbRel))
+			s.imageMu.Lock()
 			if _, err := os.Stat(thumbFull); err != nil {
 				if err := os.MkdirAll(filepath.Dir(thumbFull), 0o755); err == nil {
 					if gerr := generateImageThumb(r.Context(), origFull, thumbFull, wv); gerr == nil {
@@ -180,6 +182,28 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 			} else {
 				rel = thumbRel
 			}
+			s.imageMu.Unlock()
+		}
+	} else if wv > 480 && wv <= 1280 {
+		if im.MidPath.Valid && im.MidPath.String != "" {
+			rel = im.MidPath.String
+		} else {
+			midRel := "images/mid/" + strconv.FormatInt(id, 10) + ".jpg"
+			midFull := filepath.Join(root, filepath.FromSlash(midRel))
+			s.imageMu.Lock()
+			if _, err := os.Stat(midFull); err != nil {
+				if err := os.MkdirAll(filepath.Dir(midFull), 0o755); err == nil {
+					if gerr := generateImageThumb(r.Context(), origFull, midFull, 800); gerr == nil {
+						rel = midRel
+						_ = s.q.SetImageMidPath(r.Context(), model.SetImageMidPathParams{
+							MidPath: sql.NullString{String: midRel, Valid: true}, ID: id,
+						})
+					}
+				}
+			} else {
+				rel = midRel
+			}
+			s.imageMu.Unlock()
 		}
 	}
 	full := filepath.Join(root, filepath.FromSlash(rel))

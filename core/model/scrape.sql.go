@@ -411,7 +411,7 @@ func (q *Queries) ListSourceCooldowns(ctx context.Context) ([]SourceCooldown, er
 }
 
 const listWorkImages = `-- name: ListWorkImages :many
-SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, created_at FROM image WHERE work_id = ? ORDER BY id
+SELECT id, kind, work_id, person_id, media_file_id, path, source_url, source, width, height, thumb_path, mid_path, created_at FROM image WHERE work_id = ? ORDER BY id
 `
 
 func (q *Queries) ListWorkImages(ctx context.Context, workID sql.NullInt64) ([]Image, error) {
@@ -435,6 +435,7 @@ func (q *Queries) ListWorkImages(ctx context.Context, workID sql.NullInt64) ([]I
 			&i.Width,
 			&i.Height,
 			&i.ThumbPath,
+			&i.MidPath,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

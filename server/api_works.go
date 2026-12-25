@@ -94,10 +94,12 @@ type workDetailJSON struct {
 }
 
 type progressJSON struct {
-	PositionSec int64  `json:"position_sec"`
-	DurationSec int64  `json:"duration_sec"`
-	Finished    bool   `json:"finished"`
-	UpdatedAt   string `json:"updated_at"`
+	PositionSec         int64  `json:"position_sec"`
+	DurationSec         int64  `json:"duration_sec"`
+	Finished            bool   `json:"finished"`
+	AudioStreamIndex    *int64 `json:"audio_stream_index,omitempty"`
+	SubtitleStreamIndex *int64 `json:"subtitle_stream_index,omitempty"`
+	UpdatedAt           string `json:"updated_at"`
 }
 
 func rawOrEmpty(s string) json.RawMessage {
@@ -147,6 +149,14 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		out.Progress = &progressJSON{
 			PositionSec: pr.PositionSec, DurationSec: pr.DurationSec.Int64,
 			Finished: pr.Finished != 0, UpdatedAt: pr.UpdatedAt,
+		}
+		if pr.AudioStreamIndex.Valid {
+			v := pr.AudioStreamIndex.Int64
+			out.Progress.AudioStreamIndex = &v
+		}
+		if pr.SubtitleStreamIndex.Valid {
+			v := pr.SubtitleStreamIndex.Int64
+			out.Progress.SubtitleStreamIndex = &v
 		}
 	}
 

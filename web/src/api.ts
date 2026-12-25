@@ -28,6 +28,8 @@ export type Library = {
   source: string
   root_cid?: string
   root_path?: string
+  scan_settings?: Record<string, unknown>
+  visibility?: string
   video_count: number
   matched_count: number
   unmatched_count: number
@@ -64,7 +66,14 @@ export type WorkDetail = {
   tags?: { id: number; name: string }[]
   files?: WorkFile[]
   scrape_records?: { source: string; status: string; scraped_at: string; source_id?: string }[]
-  progress?: { position_sec: number; duration_sec: number; finished: boolean; updated_at: string }
+  progress?: {
+    position_sec: number
+    duration_sec: number
+    finished: boolean
+    audio_stream_index?: number
+    subtitle_stream_index?: number
+    updated_at: string
+  }
 }
 
 export type Plan = {
@@ -201,4 +210,50 @@ export function fmtClock(sec?: number): string {
   const r = s % 60
   const two = (n: number) => String(n).padStart(2, '0')
   return h > 0 ? `${h}:${two(m)}:${two(r)}` : `${m}:${two(r)}`
+}
+
+export type PreviewField = {
+  key: string
+  current: unknown
+  proposed: unknown
+  changed: boolean
+}
+
+export type ScrapePreview = {
+  token: string
+  work_id: number
+  kind: string
+  status: string
+  message?: string
+  sources: { source: string; status: string; error?: string }[]
+  fields: PreviewField[]
+}
+
+export type MergeCandidate = {
+  person: Person
+  score: number
+  reasons: string[]
+}
+
+export type GfriendsItem = {
+  category: string
+  file: string
+  display: string
+  url: string
+}
+
+export type ThumbsMeta = {
+  ready: boolean
+  generating: boolean
+  error?: string
+  duration_sec: number
+  interval_sec: number
+  count: number
+  cols: number
+  rows: number
+  tile_width: number
+  tile_height: number
+  width: number
+  height: number
+  src?: string
 }

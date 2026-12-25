@@ -1,0 +1,404 @@
+import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'api.dart';
+import 'models.dart';
+import 'theme.dart';
+
+String formatBytes(int bytes) {
+  if (bytes <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return '${value.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
+}
+
+String formatDuration(int seconds) {
+  if (seconds <= 0) return '';
+  final h = seconds ~/ 3600;
+  final m = (seconds % 3600) ~/ 60;
+  final s = seconds % 60;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+}
+
+/// Window minimize / maximize / close buttons for the borderless window.
+class WindowControls extends StatelessWidget {
+  const WindowControls({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _WindowButton(
+          icon: Icons.remove,
+          tooltip: '最小化',
+          onTap: () => windowManager.minimize(),
+        ),
+        _WindowButton(
+          icon: Icons.crop_square,
+          tooltip: '最大化 / 还原',
+          onTap: () async {
+            if (await windowManager.isMaximized()) {
+              await windowManager.unmaximize();
+            } else {
+              await windowManager.maximize();
+            }
+          },
+        ),
+        _WindowButton(
+          icon: Icons.close,
+          tooltip: '关闭',
+          hoverColor: VelaColors.accent,
+          onTap: () => windowManager.close(),
+        ),
+      ],
+    );
+  }
+}
+
+class _WindowButton extends StatefulWidget {
+  const _WindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.hoverColor,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final Color? hoverColor;
+
+  @override
+  State<_WindowButton> createState() => _WindowButtonState();
+}
+
+class _WindowButtonState extends State<_WindowButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: 44,
+            height: 48,
+            color: _hover
+                ? (widget.hoverColor ?? VelaColors.surface2)
+                : Colors.transparent,
+            child: Icon(widget.icon, size: 16, color: VelaColors.fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Top bar for pushed pages: drag area + optional back button + trailing +
+/// window buttons. Also keeps the borderless window draggable everywhere.
+class VelaHeader extends StatelessWidget {
+  const VelaHeader({
+    super.key,
+    required this.title,
+    this.leading,
+    this.trailing,
+    this.subtitle,
+  });
+
+  final String title;
+  final Widget? leading;
+  final Widget? trailing;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 48,
+      decoration: const BoxDecoration(
+        color: VelaColors.bg,
+        border: Border(bottom: BorderSide(color: VelaColors.line)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: DragToMoveArea(
+              child: Row(
+                children: [
+                  if (leading != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: leading,
+                    )
+                  else
+                    const SizedBox(width: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: VelaColors.fg,
+                      ),
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Text(
+                        subtitle!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (trailing != null) trailing!,
+          const WindowControls(),
+        ],
+      ),
+    );
+  }
+}
+
+class VelaBackButton extends StatelessWidget {
+  const VelaBackButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back, size: 20, color: VelaColors.fg),
+      tooltip: '返回',
+      onPressed: () => Navigator.of(context).pop(),
+    );
+  }
+}
+
+class PosterCard extends StatelessWidget {
+  const PosterCard({
+    super.key,
+    required this.api,
+    required this.item,
+    required this.onTap,
+  });
+
+  final ApiClient api;
+  final WorkCard item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = [
+      if (item.year > 0) '${item.year}',
+      if (item.javNumber.isNotEmpty) item.javNumber,
+    ].join(' · ');
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: item.posterId > 0
+                  ? Image.network(
+                      api.imageUrl(item.posterId, width: 300),
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) => const _PosterPlaceholder(),
+                    )
+                  : const _PosterPlaceholder(),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              height: 1.25,
+              color: VelaColors.fg,
+            ),
+          ),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                meta,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PosterPlaceholder extends StatelessWidget {
+  const _PosterPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: VelaColors.surface2,
+      alignment: Alignment.center,
+      child: const Icon(Icons.movie_outlined, color: VelaColors.dim, size: 28),
+    );
+  }
+}
+
+/// Responsive poster grid. When [shrinkWrap] is true it sizes to its content
+/// (used inside a page-level ListView); otherwise it fills the parent and
+/// needs a [controller].
+class PosterGrid extends StatelessWidget {
+  const PosterGrid({
+    super.key,
+    required this.api,
+    required this.items,
+    required this.onTap,
+    this.controller,
+    this.shrinkWrap = false,
+    this.footerSliver,
+    this.padding = const EdgeInsets.fromLTRB(24, 8, 24, 24),
+  });
+
+  final ApiClient api;
+  final List<WorkCard> items;
+  final void Function(WorkCard item) onTap;
+  final ScrollController? controller;
+  final bool shrinkWrap;
+  final Widget? footerSliver;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 14.0;
+        final usable = constraints.maxWidth - padding.horizontal;
+        final cols = ((usable + spacing) / (150 + spacing)).floor().clamp(
+          2,
+          12,
+        );
+        final cardWidth = (usable - spacing * (cols - 1)) / cols;
+        // poster 2:3 + 2-line title + meta line
+        final extent = cardWidth * 1.5 + 46;
+        final delegate = SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          mainAxisSpacing: 18,
+          crossAxisSpacing: spacing,
+          mainAxisExtent: extent,
+        );
+        if (shrinkWrap) {
+          return GridView.builder(
+            shrinkWrap: true,
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: padding,
+            gridDelegate: delegate,
+            itemCount: items.length,
+            itemBuilder: (context, i) => PosterCard(
+              api: api,
+              item: items[i],
+              onTap: () => onTap(items[i]),
+            ),
+          );
+        }
+        return CustomScrollView(
+          controller: controller,
+          slivers: [
+            SliverPadding(
+              padding: padding,
+              sliver: SliverGrid(
+                gridDelegate: delegate,
+                delegate: SliverChildBuilderDelegate((context, i) {
+                  return PosterCard(
+                    api: api,
+                    item: items[i],
+                    onTap: () => onTap(items[i]),
+                  );
+                }, childCount: items.length),
+              ),
+            ),
+            if (footerSliver != null) footerSliver!,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class ErrorRetry extends StatelessWidget {
+  const ErrorRetry({super.key, required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, size: 36, color: VelaColors.muted),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: VelaColors.muted, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton(onPressed: onRetry, child: const Text('重试')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 20, 0, 10),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: VelaColors.fg,
+        ),
+      ),
+    );
+  }
+}

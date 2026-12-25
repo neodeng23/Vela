@@ -1,0 +1,68 @@
+# Vela Windows 客户端
+
+Flutter Windows + media_kit（libmpv）原生客户端，双模：
+
+- **连接后端**：填 Mac 后端地址（`http://<mac>:7788` 或 `https://<mac>:7789`）
+- **独立模式**：客户端在本机拉起随包的 `vela-server.exe`（`127.0.0.1:7788`），数据存
+  `%APPDATA%\Vela`，`vela-server.log` 也在那里
+
+VR 入口在详情页「在浏览器中打开 VR」，用系统默认浏览器打开 `<base>/vr/<workId>`；壳内不画 WebXR。
+管理区（库、扫描、任务、未匹配、刮削源等）在浏览器里打开 `<base>/admin`；桌面端只做浏览与播放。
+
+## 代码结构
+
+```
+desktop/
+├── pubspec.yaml
+├── lib/
+│   ├── main.dart          启动：media_kit / window_manager / 模式选择
+│   ├── theme.dart         设计 token（对齐 web 端）
+│   ├── models.dart        API JSON 模型
+│   ├── api.dart           HTTP/JSON 客户端（dart:io，支持自签 HTTPS）
+│   ├── config.dart        模式/地址（shared_preferences）
+│   ├── standalone.dart    启动/停止随包 vela-server.exe
+│   ├── shell.dart         无边框顶栏 + 首页/搜索/设置 tab + 关窗清理
+│   ├── widgets.dart       窗口按钮、海报网格、常用组件
+│   └── pages/
+│       ├── setup_page.dart    首次启动：连接后端 / 独立模式
+│       ├── home_page.dart     继续观看 + 媒体库 + 最近添加
+│       ├── library_page.dart  海报墙（排序 + 60/页无限滚动）
+│       ├── search_page.dart   搜索标题 / 番号
+│       ├── work_page.dart     详情 + 媒体源文件 + VR 入口
+│       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存）
+│       └── settings_page.dart 模式/地址切换、打开管理区/VR 页
+└── windows/               Windows runner（无边框窗口：WM_NCCALCSIZE）
+```
+
+## 构建（Windows，DlfPC）
+
+前置：Flutter 3.47.2+、Visual Studio 2022（Desktop development with C++）+ Windows SDK。
+
+```powershell
+# 在仓库根目录
+cd desktop
+flutter pub get
+flutter analyze          # 可选
+flutter build windows --release
+```
+
+产物在 `desktop\build\windows\x64\runner\Release\`（`vela.exe`、`flutter_windows.dll`、`data\`、各插件 dll）。
+
+### 准备独立模式文件
+
+把下面两个 exe 复制到 `Release\` 目录（和 `vela.exe` 同目录）：
+
+- `vela-server.exe`：仓库根目录 `go build -o bin\vela-server.exe .\server`
+  （或 Mac 上 `make build-win` 生成 `bin/vela-server.exe`，注意 `bin/` 不入库）
+- `ffmpeg.exe`：Windows 版 ffmpeg（`vela-server.exe` 通过 PATH / 同目录查找 ffmpeg，客户端启动时会把
+  `vela.exe` 所在目录加进子进程 PATH，用于 probe 与转码；没有 ffmpeg 时直放/remux 不受影响）
+
+也可以只拷 `vela.exe` 那套文件 + `vela-server.exe` 直接跑（连接模式不需要 ffmpeg）。
+
+## 验证状态与已知限制
+
+- 已在 macOS 上用 Flutter 3.47.2 跑过 `flutter pub get`、`flutter analyze`（0 issue）、`flutter test`（4/4，模型/地址解析），并用 `ApiClient` 对真后端做过冒烟（库/列表/详情/plan 解析）。
+- **Windows 编译与实跑未做**（macOS 主机不能 `flutter build windows`）；需在 DlfPC 上首次编译验证窗口/独立模式/播放。
+- 窗口关闭时若独立模式的 server 是本客户端拉起的，会随客户端一起结束（`onWindowClose`）。
+- 播放器用 media_kit 自带控件（播放/暂停/进度/音量/全屏）；音轨/字幕切换与桌面端管理区尚未做
+  （见 `~/code/HSkills/projects/vela/12-frontend.md` 与 review 报告）。

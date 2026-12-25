@@ -30,7 +30,7 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 		"libraries":      libraryList,
 		"operations": []map[string]any{
 			{"id": "libraries.list", "method": "GET", "path": "/api/libraries", "description": "列出媒体库及统计（id/name/kind/source/root_path|root_cid/video_count/matched_count/unmatched_count）"},
-			{"id": "library.scan", "method": "POST", "path": "/api/libraries/{id}/scan", "description": "启动扫描任务（202 + job_id）；用 /api/jobs/{id} 轮询"},
+			{"id": "library.scan", "method": "POST", "path": "/api/libraries/{id}/scan", "body": map[string]any{"skip_probe": "可选；true=只列举入库存在性，不探测视频、不刮削"}, "description": "启动扫描任务（202 + job_id）；用 /api/jobs/{id} 轮询"},
 			{"id": "library.scrape", "method": "POST", "path": "/api/libraries/{id}/scrape", "body": map[string]any{"kind": "可选", "limit": "0=不限，小批量验证用 1-5", "all": "false 只刮未成功过的作品；true 全量重刮"}, "description": "启动批量刮削任务；全库小时级，未经用户同意不要启动全量"},
 			{"id": "jobs.list", "method": "GET", "path": "/api/jobs?limit=50", "description": "任务列表"},
 			{"id": "jobs.get", "method": "GET", "path": "/api/jobs/{id}", "description": "任务详情/状态"},

@@ -139,7 +139,7 @@ func (s *server) schedulerTick(ctx context.Context, st *schedulerState, now time
 		last := st.lastAuto[lib.ID]
 		if last.IsZero() || now.Sub(last) >= time.Duration(cfg.ScanIntervalMinutes)*time.Minute {
 			st.lastAuto[lib.ID] = now
-			if _, err := s.enqueueScan(ctx, lib); err != nil && !errors.Is(err, errScanRunning) {
+			if _, err := s.enqueueScan(ctx, lib, false); err != nil && !errors.Is(err, errScanRunning) {
 				slog.Warn("scheduled scan failed to start", "library", lib.Name, "err", err)
 			} else if err == nil {
 				slog.Info("scheduled scan started", "library", lib.Name)

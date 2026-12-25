@@ -4,8 +4,8 @@ Flutter Windows + media_kit（libmpv）原生客户端，双模：
 
 - **连接后端**：填 Mac 后端地址（`http://<mac>:7788` 或 `https://<mac>:7789`）
 - **独立模式**：客户端在本机拉起随包的 `vela-server.exe`（`127.0.0.1:7788`），数据存
-  工具目录下的 `data\`（与 `vela.exe` 同级的 `data\vela.db`、`images/`、`cache/` 等），`vela-server.log` 也在那里
-- **Windows 数据规则**：所有持久数据都在工具目录 `data\` 内（含桌面端 `desktop.json`、Gfriends 索引 `data\gfriends\gfriends-filetree.json`、临时文件 `data\tmp\`），不写 `%APPDATA%` / C 盘
+  工具目录下的 `vela-data\`（与 `vela.exe` 同级的 `vela-data\vela.db`、`images/`、`cache/` 等），`vela-server.log` 也在那里
+- **Windows 数据规则**：所有持久数据都在工具目录 `vela-data\` 内（含桌面端 `desktop.json`、Gfriends 索引 `vela-data\gfriends\gfriends-filetree.json`、临时文件 `vela-data\tmp\`），不写 `%APPDATA%` / C 盘
 
 VR 入口在详情页「在浏览器中打开 VR」，用系统默认浏览器打开 `<base>/vr/<workId>`；壳内不画 WebXR。
 管理区（库、扫描、任务、未匹配、刮削源等）在浏览器里打开 `<base>/admin`；桌面端只做浏览与播放。
@@ -21,7 +21,7 @@ desktop/
 │   ├── models.dart        API JSON 模型
 │   ├── api.dart           HTTP/JSON 客户端（dart:io，支持自签 HTTPS）
 │   ├── app_paths.dart     工具目录/data 路径（平台可执行文件同级）
-│   ├── config.dart        模式/地址（<工具目录>\data\desktop.json，纯文件 JSON）
+│   ├── config.dart        模式/地址（<工具目录>\vela-data\desktop.json，纯文件 JSON）
 │   ├── standalone.dart    启动/停止随包 vela-server.exe
 │   ├── shell.dart         无边框顶栏 + 首页/搜索/设置 tab + 关窗清理
 │   ├── widgets.dart       窗口按钮、海报网格、常用组件

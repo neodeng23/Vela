@@ -8,7 +8,7 @@ void main() {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final sep = Platform.pathSeparator;
     expect(toolDirectory(), exeDir);
-    expect(toolDataDir(), '$exeDir${sep}data');
-    expect(desktopConfigPath(), '$exeDir${sep}data${sep}desktop.json');
+    expect(toolDataDir(), '$exeDir${sep}vela-data');
+    expect(desktopConfigPath(), '$exeDir${sep}vela-data${sep}desktop.json');
   });
 }

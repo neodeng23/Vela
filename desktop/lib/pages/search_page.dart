@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../library_scope.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, required this.api});
+  const SearchPage({super.key, required this.api, required this.scope});
 
   final ApiClient api;
+  final LibraryScope scope;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -23,9 +25,22 @@ class _SearchPageState extends State<SearchPage> {
   List<WorkCard> _items = const [];
 
   @override
+  void initState() {
+    super.initState();
+    widget.scope.addListener(_onScopeChanged);
+  }
+
+  @override
   void dispose() {
+    widget.scope.removeListener(_onScopeChanged);
     _ctrl.dispose();
     super.dispose();
+  }
+
+  void _onScopeChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (_searched && _ctrl.text.trim().isNotEmpty) _search();
   }
 
   Future<void> _search() async {
@@ -37,7 +52,11 @@ class _SearchPageState extends State<SearchPage> {
       _searched = true;
     });
     try {
-      final res = await widget.api.works(q: q, limit: 120);
+      final res = await widget.api.works(
+        q: q,
+        limit: 120,
+        libraryIds: widget.scope.selected,
+      );
       if (!mounted) return;
       setState(() => _items = res.items);
     } catch (e) {
@@ -74,6 +93,17 @@ class _SearchPageState extends State<SearchPage> {
             ],
           ),
         ),
+        if (!widget.scope.isAll)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '媒体库筛选：${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+          ),
         Expanded(child: _buildBody()),
       ],
     );

@@ -5,6 +5,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'config.dart';
+import 'library_scope.dart';
 import 'pages/home_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
@@ -44,6 +45,7 @@ class ShellPage extends StatefulWidget {
 class _ShellPageState extends State<ShellPage> {
   final _closeGuard = _CloseGuard();
   ApiClient? _api;
+  LibraryScope? _scope;
   String? _error;
   String _status = '';
   bool _starting = true;
@@ -61,6 +63,7 @@ class _ShellPageState extends State<ShellPage> {
   void dispose() {
     windowManager.removeListener(_closeGuard);
     unawaited(windowManager.setPreventClose(false));
+    _scope?.dispose();
     _api?.close();
     super.dispose();
   }
@@ -85,12 +88,16 @@ class _ShellPageState extends State<ShellPage> {
         api.close();
         throw ApiException(0, '服务器无响应：$base');
       }
+      final scope = LibraryScope(api);
+      await scope.load();
       if (!mounted) {
+        scope.dispose();
         api.close();
         return;
       }
       setState(() {
         _api = api;
+        _scope = scope;
         _starting = false;
       });
     } catch (e) {
@@ -175,6 +182,19 @@ class _ShellPageState extends State<ShellPage> {
       );
     }
     final api = _api!;
+    final scope = _scope!;
+    final pages = IndexedStack(
+      index: _tab,
+      children: [
+        HomePage(api: api, scope: scope),
+        SearchPage(api: api, scope: scope),
+        SettingsPage(
+          api: api,
+          config: widget.config,
+          onResetConfig: widget.onResetConfig,
+        ),
+      ],
+    );
     return Scaffold(
       body: Column(
         children: [
@@ -184,17 +204,32 @@ class _ShellPageState extends State<ShellPage> {
             subtitle: widget.config.isStandalone ? '独立模式' : null,
           ),
           Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                HomePage(api: api),
-                SearchPage(api: api),
-                SettingsPage(
-                  api: api,
-                  config: widget.config,
-                  onResetConfig: widget.onResetConfig,
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 900) {
+                  return Row(
+                    children: [
+                      SizedBox(
+                        width: 210,
+                        child: _LibrarySidebar(scope: scope),
+                      ),
+                      const VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: VelaColors.line,
+                      ),
+                      Expanded(child: pages),
+                    ],
+                  );
+                }
+                return Column(
+                  children: [
+                    _LibraryRail(scope: scope),
+                    const Divider(height: 1, color: VelaColors.line),
+                    Expanded(child: pages),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -303,6 +338,310 @@ class _TopBar extends StatelessWidget {
             ),
           ),
           const WindowControls(),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibrarySidebar extends StatelessWidget {
+  const _LibrarySidebar({required this.scope});
+
+  final LibraryScope scope;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: scope,
+      builder: (context, _) {
+        final total = scope.libraries.fold<int>(0, (n, l) => n + l.videoCount);
+        return Container(
+          color: VelaColors.bg,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 16),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
+                child: Row(
+                  children: [
+                    const Text(
+                      '媒体库',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
+                        color: VelaColors.dim,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (!scope.isAll)
+                      InkWell(
+                        onTap: scope.clear,
+                        borderRadius: BorderRadius.circular(4),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            '全部',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: VelaColors.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              _SidebarAllRow(scope: scope),
+              const SizedBox(height: 4),
+              if (scope.loading)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Center(
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                )
+              else
+                for (final l in scope.libraries)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: scope.contains(l.id)
+                            ? VelaColors.surface2
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 28,
+                            height: 30,
+                            child: Checkbox(
+                              value: scope.contains(l.id),
+                              onChanged: (_) => scope.toggle(l.id),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              activeColor: VelaColors.accent,
+                              side: const BorderSide(color: VelaColors.dim),
+                            ),
+                          ),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(4),
+                              onTap: () => scope.selectOnly(l.id),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 7,
+                                ),
+                                child: Text(
+                                  l.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: scope.contains(l.id)
+                                        ? VelaColors.fg
+                                        : VelaColors.muted,
+                                    fontWeight: scope.contains(l.id)
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Text(
+                              '${l.videoCount}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: VelaColors.dim,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  scope.libraries.isEmpty
+                      ? ''
+                      : '点名称单库切换 · 勾选框可多选 · 共 $total 个视频',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    height: 1.45,
+                    color: VelaColors.dim,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SidebarAllRow extends StatelessWidget {
+  const _SidebarAllRow({required this.scope});
+
+  final LibraryScope scope;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = scope.isAll;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: scope.clear,
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.surface2 : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.video_library_outlined,
+              size: 15,
+              color: active ? VelaColors.accent : VelaColors.muted,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                '全部媒体库',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: active ? VelaColors.fg : VelaColors.muted,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+            Text(
+              '${scope.libraries.length}',
+              style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LibraryRail extends StatelessWidget {
+  const _LibraryRail({required this.scope});
+
+  final LibraryScope scope;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: scope,
+      builder: (context, _) {
+        return Container(
+          height: 46,
+          color: VelaColors.bg,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            child: Row(
+              children: [
+                _RailChip(
+                  label: '全部',
+                  active: scope.isAll,
+                  onName: scope.clear,
+                ),
+                for (final l in scope.libraries) ...[
+                  const SizedBox(width: 6),
+                  _RailChip(
+                    label: l.name,
+                    active: scope.contains(l.id),
+                    onToggle: () => scope.toggle(l.id),
+                    onName: () => scope.selectOnly(l.id),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _RailChip extends StatelessWidget {
+  const _RailChip({
+    required this.label,
+    required this.active,
+    required this.onName,
+    this.onToggle,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onName;
+  final VoidCallback? onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.only(right: 10),
+      decoration: BoxDecoration(
+        color: active ? VelaColors.fg : VelaColors.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: active ? VelaColors.fg : VelaColors.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onToggle != null)
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: Checkbox(
+                value: active,
+                onChanged: (_) => onToggle!(),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                activeColor: VelaColors.accent,
+              ),
+            ),
+          InkWell(
+            onTap: onName,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: onToggle == null ? 10 : 0,
+                top: 4,
+                bottom: 4,
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: active ? VelaColors.bg : VelaColors.muted,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

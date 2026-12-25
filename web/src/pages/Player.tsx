@@ -664,6 +664,17 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             ))}
           </video>
 
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title="全屏 (F)"
+            aria-label="全屏"
+            className="absolute right-3 top-3 z-20 flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/65 px-3 text-xs font-medium text-white transition-colors hover:bg-black/85"
+          >
+            {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+            <span>{isFullscreen ? '退出全屏' : '全屏'}</span>
+          </button>
+
           {loadingPlan ? (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-sm text-fg">
               <Loader2 className="h-6 w-6 animate-spin" />

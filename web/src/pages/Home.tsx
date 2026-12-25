@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Activity, ChevronRight, Clapperboard, Library, Play, Star } from 'lucide-react'
 import { api, fmtDuration, type Library as LibraryType, type WorkDetail, type WorkList } from '../api'
 import { ContinueCard, PosterGrid, PosterGridSkeleton, RowScroller, SectionTitle } from '../components'
+import { useLibraryFilter } from '../libraryFilter'
 
 type ContinueResponse = {
   items: { work_id: number; title: string; poster?: string; position_sec: number; duration_sec?: number }[]
@@ -14,17 +15,15 @@ function fmtCount(n: number): string {
 }
 
 export default function HomePage() {
+  const { libraries, loading: libsLoading, selected, selectedParam } = useLibraryFilter()
+  const libQs = selectedParam ? `&library=${encodeURIComponent(selectedParam)}` : ''
   const cont = useQuery({
-    queryKey: ['continue'],
-    queryFn: () => api<ContinueResponse>('/api/continue'),
-  })
-  const libs = useQuery({
-    queryKey: ['libraries'],
-    queryFn: () => api<{ items: LibraryType[] }>('/api/libraries'),
+    queryKey: ['continue', selectedParam],
+    queryFn: () => api<ContinueResponse>('/api/continue' + (selectedParam ? `?library=${encodeURIComponent(selectedParam)}` : '')),
   })
   const recent = useQuery({
-    queryKey: ['works', 'recent'],
-    queryFn: () => api<WorkList>('/api/works?sort=recent&limit=24'),
+    queryKey: ['works', 'recent', selectedParam],
+    queryFn: () => api<WorkList>('/api/works?sort=recent&limit=24' + libQs),
   })
   const featured = recent.data?.items?.[0]
   const heroDetail = useQuery({
@@ -33,10 +32,10 @@ export default function HomePage() {
     queryFn: () => api<WorkDetail>(`/api/works/${featured!.id}`),
   })
 
-  const libraries = libs.data?.items ?? []
-  const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
-  const matched = libraries.reduce((n, l) => n + l.matched_count, 0)
-  const unmatched = libraries.reduce((n, l) => n + l.unmatched_count, 0)
+  const activeLibs = selected.length ? libraries.filter((l) => selected.includes(l.id)) : libraries
+  const totalVideos = activeLibs.reduce((n, l) => n + l.video_count, 0)
+  const matched = activeLibs.reduce((n, l) => n + l.matched_count, 0)
+  const unmatched = activeLibs.reduce((n, l) => n + l.unmatched_count, 0)
   const pct = totalVideos > 0 ? Math.round((matched / totalVideos) * 100) : 0
   const hero = heroDetail.data
   const heroPoster = hero?.images?.find((i) => i.kind === 'backdrop') ?? hero?.images?.find((i) => i.kind === 'poster')
@@ -131,19 +130,19 @@ export default function HomePage() {
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-surface p-4">
           <div className="flex items-center gap-1.5 text-xs text-muted"><Library className="h-3.5 w-3.5" />媒体库</div>
-          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libs.data ? libraries.length : '—'}</div>
-          <div className="mt-0.5 text-[11px] text-dim">{fmtCount(totalVideos)} 个视频文件</div>
+          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libsLoading ? '—' : activeLibs.length}{selected.length ? <span className="text-sm font-normal text-muted"> / {libraries.length}</span> : null}</div>
+          <div className="mt-0.5 text-[11px] text-dim">{libsLoading ? '加载中…' : `${fmtCount(totalVideos)} 个视频文件`}</div>
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-surface p-4">
           <div className="flex items-center gap-1.5 text-xs text-muted"><Activity className="h-3.5 w-3.5" />匹配率</div>
-          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libs.data ? pct + '%' : '—'}</div>
+          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libsLoading ? '—' : pct + '%'}</div>
           <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-white/10">
             <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
           </div>
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-surface p-4">
           <div className="flex items-center gap-1.5 text-xs text-muted"><Star className="h-3.5 w-3.5" />待处理</div>
-          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libs.data ? fmtCount(unmatched) : '—'}</div>
+          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libsLoading ? '—' : fmtCount(unmatched)}</div>
           <div className="mt-0.5 text-[11px] text-dim">未匹配文件 · {fmtCount(matched)} 已匹配</div>
         </div>
       </div>
@@ -161,6 +160,7 @@ export default function HomePage() {
 
       <section>
         <SectionTitle
+          hint={selected.length ? `已筛选 ${selected.length} 个媒体库` : undefined}
           action={
             <Link to="/admin" className="flex items-center gap-0.5 text-xs text-muted hover:text-fg">
               管理媒体库 <ChevronRight className="h-3.5 w-3.5" />
@@ -169,7 +169,7 @@ export default function HomePage() {
         >
           媒体库
         </SectionTitle>
-        {libs.isLoading ? (
+        {libsLoading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="h-28 animate-pulse rounded-xl bg-surface" />
@@ -184,7 +184,7 @@ export default function HomePage() {
                   key={lib.id}
                   to="/library/$libraryId"
                   params={{ libraryId: String(lib.id) }}
-                  className="group rounded-xl border border-white/[0.06] bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2"
+                  className={`group rounded-xl border bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2 ${selected.includes(lib.id) ? 'border-accent/50' : 'border-white/[0.06]'}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

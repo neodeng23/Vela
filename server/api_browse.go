@@ -45,9 +45,36 @@ func posterURL(id int64) string {
 // handleListWorks lists works for the browse UI: optional library, kind,
 // text search (title / JAV number), sort (recent|title|year|rating) and
 // paging. Cards carry poster id and the saved play progress.
+// parseLibraryCSV accepts a comma-separated list of positive library ids
+// (single id stays compatible: "library=3"; multi: "library=3,5").
+func parseLibraryCSV(raw string) []int64 {
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func libraryCSV(ids []int64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
 func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	libID, _ := strconv.ParseInt(q.Get("library"), 10, 64)
+	libIDs := parseLibraryCSV(q.Get("library"))
 	kind := strings.TrimSpace(q.Get("kind"))
 	search := strings.TrimSpace(q.Get("q"))
 	personID, _ := strconv.ParseInt(q.Get("person_id"), 10, 64)
@@ -65,9 +92,12 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	}
 	where := []string{"1=1"}
 	var args []any
-	if libID > 0 {
-		where = append(where, "EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id = ?)")
-		args = append(args, libID)
+	if len(libIDs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(libIDs)), ",")
+		where = append(where, "EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id IN ("+marks+"))")
+		for _, id := range libIDs {
+			args = append(args, id)
+		}
 	}
 	if kind != "" {
 		where = append(where, "w.kind = ?")
@@ -299,7 +329,11 @@ func boolInt(b bool) int64 {
 
 // handleContinueWatching lists unfinished plays (position > 5s) for the home row.
 func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.q.ListContinueWatching(r.Context(), 20)
+	libs := parseLibraryCSV(r.URL.Query().Get("library"))
+	rows, err := s.q.ListContinueWatching(r.Context(), model.ListContinueWatchingParams{
+		LibraryCsv: libraryCSV(libs),
+		Limit:      20,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

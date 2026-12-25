@@ -7,27 +7,32 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'player_page.dart';
 
-/// Work detail: poster + metadata + persons/tags + playable files + VR entry.
+/// Work detail + inline player (player opens below the intro, never replaces
+/// the intro). Backed by the shared media_kit PlayerPanel.
 class WorkDetailPage extends StatefulWidget {
   const WorkDetailPage({
     super.key,
     required this.api,
     required this.workId,
     required this.title,
+    this.autoplay = false,
   });
 
   final ApiClient api;
   final int workId;
   final String title;
+  final bool autoplay;
 
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
 }
 
 class _WorkDetailPageState extends State<WorkDetailPage> {
+  final _playerKey = GlobalKey();
   bool _loading = true;
   String? _error;
   WorkDetail? _detail;
+  MediaFileRef? _activeFile;
 
   @override
   void initState() {
@@ -40,11 +45,20 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     try {
       final d = await widget.api.work(widget.workId);
       if (!mounted) return;
+      var nextActive = _activeFile;
+      if (!silent && widget.autoplay && nextActive == null) {
+        final videos = d.files
+            .where((f) => f.valid != 0 && f.fileKind == 'video')
+            .toList();
+        if (videos.isNotEmpty) nextActive = videos.first;
+      }
       setState(() {
         _detail = d;
+        _activeFile = nextActive;
         _error = null;
         _loading = false;
       });
+      if (nextActive != null) _scrollToPlayer();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -52,6 +66,19 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         _loading = false;
       });
     }
+  }
+
+  void _scrollToPlayer() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _playerKey.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+        alignment: 0.04,
+      );
+    });
   }
 
   Future<void> _openVr() async {
@@ -67,21 +94,20 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     }
   }
 
-  Future<void> _play(WorkDetail d, MediaFileRef file) async {
+  void _play(WorkDetail d, MediaFileRef file) {
+    if (file.fileKind.isNotEmpty && file.fileKind != 'video') return;
+    setState(() => _activeFile = file);
+    _scrollToPlayer();
+  }
+
+  void _closePlayer() {
+    setState(() => _activeFile = null);
+  }
+
+  int _resumeSec(WorkDetail d, MediaFileRef file) {
     final prog = d.progress;
-    final resume = (prog != null && !prog.finished) ? prog.positionSec : 0;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlayerPage(
-          api: widget.api,
-          workId: d.id,
-          fileId: file.id,
-          title: d.title,
-          resumeSec: resume,
-        ),
-      ),
-    );
-    if (mounted) _load(silent: true);
+    if (prog == null || prog.finished) return 0;
+    return prog.positionSec > 5 ? prog.positionSec : 0;
   }
 
   @override
@@ -116,11 +142,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (d.durationSec > 0) formatDuration(d.durationSec),
       if (d.releaseDate.isNotEmpty) d.releaseDate,
     ].join(' · ');
-    final playable = d.files.where((f) => f.valid != 0).toList();
+    final playable = d.files
+        .where((f) => f.valid != 0 && f.fileKind == 'video')
+        .toList();
     final hasProgress =
         d.progress != null &&
         !d.progress!.finished &&
         d.progress!.positionSec > 5;
+    final seen = <int>{};
+    final persons = d.persons.where((p) => seen.add(p.id)).toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
       children: [
@@ -231,13 +261,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ),
           ),
         ],
-        if (d.persons.isNotEmpty) ...[
+        if (persons.isNotEmpty) ...[
           const SectionTitle('演员'),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final p in d.persons)
+              for (final p in persons)
                 Chip(
                   label: Text(p.name, style: const TextStyle(fontSize: 12)),
                   backgroundColor: VelaColors.surface2,
@@ -273,6 +303,61 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   ),
                 ),
             ],
+          ),
+        ],
+        if (_activeFile != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            key: _playerKey,
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.play_circle_outline,
+                      size: 18,
+                      color: VelaColors.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '正在播放 · ${_activeFile!.fileName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _closePlayer,
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('收起播放器'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: VelaColors.muted,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: PlayerPanel(
+                      key: ValueKey(_activeFile!.id),
+                      api: widget.api,
+                      workId: d.id,
+                      fileId: _activeFile!.id,
+                      resumeSec: _resumeSec(d, _activeFile!),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
         const SectionTitle('媒体源'),

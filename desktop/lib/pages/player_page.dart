@@ -5,40 +5,42 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
+import '../player_prefs.dart';
 import '../theme.dart';
-import '../widgets.dart';
 
-/// Player backed by media_kit (libmpv): uses the server's plan endpoint
-/// (range / remux / HLS), resumes from saved progress and saves it every 5s.
-class PlayerPage extends StatefulWidget {
-  const PlayerPage({
+/// Inline player embedded below the work intro. Media_kit (libmpv) handles
+/// playback; a labelled 字幕 menu and 全屏 button are always visible.
+class PlayerPanel extends StatefulWidget {
+  const PlayerPanel({
     super.key,
     required this.api,
     required this.workId,
     required this.fileId,
-    required this.title,
     this.resumeSec = 0,
   });
 
   final ApiClient api;
   final int workId;
   final int fileId;
-  final String title;
   final int resumeSec;
 
   @override
-  State<PlayerPage> createState() => _PlayerPageState();
+  State<PlayerPanel> createState() => _PlayerPanelState();
 }
 
-class _PlayerPageState extends State<PlayerPage> {
+class _PlayerPanelState extends State<PlayerPanel> {
   late final Player _player;
   late final VideoController _controller;
+  final _videoKey = GlobalKey<VideoState>();
   Timer? _progressTimer;
   Timer? _retryTimer;
+  Timer? _shareTimer;
   StreamSubscription<Tracks>? _tracksSub;
+  StreamSubscription<double>? _volumeSub;
   Tracks? _tracks;
   bool _opened = false;
   bool _disposed = false;
+  bool _volumeReady = false;
   String _status = '正在准备播放…';
   String? _error;
 
@@ -50,6 +52,16 @@ class _PlayerPageState extends State<PlayerPage> {
     _tracksSub = _player.stream.tracks.listen((t) {
       if (!_disposed && mounted) setState(() => _tracks = t);
     });
+    _volumeSub = _player.stream.volume.listen((v) {
+      if (!_volumeReady) return;
+      PlayerPrefs.volume = (v / 100).clamp(0.0, 1.0);
+      _shareTimer?.cancel();
+      _shareTimer = Timer(
+        const Duration(milliseconds: 400),
+        () => unawaited(PlayerPrefs.save()),
+      );
+    });
+    unawaited(_initVolume());
     _loadPlan();
     _progressTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -57,13 +69,23 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  Future<void> _initVolume() async {
+    await PlayerPrefs.ensureLoaded();
+    if (_disposed) return;
+    await _player.setVolume(PlayerPrefs.volume * 100);
+    _volumeReady = true;
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _retryTimer?.cancel();
     _progressTimer?.cancel();
+    _shareTimer?.cancel();
     _tracksSub?.cancel();
+    _volumeSub?.cancel();
     unawaited(_saveProgress());
+    unawaited(PlayerPrefs.save());
     unawaited(_player.dispose());
     super.dispose();
   }
@@ -134,8 +156,8 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   String _audioLabel(AudioTrack t) {
-    if (t.id == 'auto') return '音轨：自动';
-    if (t.id == 'no') return '音轨：关闭';
+    if (t.id == 'auto') return '自动';
+    if (t.id == 'no') return '关闭';
     final parts = <String>[
       if (t.language != null && t.language!.isNotEmpty) t.language!,
       if (t.title != null && t.title!.isNotEmpty) t.title!,
@@ -146,8 +168,8 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   String _subtitleLabel(SubtitleTrack t) {
-    if (t.id == 'auto') return '字幕：自动';
-    if (t.id == 'no') return '字幕：关闭';
+    if (t.id == 'auto') return '自动';
+    if (t.id == 'no') return '关闭';
     final parts = <String>[
       if (t.language != null && t.language!.isNotEmpty) t.language!,
       if (t.title != null && t.title!.isNotEmpty) t.title!,
@@ -156,84 +178,131 @@ class _PlayerPageState extends State<PlayerPage> {
     return parts.isEmpty ? '字幕 ${t.id}' : parts.join(' · ');
   }
 
-  Widget? _buildTrackMenus() {
-    final t = _tracks;
-    if (t == null) return null;
-    final hasAudio = t.audio.length > 2;
-    final hasSubs = t.subtitle.length > 2;
-    if (!hasAudio && !hasSubs) return null;
-    final currentAudio = _player.state.track.audio.id;
-    final currentSub = _player.state.track.subtitle.id;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (hasAudio)
-          PopupMenuButton<AudioTrack>(
-            tooltip: '音轨',
-            onSelected: (track) => unawaited(_player.setAudioTrack(track)),
-            itemBuilder: (_) => [
-              for (final a in t.audio)
-                PopupMenuItem(
-                  value: a,
-                  child: Text(
-                    a.id == currentAudio
-                        ? '● ${_audioLabel(a)}'
-                        : _audioLabel(a),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-            ],
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Icon(Icons.audiotrack, size: 18, color: VelaColors.muted),
-            ),
+  Widget _menuLabel(IconData icon, String text) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 17, color: VelaColors.muted),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: const TextStyle(fontSize: 12, color: VelaColors.fg),
           ),
-        if (hasSubs)
-          PopupMenuButton<SubtitleTrack>(
-            tooltip: '字幕',
-            onSelected: (track) => unawaited(_player.setSubtitleTrack(track)),
-            itemBuilder: (_) => [
-              for (final sub in t.subtitle)
+        ],
+      ),
+    );
+  }
+
+  Widget _subtitleMenu() {
+    final list = _tracks?.subtitle ?? const <SubtitleTrack>[];
+    final current = _player.state.track.subtitle.id;
+    return PopupMenuButton<SubtitleTrack>(
+      tooltip: '字幕',
+      enabled: list.isNotEmpty,
+      onSelected: (track) => unawaited(_player.setSubtitleTrack(track)),
+      itemBuilder: (_) => list.isEmpty
+          ? [const PopupMenuItem(enabled: false, child: Text('无字幕'))]
+          : [
+              for (final sub in list)
                 PopupMenuItem(
                   value: sub,
                   child: Text(
-                    sub.id == currentSub
+                    sub.id == current
                         ? '● ${_subtitleLabel(sub)}'
                         : _subtitleLabel(sub),
                     style: const TextStyle(fontSize: 13),
                   ),
                 ),
             ],
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Icon(
-                Icons.subtitles_outlined,
-                size: 18,
-                color: VelaColors.muted,
-              ),
+      child: _menuLabel(Icons.subtitles_outlined, '字幕'),
+    );
+  }
+
+  Widget? _audioMenu() {
+    final list = _tracks?.audio ?? const <AudioTrack>[];
+    if (list.length <= 2) return null;
+    final current = _player.state.track.audio.id;
+    return PopupMenuButton<AudioTrack>(
+      tooltip: '音轨',
+      onSelected: (track) => unawaited(_player.setAudioTrack(track)),
+      itemBuilder: (_) => [
+        for (final a in list)
+          PopupMenuItem(
+            value: a,
+            child: Text(
+              a.id == current ? '● ${_audioLabel(a)}' : _audioLabel(a),
+              style: const TextStyle(fontSize: 13),
             ),
           ),
       ],
+      child: _menuLabel(Icons.audiotrack, '音轨'),
     );
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final vs = _videoKey.currentState;
+    if (vs == null) return;
+    try {
+      await vs.toggleFullscreen();
+    } catch (_) {
+      // ignore platform fullscreen errors
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Column(
+    final audioMenu = _audioMenu();
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.black,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: VelaColors.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          VelaHeader(
-            title: widget.title,
-            subtitle: _status.isEmpty ? null : _status,
-            leading: const VelaBackButton(),
-            trailing: _buildTrackMenus(),
+          Container(
+            height: 42,
+            color: VelaColors.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _status.isEmpty ? '播放器' : _status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                ),
+                _subtitleMenu(),
+                if (audioMenu != null) audioMenu,
+                TextButton.icon(
+                  onPressed: _toggleFullscreen,
+                  style: TextButton.styleFrom(
+                    foregroundColor: VelaColors.fg,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.fullscreen, size: 19),
+                  label: const Text('全屏', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
           ),
-          Expanded(
+          AspectRatio(
+            aspectRatio: 16 / 9,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 Video(
+                  key: _videoKey,
                   controller: _controller,
                   fit: BoxFit.contain,
                   fill: Colors.black,

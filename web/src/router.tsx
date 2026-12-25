@@ -4,7 +4,6 @@ import { Shell } from './components'
 import HomePage from './pages/Home'
 import LibraryPage from './pages/Library'
 import SearchPage, { NotFound, WorkPage } from './pages/Work'
-import WatchPage from './pages/Watch'
 import { PersonPage, TagPage } from './pages/Entity'
 import SettingsPlaybackPage from './pages/SettingsPlayback'
 
@@ -26,14 +25,13 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage })
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/library/$libraryId', component: LibraryPage })
 const workRoute = createRoute({ getParentRoute: () => rootRoute, path: '/work/$workId', component: WorkPage })
-const watchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/watch/$workId', component: WatchPage })
 const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/search', component: SearchPage })
 const adminRoute = createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminRoute })
 const personRoute = createRoute({ getParentRoute: () => rootRoute, path: '/person/$id', component: PersonPage })
 const tagRoute = createRoute({ getParentRoute: () => rootRoute, path: '/tag/$id', component: TagPage })
 const playbackSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/playback', component: SettingsPlaybackPage })
 
-const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, workRoute, watchRoute, searchRoute, adminRoute, personRoute, tagRoute, playbackSettingsRoute])
+const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, workRoute, searchRoute, adminRoute, personRoute, tagRoute, playbackSettingsRoute])
 
 export const router = createRouter({ routeTree, defaultPreload: 'intent' })
 

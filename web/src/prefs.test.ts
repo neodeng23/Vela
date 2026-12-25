@@ -22,6 +22,12 @@ describe('play prefs', () => {
     expect(loadPlayPrefs().rememberTracks).toBe(false)
     expect(loadPlayPrefs().subtitleColor).toBe(DEFAULT_PREFS.subtitleColor)
   })
+  it('volume and muted persist across loads', () => {
+    patchPlayPrefs({ volume: 0.4, muted: true })
+    const p = loadPlayPrefs()
+    expect(p.volume).toBe(0.4)
+    expect(p.muted).toBe(true)
+  })
   it('resets and tolerates bad json', () => {
     store.set('vela.playPrefs', '{bad')
     expect(loadPlayPrefs()).toEqual(DEFAULT_PREFS)

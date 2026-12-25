@@ -300,9 +300,8 @@ export function ContinueCard({
       ? Math.min(100, Math.round((item.position_sec / item.duration_sec) * 100))
       : 0
   return (
-    <Link
-      to="/watch/$workId"
-      params={{ workId: String(item.work_id) }}
+    <a
+      href={`/work/${item.work_id}?play=1`}
       className="group block w-56 shrink-0 md:w-64"
     >
       <div className="relative aspect-video overflow-hidden rounded-lg bg-surface2">
@@ -333,6 +332,6 @@ export function ContinueCard({
         看到 {fmtClock(item.position_sec)}
         {item.duration_sec ? ` · 共 ${fmtDuration(item.duration_sec)}` : ''}
       </div>
-    </Link>
+    </a>
   )
 }

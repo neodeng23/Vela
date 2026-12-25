@@ -1,0 +1,42 @@
+/* Player fullscreen + touch/tablet affordances (no backdrop-filter). */
+.vela-player:fullscreen,
+.vela-player:-webkit-full-screen {
+  width: 100vw;
+  max-width: none !important;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  background: #000;
+}
+
+.vela-player:fullscreen .vela-stage,
+.vela-player:-webkit-full-screen .vela-stage {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+}
+
+.vela-player:fullscreen video,
+.vela-player:-webkit-full-screen video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+/* Coarse pointers (tablets / phones): bigger tap targets and thicker seek bar. */
+@media (pointer: coarse) {
+  .vela-player button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .vela-player select {
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .vela-player input[type='range'] {
+    height: 22px;
+  }
+}

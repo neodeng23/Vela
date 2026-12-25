@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { Play, Search as SearchIcon, Star } from 'lucide-react'
+import { Play, Search as SearchIcon, Star, X } from 'lucide-react'
 import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkList } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
+import PlayerPanel from './Player'
 
 export default function SearchPage() {
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
@@ -76,6 +77,8 @@ export function WorkPage() {
   const files = detail.data?.files ?? []
   const [activeFile, setActiveFile] = useState<number | null>(null)
   const [editing, setEditing] = useState(false)
+  const [playerFileId, setPlayerFileId] = useState<number>(() => Number(new URLSearchParams(window.location.search).get('file') || 0))
+  const [playing, setPlaying] = useState<boolean>(() => new URLSearchParams(window.location.search).get('play') === '1')
   const qc = useQueryClient()
 
   if (detail.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
@@ -83,9 +86,43 @@ export function WorkPage() {
   const w = detail.data!
   const poster = w.images?.find((i) => i.kind === 'poster')
   const persons = (w.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
+  const videos = files.filter((f) => f.file_kind === 'video')
+  const setPlayerUrl = (play: boolean, fileId?: number) => {
+    const q = play ? `?play=1${fileId ? `&file=${fileId}` : ''}` : ''
+    window.history.replaceState(null, '', `/work/${w.id}${q}`)
+  }
+  const openPlayer = (fileId?: number) => {
+    setEditing(false)
+    setPlayerFileId(fileId || videos[0]?.id || 0)
+    setPlaying(true)
+    setPlayerUrl(true, fileId || videos[0]?.id || 0)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+  const closePlayer = () => {
+    setPlaying(false)
+    setPlayerUrl(false)
+  }
 
   return (
     <div>
+      {playing && videos.length > 0 ? (
+        <section>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">{w.title}</div>
+              <div className="mt-0.5 text-[11px] text-dim">播放与详情同一页 · 播放进度每 5 秒自动保存</div>
+            </div>
+            <button
+              type="button"
+              onClick={closePlayer}
+              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs text-muted transition-colors hover:text-fg"
+            >
+              <X className="h-3.5 w-3.5" /> 收起播放器
+            </button>
+          </div>
+          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
+        </section>
+      ) : (
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
         {(w.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
           <div className="absolute inset-0" aria-hidden>
@@ -129,13 +166,14 @@ export function WorkPage() {
             </div>
             {w.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{w.synopsis}</p> : null}
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              {files.some((f) => f.file_kind === 'video') ? (
-                <a
-                  href={`/watch/${w.id}${files.find((f) => f.file_kind === 'video') ? `?file=${files.find((f) => f.file_kind === 'video')!.id}` : ''}`}
+              {videos.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => openPlayer(videos[0].id)}
                   className="flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
                 >
                   <Play className="h-4 w-4 fill-current" /> 播放
-                </a>
+                </button>
               ) : null}
               <button
                 type="button"
@@ -168,6 +206,7 @@ export function WorkPage() {
           </div>
         </div>
       </div>
+      )}
       {editing ? (
         <div className="mt-4">
           <WorkEditForm
@@ -213,12 +252,15 @@ export function WorkPage() {
                 <option value="stereo_sbs">3D 左右</option>
                 <option value="stereo_tb">3D 上下</option>
               </select>
-              <a
-                href={`/watch/${w.id}?file=${f.id}`}
-                className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white"
-              >
-                播放
-              </a>
+              {f.file_kind === 'video' ? (
+                <button
+                  type="button"
+                  onClick={() => openPlayer(f.id)}
+                  className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white"
+                >
+                  播放
+                </button>
+              ) : null}
               <button
                 onClick={() => setActiveFile(activeFile === f.id ? null : f.id)}
                 className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-muted hover:text-fg"

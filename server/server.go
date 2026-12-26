@@ -64,6 +64,9 @@ type server struct {
 
 	scanMu sync.Mutex
 
+	jobMu     sync.Mutex
+	jobCancel map[int64]context.CancelFunc
+
 	dataDir string
 	port    int
 	scrape  *scrape.Service
@@ -110,7 +113,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/libraries/{id}", s.handlePatchLibrary)
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
+	mux.HandleFunc("POST /api/unmatched/{id}/attach", s.handleUnmatchedAttach)
+	mux.HandleFunc("POST /api/unmatched/{id}/create", s.handleUnmatchedCreate)
+	mux.HandleFunc("POST /api/unmatched/{id}/ignore", s.handleUnmatchedIgnore)
 	mux.HandleFunc("GET /api/libraries/{id}/categories", s.handleLibraryCategories)
 	mux.HandleFunc("GET /api/libraries/{id}/category", s.handleLibraryCategoryItems)
 	mux.HandleFunc("GET /api/libraries/{id}/folders", s.handleLibraryFolders)

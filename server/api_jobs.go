@@ -125,8 +125,60 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 
+// registerJobCancel registers a cancel func for a running job so
+// POST /api/jobs/{id}/cancel can stop it. The returned done func must be
+// deferred by the runner (it unregisters and releases the context).
+func (s *server) registerJobCancel(jobID int64) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.jobMu.Lock()
+	if s.jobCancel == nil {
+		s.jobCancel = map[int64]context.CancelFunc{}
+	}
+	s.jobCancel[jobID] = cancel
+	s.jobMu.Unlock()
+	return ctx, func() {
+		s.jobMu.Lock()
+		delete(s.jobCancel, jobID)
+		s.jobMu.Unlock()
+		cancel()
+	}
+}
+
+// handleCancelJob cancels a running scan/scrape job started by this server
+// process. Jobs run by another process (or already finished) answer 409.
+func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	s.jobMu.Lock()
+	cancel := s.jobCancel[id]
+	s.jobMu.Unlock()
+	if cancel == nil {
+		j, err := s.q.GetJob(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "job not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if j.Status != "running" {
+			writeError(w, http.StatusConflict, "job is not running")
+			return
+		}
+		writeError(w, http.StatusConflict, "job is not cancellable from this process")
+		return
+	}
+	cancel()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "job_id": id})
+}
+
 func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool) {
-	ctx := context.Background()
+	ctx, done := s.registerJobCancel(jobID)
+	defer done()
 	sc := &scan.Scanner{Q: s.q, C115: full, SkipProbe: skipProbe}
 	var lastWrite time.Time
 	progress := func(p scan.Progress) {
@@ -146,10 +198,15 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 	}
 	stat, err := sc.Scan(ctx, lib, progress)
 	now := model.Now()
+	bg := context.Background()
 	if err != nil {
-		slog.Warn("scan failed", "library", lib.Name, "job", jobID, "err", err)
-		_ = s.q.FinishJob(ctx, model.FinishJobParams{
-			Status: "failed", Progress: 1, Detail: nsStr("{}"), Error: nsStr(err.Error()),
+		status := "failed"
+		if ctx.Err() != nil {
+			status = "canceled"
+		}
+		slog.Warn("scan job ended", "library", lib.Name, "job", jobID, "status", status, "err", err)
+		_ = s.q.FinishJob(bg, model.FinishJobParams{
+			Status: status, Progress: 1, Detail: nsStr("{}"), Error: nsStr(err.Error()),
 			FinishedAt: nsStr(now), ID: jobID,
 		})
 		return
@@ -159,7 +216,7 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished,
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
 		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk)
-	_ = s.q.FinishJob(ctx, model.FinishJobParams{
+	_ = s.q.FinishJob(bg, model.FinishJobParams{
 		Status: "done", Progress: 1, Detail: nsStr(string(detail)), FinishedAt: nsStr(now), ID: jobID,
 	})
 }

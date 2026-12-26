@@ -183,6 +183,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /vr/{id}", s.handleVRDetail)
 	mux.HandleFunc("GET /api/tls/info", s.handleTLSConfig)
 	mux.HandleFunc("GET /api/tls/ca.crt", s.handleTLSConfig)
+	mux.HandleFunc("GET /api/logs", s.handleLogsTail)
+	mux.HandleFunc("GET /api/logs/archive", s.handleLogsArchive)
 	mux.HandleFunc("GET /api/settings", s.handleListSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)

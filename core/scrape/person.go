@@ -5,9 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/personcat"
 )
@@ -151,11 +160,92 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 	if err != nil {
 		return nil, err
 	}
+	if draft.PortraitURL != "" {
+		ok, perr := s.installPersonPortrait(ctx, p.ID, draft.PortraitURL, "scrape:"+res.Source)
+		if perr != nil {
+			slog.Warn("person portrait install failed", "person", p.ID, "err", perr)
+		} else if ok {
+			fields = append(fields, "avatar")
+		}
+	}
 	res.Status = "ok"
 	res.Fields = fields
 	res.URL = draft.URL
 	res.PortraitURL = draft.PortraitURL
 	return res, nil
+}
+
+// installPersonPortrait downloads the source's portrait as the person's avatar
+// when the person has no avatar yet (a manual avatar / override is never
+// replaced). Returns true when a new avatar image was installed.
+func (s *Service) installPersonPortrait(ctx context.Context, personID int64, url, owner string) (bool, error) {
+	if url == "" || s.DataDir == "" {
+		return false, nil
+	}
+	p, err := s.Q.GetPersonRaw(ctx, personID)
+	if err != nil {
+		return false, err
+	}
+	if p.ImageID.Valid || p.ImageOverrideID.Valid {
+		return false, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("User-Agent", browserUA)
+	client := s.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("portrait HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil {
+		return false, err
+	}
+	if len(data) == 0 {
+		return false, errors.New("empty portrait")
+	}
+	w, h, _ := imageinfo.Dimensions(data)
+	idStr := strconv.FormatInt(personID, 10)
+	relDir := filepath.Join("images", "people", idStr)
+	if err := os.MkdirAll(filepath.Join(s.DataDir, relDir), 0o755); err != nil {
+		return false, err
+	}
+	relPath := filepath.ToSlash(filepath.Join(relDir, fmt.Sprintf("avatar-%d.jpg", time.Now().UnixNano())))
+	if err := os.WriteFile(filepath.Join(s.DataDir, filepath.FromSlash(relPath)), data, 0o644); err != nil {
+		return false, err
+	}
+	res, err := s.Q.InsertPersonAvatar(ctx, model.InsertPersonAvatarParams{
+		PersonID:  sql.NullInt64{Int64: personID, Valid: true},
+		Path:      relPath,
+		Width:     sql.NullInt64{Int64: int64(w), Valid: w > 0},
+		Height:    sql.NullInt64{Int64: int64(h), Valid: h > 0},
+		SourceUrl: nsStr(url),
+		Source:    nsStr(owner),
+		CreatedAt: s.nowStr(),
+	})
+	if err != nil {
+		_ = os.Remove(filepath.Join(s.DataDir, filepath.FromSlash(relPath)))
+		return false, err
+	}
+	imgID, _ := res.LastInsertId()
+	if err := s.Q.SetPersonImageOverride(ctx, model.SetPersonImageOverrideParams{
+		ImageID:         sql.NullInt64{Int64: imgID, Valid: true},
+		ImageOverrideID: sql.NullInt64{Int64: imgID, Valid: true},
+		UpdatedAt:       s.nowStr(),
+		ID:              personID,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) personAliases(ctx context.Context, personID int64) []string {

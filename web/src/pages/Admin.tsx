@@ -15,7 +15,7 @@ import {
   type Tag,
 } from '../api'
 
-type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'invalid' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account' | 'settings'
+type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'invalid' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account' | 'settings' | 'logs'
 type Icon = React.ComponentType<{ className?: string }>
 
 const TABS: { key: Tab; label: string }[] = [
@@ -50,7 +50,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
       { key: 'scrape', label: '刮削源', icon: Database },
     ],
   },
-  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }, { key: 'settings', label: '系统设置', icon: Settings }] },
+  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }, { key: 'settings', label: '系统设置', icon: Settings }, { key: 'logs', label: '日志', icon: FileX2 }] },
 ]
 
 const panel = 'rounded-xl border border-white/[0.06] bg-surface'
@@ -149,6 +149,7 @@ export default function AdminPage() {
         {tab === 'unmatched' ? <UnmatchedTab /> : null}
         {tab === 'duplicates' ? <DuplicatesTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}
+        {tab === 'logs' ? <LogsTab /> : null}
         {tab === 'invalid' ? <InvalidMediaTab /> : null}
         {tab === 'people' ? <PeopleTab /> : null}
         {tab === 'tags' ? <TagsTab /> : null}
@@ -1163,6 +1164,37 @@ function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => 
           <button type="button" onClick={() => save('')} disabled={busy} className={`${btn} h-8`}>清空</button>
         ) : null}
       </div>
+    </div>
+  )
+}
+
+function LogsTab() {
+  const [lines, setLines] = useState(300)
+  const q = useQuery({ queryKey: ['logs', lines], queryFn: () => api<{ lines: string[]; path: string; exists: boolean }>(`/api/logs?lines=${lines}`), refetchInterval: 5000 })
+  const rows = q.data?.lines ?? []
+  return (
+    <div>
+      <PageHead
+        title="日志"
+        desc={`服务端 slog 输出（${q.data?.path ?? ''}）。最多取最后 2000 行，每 5 秒刷新。`}
+        actions={
+          <div className="flex items-center gap-2">
+            <select value={String(lines)} onChange={(e) => setLines(Number(e.target.value))} className={input}>
+              <option value="100">100 行</option>
+              <option value="300">300 行</option>
+              <option value="1000">1000 行</option>
+              <option value="2000">2000 行</option>
+            </select>
+            <button type="button" onClick={() => q.refetch()} className={`${btn} h-8`}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>
+            <a href="/api/logs/archive" className={`${btn} h-8`}><Download className="h-3.5 w-3.5" /> 下载归档</a>
+          </div>
+        }
+      />
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : rows.length === 0 ? <EmptyHint>暂无日志（{q.data?.exists === false ? '日志文件还没生成' : '空'}）</EmptyHint> : (
+        <pre className="max-h-[70vh] overflow-auto rounded-xl border border-white/[0.06] bg-bg p-3 font-mono text-[11px] leading-relaxed text-muted">
+          {rows.join('\n')}
+        </pre>
+      )}
     </div>
   )
 }

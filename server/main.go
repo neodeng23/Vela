@@ -4,9 +4,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 )
 
@@ -55,6 +57,9 @@ func main() {
 		return
 	}
 
+	if err := setupLogFile(*data); err != nil {
+		fmt.Fprintln(os.Stderr, "log file:", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := runServe(ctx, *port, *data); err != nil {
@@ -68,4 +73,21 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       vela-server --version")
 	fmt.Fprintln(os.Stderr, "       vela-server c115 login | ls <path|cid> | read <pickcode> <offset> <len>")
 	fmt.Fprintln(os.Stderr, "       vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N]")
+}
+
+// setupLogFile tees slog output to <dataDir>/logs/vela.log (append) while
+// keeping stderr, so the admin 日志 tab / archive download has a file to read.
+func setupLogFile(dataDir string) error {
+	dir := filepath.Join(dataDir, "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "vela.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	w := io.MultiWriter(os.Stderr, f)
+	// Keep slog's default text handler format (time level msg attrs).
+	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
+	return nil
 }

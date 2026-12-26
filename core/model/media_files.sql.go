@@ -365,6 +365,20 @@ func (q *Queries) MarkMediaFileInvalid(ctx context.Context, id int64) error {
 	return err
 }
 
+const setMediaFileProjection = `-- name: SetMediaFileProjection :exec
+UPDATE media_file SET projection = ? WHERE id = ? AND projection = 'flat'
+`
+
+type SetMediaFileProjectionParams struct {
+	Projection string `json:"projection"`
+	ID         int64  `json:"id"`
+}
+
+func (q *Queries) SetMediaFileProjection(ctx context.Context, arg SetMediaFileProjectionParams) error {
+	_, err := q.db.ExecContext(ctx, setMediaFileProjection, arg.Projection, arg.ID)
+	return err
+}
+
 const updateMediaFileParsed = `-- name: UpdateMediaFileParsed :exec
 UPDATE media_file
 SET parsed_number = ?, edition = ?, parse_error = ?, match_status = ?, work_id = ?, episode_range = ?

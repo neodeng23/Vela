@@ -29,6 +29,9 @@ UPDATE media_file
 SET parsed_number = ?, edition = ?, parse_error = ?, match_status = ?, work_id = ?, episode_range = ?
 WHERE id = ?;
 
+-- name: SetMediaFileProjection :exec
+UPDATE media_file SET projection = ? WHERE id = ? AND projection = 'flat';
+
 -- name: UpdateMediaFileProbe :exec
 UPDATE media_file
 SET container = ?, video_codec = ?, audio_codec = ?, pixel_format = ?, width = ?, height = ?,

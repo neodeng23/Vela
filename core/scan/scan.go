@@ -644,6 +644,14 @@ func (s *Scanner) processVideo(ctx context.Context, st *scanState, sf *snapFile,
 		if err != nil {
 			return err
 		}
+		// VR projection is inferred from the file name only for local
+		// libraries (the NAS PVR library); 115 JAV libraries carry codes like
+		// MUCH-180 / SONE-360 that would false-positive.
+		if st.lib.Source == "local" {
+			if proj := naming.DetectProjection(sf.FileName); proj != "" {
+				_ = s.Q.SetMediaFileProjection(ctx, model.SetMediaFileProjectionParams{Projection: proj, ID: id})
+			}
+		}
 		if !s.SkipProbe {
 			if err := s.writeProbe(ctx, id, prof, probeErr); err != nil {
 				return err

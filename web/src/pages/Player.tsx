@@ -44,6 +44,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const customSubTrackRef = useRef<TextTrack | null>(null)
   const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(containerRef, videoRef)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [thumbMeta, setThumbMeta] = useState<ThumbsMeta | null>(null)
   const [thumbHover, setThumbHover] = useState<number | null>(null)
 
@@ -958,13 +959,18 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       setError('当前视频源不允许截帧')
       return
     }
-    canvas.toBlob((blob) => {
+    canvas.toBlob(async (blob) => {
       if (!blob) return
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = `vela-${workId}-${Math.floor(v.currentTime || 0)}.png`
-      a.click()
-      window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      try {
+        const fd = new FormData()
+        fd.append('file', blob, `vela-${workId}-${Math.floor(v.currentTime || 0)}.png`)
+        const res = await fetch(`/api/works/${workId}/cover`, { method: 'POST', body: fd })
+        if (!res.ok) throw new Error((await res.text()).slice(0, 120))
+        setNotice('已设为封面')
+        window.setTimeout(() => setNotice(''), 2500)
+      } catch (e) {
+        setError('设为封面失败：' + (e as Error).message)
+      }
     }, 'image/png')
   }, [workId])
 
@@ -1184,6 +1190,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             </div>
           ) : null}
 
+          {notice ? (
+            <div className="pointer-events-none absolute bottom-20 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-xs text-fg">{notice}</div>
+          ) : null}
           {error ? (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-fg">
               <div className="text-red-400">{error}</div>
@@ -1345,7 +1354,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                       ))}
                     </select>
                   </label>
-                  <button type="button" onClick={screenshot} title="截帧 (C)" aria-label="截帧" className={ctlBtn}>
+                  <button type="button" onClick={screenshot} title="截帧设封面 (C)" aria-label="截帧设封面" className={ctlBtn}>
                     <Camera className="h-5 w-5" />
                   </button>
                   <button

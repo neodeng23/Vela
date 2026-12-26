@@ -86,6 +86,15 @@ func (q *Queries) DeleteWorkPersonsByPerson(ctx context.Context, personID int64)
 	return err
 }
 
+const demoteWorkPosters = `-- name: DemoteWorkPosters :exec
+UPDATE image SET kind = 'still' WHERE work_id = ? AND kind = 'poster'
+`
+
+func (q *Queries) DemoteWorkPosters(ctx context.Context, workID sql.NullInt64) error {
+	_, err := q.db.ExecContext(ctx, demoteWorkPosters, workID)
+	return err
+}
+
 const getPersonByID = `-- name: GetPersonByID :one
 SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ? AND merged_into IS NULL
 `
@@ -810,6 +819,21 @@ type SetPersonOwnersParams struct {
 
 func (q *Queries) SetPersonOwners(ctx context.Context, arg SetPersonOwnersParams) error {
 	_, err := q.db.ExecContext(ctx, setPersonOwners, arg.FieldOwners, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setWorkFieldOwners = `-- name: SetWorkFieldOwners :exec
+UPDATE work SET field_owners = ?, updated_at = ? WHERE id = ?
+`
+
+type SetWorkFieldOwnersParams struct {
+	FieldOwners string `json:"field_owners"`
+	UpdatedAt   string `json:"updated_at"`
+	ID          int64  `json:"id"`
+}
+
+func (q *Queries) SetWorkFieldOwners(ctx context.Context, arg SetWorkFieldOwnersParams) error {
+	_, err := q.db.ExecContext(ctx, setWorkFieldOwners, arg.FieldOwners, arg.UpdatedAt, arg.ID)
 	return err
 }
 

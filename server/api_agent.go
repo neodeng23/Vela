@@ -45,6 +45,7 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "works.scrape_apply", "method": "POST", "path": "/api/works/{id}/scrape/apply", "body": map[string]any{"token": "...", "fields": []string{}}, "description": "应用预览中勾选的字段"},
 			{"id": "works.scrape_search", "method": "POST", "path": "/api/works/{id}/scrape/search", "body": map[string]any{"query": "片名/剧名"}, "description": "影视作品（movie/series）手动刮削：按输入名字搜候选与来源，供选择"},
 			{"id": "works.scrape_candidate", "method": "POST", "path": "/api/works/{id}/scrape/candidate", "body": map[string]any{"source": "候选来源（如 tmdb）", "id": "候选 ID（如 movie:550 / tv:70523）"}, "description": "影视作品手动刮削：用选中的候选执行刮削"},
+			{"id": "works.cover_upload", "method": "POST", "path": "/api/works/{id}/cover", "description": "上传封面图（multipart file，如播放器截帧）；旧 poster 转 still，owner=user"},
 			{"id": "works.batch", "method": "POST", "path": "/api/works/batch", "body": map[string]any{"action": "delete|move", "work_ids": []int{}, "target_library_id": 0, "target_cid": "115 可选", "target_path": "本地相对目录可选"}, "description": "整作品批量删除/移动；逐文件返回结果"},
 			{"id": "files.rename", "method": "POST", "path": "/api/files/{id}/rename", "body": map[string]any{"name": "新文件名（不能改扩展名）"}, "description": "重命名单个媒体文件并同步 DB"},
 			{"id": "files.move", "method": "POST", "path": "/api/files/{id}/move", "body": map[string]any{"target_library_id": 0, "target_cid": "115 目标目录 cid", "target_path": "本地目标相对目录"}, "description": "移动单个媒体文件到目标库/目录并同步 DB"},

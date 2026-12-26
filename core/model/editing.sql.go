@@ -155,6 +155,28 @@ func (q *Queries) GetTagByID(ctx context.Context, id int64) (GetTagByIDRow, erro
 	return i, err
 }
 
+const insertPersonAlias = `-- name: InsertPersonAlias :exec
+INSERT OR IGNORE INTO person_alias (person_id, alias, normalized_alias, source)
+VALUES (?, ?, ?, ?)
+`
+
+type InsertPersonAliasParams struct {
+	PersonID        int64  `json:"person_id"`
+	Alias           string `json:"alias"`
+	NormalizedAlias string `json:"normalized_alias"`
+	Source          string `json:"source"`
+}
+
+func (q *Queries) InsertPersonAlias(ctx context.Context, arg InsertPersonAliasParams) error {
+	_, err := q.db.ExecContext(ctx, insertPersonAlias,
+		arg.PersonID,
+		arg.Alias,
+		arg.NormalizedAlias,
+		arg.Source,
+	)
+	return err
+}
+
 const insertPersonAvatar = `-- name: InsertPersonAvatar :execresult
 INSERT INTO image (kind, person_id, path, width, height, source_url, source, created_at)
 VALUES ('avatar', ?, ?, ?, ?, ?, ?, ?)

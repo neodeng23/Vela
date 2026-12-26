@@ -1531,3 +1531,198 @@ func TestServiceRoutingOverride(t *testing.T) {
 		t.Fatalf("fc2 default route = %v", r)
 	}
 }
+
+// babepediaPageHTML mirrors Peach's western_profiles fixture (h1#babename,
+// h2#aka, personal-info-block items, #profbox2 primary portrait anchor).
+const babepediaPageHTML = `<html><body>
+<h1 id="babename">Christy White</h1>
+<h2 id="aka"><small>Also known as:</small>Christine White - Christina Andreadou<img id="aliasinfobtn"></h2>
+<div id="personal-info-block">
+<div class="info-item"><span class="label">Born:</span><span class="value">Monday 17th of September 2001</span></div>
+<div class="info-item"><span class="label">Height:</span><span class="value">5'6" (or 167 cm)</span></div>
+<div class="info-item"><span class="label">Measurements:</span><span class="value">34–26–34 in (B–W–H)</span></div>
+<div class="info-item"><span class="label">Bra/cup size:</span><span class="value">32B - JP: 70C</span></div>
+<div class="info-item"><span class="label">Years active:</span><span class="value">2021–present</span></div>
+<div class="info-item"><span class="label">Birthplace:</span><span class="value">Thessaloniki, Greece (#20)</span></div>
+</div>
+<div id="profbox2"><a class="img" href="/pics/Christy_White.jpg"><img src="/pics/thumbs/Christy_White.jpg"></a></div>
+</body></html>`
+
+func TestBabepediaFetchPerson(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, babepediaPageHTML)
+	}))
+	defer srv.Close()
+	b := NewBabepedia(t.TempDir())
+	b.HTTP = srv.Client()
+	b.Base = srv.URL
+	b.slot = NewSlot("", "babe-test", 0)
+	d, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Christy White"})
+	if err != nil {
+		t.Fatalf("fetch person: %v", err)
+	}
+	if d.BirthDate != "2001-09-17" || d.HeightCm != 167 || d.BustCm != 86 || d.WaistCm != 66 || d.HipCm != 86 || d.Cup != "C" {
+		t.Fatalf("profile = %+v", d)
+	}
+	if d.DebutYear != 2021 || d.Birthplace != "Thessaloniki, Greece" {
+		t.Fatalf("debut/birthplace = %+v", d)
+	}
+	if len(d.Aliases) != 2 || d.Aliases[0] != "Christine White" || d.Aliases[1] != "Christina Andreadou" {
+		t.Fatalf("aliases = %v", d.Aliases)
+	}
+	if d.MatchedName != "Christy White" || d.URL == "" || d.SourceID == "" {
+		t.Fatalf("identity = %q %q %q", d.MatchedName, d.URL, d.SourceID)
+	}
+	if d.PortraitURL != srv.URL+"/pics/Christy_White.jpg" {
+		t.Fatalf("portrait = %q", d.PortraitURL)
+	}
+	// An alias of the performer still resolves (identity may match on aka).
+	if _, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Someone Else", Aliases: []string{"Christine White"}}); err != nil {
+		t.Fatalf("alias match: %v", err)
+	}
+	// A different name is an identity mismatch, not a valid profile.
+	if _, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Someone Else"}); err == nil ||
+		strings.Contains(err.Error(), "not found") {
+		t.Fatalf("identity mismatch err = %v", err)
+	}
+}
+
+func TestBabepediaCloudflareIsRefusal(t *testing.T) {
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"403 challenge", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<html><title>Just a moment...</title></html>`)
+		}},
+		{"200 challenge page", func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `<html><script src="/cdn-cgi/challenge-platform/x"></script>Just a moment...</html>`)
+		}},
+		{"redirect to login", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/login" {
+				io.WriteString(w, `<html>login</html>`)
+				return
+			}
+			http.Redirect(w, r, "/login", http.StatusFound)
+		}},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(tc.handler)
+		b := NewBabepedia(t.TempDir())
+		b.HTTP = srv.Client()
+		b.Base = srv.URL
+		b.slot = NewSlot("", "babe-test", 0)
+		_, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Christy White"})
+		srv.Close()
+		var rl *RateLimitError
+		if !errors.As(err, &rl) {
+			t.Fatalf("%s: err = %v (want RateLimitError)", tc.name, err)
+		}
+	}
+}
+
+type fakePersonSource struct {
+	name    string
+	policy  Policy
+	search  func(ctx context.Context, q PersonQuery) (*PersonDraft, error)
+	calls   int
+	lastReq PersonQuery
+}
+
+func (f *fakePersonSource) Name() string   { return f.name }
+func (f *fakePersonSource) Policy() Policy { return f.policy }
+func (f *fakePersonSource) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraft, error) {
+	f.calls++
+	f.lastReq = q
+	return f.search(ctx, q)
+}
+
+func TestServiceScrapePersonPersistsProfile(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	res, err := db.Exec(`INSERT INTO person (name, normalized_name, kind, category, created_at, updated_at) VALUES ('Gianna Michaels', 'giannamichaels', 'person', 'western_adult', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := res.LastInsertId()
+	// A JAV performer has no performer-profile source yet.
+	res2, _ := db.Exec(`INSERT INTO person (name, normalized_name, kind, category, created_at, updated_at) VALUES ('三上悠亜', '三上悠亜', 'jav_performer', 'japanese_adult', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`)
+	javPid, _ := res2.LastInsertId()
+
+	svc := NewService(q, db, dir)
+	fake := &fakePersonSource{name: "babepedia", policy: javdbPolicy, search: func(ctx context.Context, pq PersonQuery) (*PersonDraft, error) {
+		return &PersonDraft{
+			Source: "babepedia", URL: "https://www.babepedia.com/babe/Gianna_Michaels", MatchedName: "Gianna Michaels",
+			BirthDate: "1983-06-06", HeightCm: 177, BustCm: 104, WaistCm: 74, HipCm: 104, Cup: "G",
+			Birthplace: "Seattle, Washington, United States", DebutYear: 2004,
+			Aliases: []string{"Gianna Rossi", "Becky"},
+		}, nil
+	}}
+	svc.SetPersonSource(fake)
+
+	out, err := svc.ScrapePerson(ctx, pid)
+	if err != nil || out.Status != "ok" || out.Source != "babepedia" {
+		t.Fatalf("scrape person = %+v %v", out, err)
+	}
+	p, _ := q.GetPersonRaw(ctx, pid)
+	if p.Birthday.String != "1983-06-06" || p.HeightCm.Int64 != 177 || p.BustCm.Int64 != 104 ||
+		p.WaistCm.Int64 != 74 || p.HipsCm.Int64 != 104 || p.Cup.String != "G" ||
+		p.Birthplace.String != "Seattle, Washington, United States" || p.DebutYear.Int64 != 2004 {
+		t.Fatalf("person = %+v", p)
+	}
+	var owners map[string]string
+	_ = json.Unmarshal([]byte(p.FieldOwners), &owners)
+	if owners["birthday"] != "scrape:babepedia" || owners["height_cm"] != "scrape:babepedia" {
+		t.Fatalf("owners = %+v", owners)
+	}
+	aliases, _ := q.ListAllPersonAliases(ctx)
+	if len(aliases) != 2 || aliases[0].Alias != "Gianna Rossi" || aliases[0].Source != "scrape:babepedia" {
+		t.Fatalf("aliases = %+v", aliases)
+	}
+
+	// user-owned field survives a re-scrape; missing draft value keeps stored value.
+	owners["birthday"] = "user"
+	b, _ := json.Marshal(owners)
+	_, _ = db.Exec(`UPDATE person SET field_owners=? WHERE id=?`, string(b), pid)
+	fake.search = func(ctx context.Context, pq PersonQuery) (*PersonDraft, error) {
+		return &PersonDraft{Source: "babepedia", BirthDate: "1999-01-01", HeightCm: 170}, nil
+	}
+	out, err = svc.ScrapePerson(ctx, pid)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("rescrape = %+v %v", out, err)
+	}
+	p, _ = q.GetPersonRaw(ctx, pid)
+	if p.Birthday.String != "1983-06-06" {
+		t.Fatalf("user-owned birthday overwritten: %q", p.Birthday.String)
+	}
+	if p.HeightCm.Int64 != 170 {
+		t.Fatalf("height not updated: %d", p.HeightCm.Int64)
+	}
+	if p.Cup.String != "G" {
+		t.Fatalf("missing draft value wiped cup: %q", p.Cup.String)
+	}
+
+	// non-western category → skipped, source not called
+	before := fake.calls
+	out, err = svc.ScrapePerson(ctx, javPid)
+	if err != nil || out.Status != "skipped" || fake.calls != before {
+		t.Fatalf("jav person = %+v %v calls=%d", out, err, fake.calls)
+	}
+	// cooldown blocks the source (skipped, no request)
+	svc2 := NewService(q, db, dir)
+	fake2 := &fakePersonSource{name: "babepedia", policy: javdbPolicy, search: func(ctx context.Context, pq PersonQuery) (*PersonDraft, error) { return nil, nil }}
+	svc2.SetPersonSource(fake2)
+	if err := q.UpsertSourceCooldown(ctx, model.UpsertSourceCooldownParams{Source: "babepedia", Reason: sql.NullString{String: "x", Valid: true}, Until: "2099-01-01T00:00:00Z", Strikes: 1, UpdatedAt: "2026-12-26T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = svc2.ScrapePerson(ctx, pid)
+	if err != nil || out.Status != "skipped" || fake2.calls != 0 {
+		t.Fatalf("cooldown scrape = %+v %v calls=%d", out, err, fake2.calls)
+	}
+}

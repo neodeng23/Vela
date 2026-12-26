@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scrape"
 )
 
 type gfriendsEntry struct {
@@ -554,4 +555,26 @@ func strconvParseID(s string) (int64, error) {
 		return 0, errors.New("invalid id")
 	}
 	return id, nil
+}
+
+// handlePersonScrapeProfile runs the performer-profile scrape for one person
+// (Peach's performer-info flow: babepedia profile page -> profile fields and
+// aliases). Only western / western_adult persons have a performer-profile
+// source; other categories answer status=skipped.
+func (s *server) handlePersonScrapeProfile(w http.ResponseWriter, r *http.Request) {
+	id, err := strconvParseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	res, err := s.scrapeService().ScrapePerson(r.Context(), id)
+	if errors.Is(err, scrape.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

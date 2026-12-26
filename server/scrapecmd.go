@@ -16,12 +16,13 @@ import (
 //	vela-server scrape work <work_id> [work_id...]
 //	vela-server scrape url <work_id> <javdb|javbus work-page URL>
 //	vela-server scrape lib <library_id> [--kind movie|jav|...] [--limit N] [--all]
+//	vela-server scrape person <person_id> [person_id...]
 //
 // scrape lib follows the HTTP default: it only visits works without a
 // successful scrape record yet; --all re-scrapes every work (limit 0 = no cap).
 func runScrape(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N] [--all]")
+		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N] [--all] | scrape person <id>...")
 	}
 	db, q, err := openModel()
 	if err != nil {
@@ -77,6 +78,32 @@ func runScrape(ctx context.Context, args []string) error {
 		fmt.Printf("%s\n", b)
 		if res.Status != "ok" {
 			return fmt.Errorf("link scrape status %s", res.Status)
+		}
+		return nil
+	case "person":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: vela-server scrape person <person_id>...")
+		}
+		rc := 0
+		for _, a := range args[1:] {
+			id, err := strconv.ParseInt(a, 10, 64)
+			if err != nil {
+				return fmt.Errorf("invalid person id %q", a)
+			}
+			res, err := svc.ScrapePerson(ctx, id)
+			if err != nil {
+				fmt.Printf("person %d ERROR %v\n", id, err)
+				rc = 1
+				continue
+			}
+			b, _ := json.Marshal(res)
+			fmt.Printf("%s\n", b)
+			if res.Status != "ok" && res.Status != "skipped" {
+				rc = 1
+			}
+		}
+		if rc != 0 {
+			return fmt.Errorf("some persons were not scraped")
 		}
 		return nil
 	case "lib":

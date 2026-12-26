@@ -29,8 +29,9 @@ type Service struct {
 	HTTP    *http.Client
 	Now     func() time.Time
 
-	sources map[string]Source
-	routing *routingTable
+	sources       map[string]Source
+	personSources map[string]PersonSource
+	routing       *routingTable
 }
 
 // NewService wires the scrape sources; each source brings its own Policy,
@@ -48,6 +49,12 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	}
 	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	s.sources = map[string]Source{}
+	s.personSources = map[string]PersonSource{}
+	for _, ps := range []PersonSource{
+		NewBabepedia(dataDir),
+	} {
+		s.personSources[ps.Name()] = ps
+	}
 	for _, sc := range []Source{
 		NewTMDB(keyFn, dataDir),
 		NewR18Dev(dataDir),

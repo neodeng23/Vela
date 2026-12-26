@@ -59,6 +59,7 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "persons.avatar", "method": "POST", "path": "/api/persons/{id}/avatar", "body": map[string]any{"url": "http(s) 图片地址", "crop": map[string]any{"x": 0, "y": 0, "w": 1, "h": 1}}, "description": "设置自定义头像（也支持 multipart file 上传或 category+file 选 Gfriends）"},
 			{"id": "persons.merge_candidates", "method": "GET", "path": "/api/persons/{id}/merge-candidates", "description": "可能的重复演员候选（合并前确认）"},
 			{"id": "persons.merge", "method": "POST", "path": "/api/persons/merge", "body": map[string]any{"source_id": 0, "target_id": 0}, "description": "合并重复演员（需用户确认）"},
+			{"id": "persons.scrape_profile", "method": "POST", "path": "/api/persons/{id}/scrape-profile", "description": "按演员姓名抓资料页（欧美演员走 babepedia 档案：生日/身高/三围/罩杯/出生地/出道年 + 别名）；其他分类返回 skipped"},
 		},
 		"state_endpoint": "/api/agent/v1/state",
 		"rules": []string{

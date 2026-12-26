@@ -248,6 +248,61 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ],
           ],
         ),
+        if (_activeFile != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: _playerKey,
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.play_circle_outline,
+                      size: 18,
+                      color: VelaColors.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '正在播放 · ${d.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => setState(() => _activeFile = null),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('收起播放器'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: VelaColors.muted,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: PlayerPanel(
+                      key: ValueKey(_activeFile!.id),
+                      api: widget.api,
+                      workId: d.id,
+                      fileId: _activeFile!.id,
+                      detail: d,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
@@ -474,7 +529,53 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     onTap: () => _openLink(
                       EntityPage(api: widget.api, kind: 'person', id: p.id),
                     ),
-                    child: VelaTag(p.name),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+                      decoration: BoxDecoration(
+                        color: VelaColors.surface2,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipOval(
+                            child: SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: p.imageId > 0
+                                  ? VelaImage(
+                                      api: widget.api,
+                                      url: '/image/${p.imageId}',
+                                      width: 96,
+                                      placeholderIcon: Icons.person_outline,
+                                    )
+                                  : Container(
+                                      color: Colors.white.withValues(alpha: 0.08),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        p.name.isNotEmpty
+                                            ? p.name.substring(0, 1)
+                                            : '?',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: VelaColors.dim,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            p.name,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: VelaColors.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -492,61 +593,6 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               },
             ),
           ),
-        if (_activeFile != null) ...[
-          const SizedBox(height: 10),
-          Container(
-            key: _playerKey,
-            padding: const EdgeInsets.only(top: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.play_circle_outline,
-                      size: 18,
-                      color: VelaColors.accent,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '正在播放 · ${d.title}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => setState(() => _activeFile = null),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: const Text('收起播放器'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: VelaColors.muted,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1100),
-                    child: PlayerPanel(
-                      key: ValueKey(_activeFile!.id),
-                      api: widget.api,
-                      workId: d.id,
-                      fileId: _activeFile!.id,
-                      detail: d,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
         SectionTitle('媒体源（${d.files.length}）'),
         if (d.files.isEmpty)
           const Text(

@@ -177,15 +177,22 @@ class ContinueItem {
 }
 
 class PersonRef {
-  PersonRef({required this.id, required this.name, required this.role});
+  PersonRef({
+    required this.id,
+    required this.name,
+    required this.role,
+    this.imageId = 0,
+  });
   final int id;
   final String name;
   final String role;
+  final int imageId;
 
   factory PersonRef.fromJson(Map<String, dynamic> j) => PersonRef(
     id: asInt(j['person_id']),
     name: asStr(j['name']),
     role: asStr(j['role']),
+    imageId: asInt(j['image_id']),
   );
 }
 

@@ -178,6 +178,24 @@ export function WorkPage() {
           </>
         ) : null}
       </div>
+      {playing && videos.length > 0 ? (
+        <section id="work-player" className="mb-4 scroll-mt-20">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">正在播放 · {w.title}</div>
+              <div className="mt-0.5 text-[11px] text-dim">播放进度每 5 秒自动保存</div>
+            </div>
+            <button
+              type="button"
+              onClick={closePlayer}
+              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs text-muted transition-colors hover:text-fg"
+            >
+              <X className="h-3.5 w-3.5" /> 收起播放器
+            </button>
+          </div>
+          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
+        </section>
+      ) : null}
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
         {(w.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
           <div className="absolute inset-0" aria-hidden>
@@ -281,10 +299,28 @@ export function WorkPage() {
               </div>
             ) : null}
             {persons.length > 0 ? (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-[11px] text-dim">演员</span>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs text-dim">演员</span>
                 {persons.map((p) => (
-                  <Link key={p.person_id + p.role} to="/person/$id" params={{ id: String(p.person_id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
+                  <Link
+                    key={p.person_id + p.role}
+                    to="/person/$id"
+                    params={{ id: String(p.person_id) }}
+                    className="flex items-center gap-2 rounded-full bg-white/[0.06] py-1 pl-1 pr-3 text-sm text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
+                  >
+                    {p.image_id ? (
+                      <img
+                        src={`/image/${p.image_id}?w=96`}
+                        alt=""
+                        className="h-9 w-9 rounded-full object-cover"
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs text-dim">
+                        {p.name.slice(0, 1)}
+                      </span>
+                    )}
                     {p.name}
                   </Link>
                 ))}
@@ -293,24 +329,6 @@ export function WorkPage() {
           </div>
         </div>
       </div>
-      {playing && videos.length > 0 ? (
-        <section id="work-player" className="mt-4 scroll-mt-20">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">正在播放 · {w.title}</div>
-              <div className="mt-0.5 text-[11px] text-dim">播放器在介绍下方 · 播放进度每 5 秒自动保存</div>
-            </div>
-            <button
-              type="button"
-              onClick={closePlayer}
-              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs text-muted transition-colors hover:text-fg"
-            >
-              <X className="h-3.5 w-3.5" /> 收起播放器
-            </button>
-          </div>
-          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
-        </section>
-      ) : null}
       {editing ? (
         <div className="mt-4">
           <WorkEditForm

@@ -1,0 +1,121 @@
+// Layout probe: renders the main pages against a live Vela server at the
+// desktop window size and fails on any FlutterError (overflow, assertion…).
+// Skipped automatically when no server answers on 127.0.0.1:7788.
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vela_desktop/api.dart';
+import 'package:vela_desktop/library_scope.dart';
+import 'package:vela_desktop/pages/admin_page.dart';
+import 'package:vela_desktop/pages/entity_page.dart';
+import 'package:vela_desktop/pages/folders_page.dart';
+import 'package:vela_desktop/pages/home_page.dart';
+import 'package:vela_desktop/pages/work_page.dart';
+import 'package:vela_desktop/theme.dart';
+
+Future<bool> _serverUp() async {
+  try {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    final req = await c.getUrl(Uri.parse('http://127.0.0.1:7788/api/libraries'));
+    final res = await req.close();
+    await res.drain<void>();
+    c.close(force: true);
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+void main() {
+  setUpAll(() {
+    // flutter_test blocks real HTTP by default; this probe talks to a local
+    // server, so restore the real HttpClient.
+    HttpOverrides.global = null;
+  });
+
+  testWidgets('main pages render without layout errors', (tester) async {
+    await tester.runAsync(() async {
+      if (!await _serverUp()) {
+        // ignore: avoid_print
+        print('ui probe skipped: no server on 127.0.0.1:7788');
+        return;
+      }
+      tester.view.physicalSize = const Size(1455, 909);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final api = ApiClient('http://127.0.0.1:7788');
+      final libs = await api.libraries();
+      final lib = libs.firstWhere(
+        (l) => l.name == 'J',
+        orElse: () => libs.first,
+      );
+      final works = await api.works(libraryIds: {lib.id}, limit: 5);
+      final workId = works.items.isNotEmpty ? works.items.first.id : 0;
+      final persons = await api.persons(limit: 5);
+
+      final scope = LibraryScope(api);
+      await scope.load();
+      addTearDown(scope.dispose);
+
+      Future<void> probe(String name, Widget page) async {
+        final errors = <String>[];
+        final prev = FlutterError.onError;
+        FlutterError.onError = (details) {
+          errors.add(details.exceptionAsString().split('\n').first);
+        };
+        try {
+          await tester.pumpWidget(
+            MaterialApp(theme: buildVelaTheme(), home: Scaffold(body: page)),
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump(const Duration(milliseconds: 600));
+          final ex = tester.takeException();
+          if (ex != null) errors.add('$ex'.split('\n').first);
+        } finally {
+          FlutterError.onError = prev;
+        }
+        // ignore: avoid_print
+        print('probe $name: ${errors.isEmpty ? 'OK' : errors.join(' | ')}');
+        expect(errors, isEmpty, reason: '$name layout errors');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+
+      // Also probe a narrower window: overflow bugs usually show up there.
+      tester.view.physicalSize = const Size(1024, 768);
+      await probe('home@1024', HomePage(api: api, scope: scope));
+      await probe('folders@1024', FoldersPage(api: api, scope: scope, initialLibraryId: lib.id));
+      tester.view.physicalSize = const Size(1455, 909);
+      await tester.pump();
+      await probe('home', HomePage(api: api, scope: scope));
+      await probe(
+        'folders',
+        FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
+      );
+      await probe(
+        'folders-folders-mode',
+        FoldersPage(
+          api: api,
+          scope: scope,
+          initialLibraryId: lib.id,
+          initialWorksMode: false,
+        ),
+      );
+      await probe('admin', AdminPage(api: api));
+      if (workId > 0) {
+        await probe(
+          'work',
+          WorkDetailPage(api: api, workId: workId, title: ''),
+        );
+      }
+      if (persons.items.isNotEmpty) {
+        await probe(
+          'person',
+          EntityPage(api: api, kind: 'person', id: persons.items.first.id),
+        );
+      }
+    });
+  }, timeout: const Timeout(Duration(minutes: 3)));
+}

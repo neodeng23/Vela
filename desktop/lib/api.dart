@@ -827,6 +827,38 @@ class ApiClient {
   Future<dynamic> cleanupImages() =>
       _request('POST', '/api/images/cleanup', body: const {});
 
+  Future<Map<String, dynamic>> logs({int lines = 300}) async {
+    final j = await _request('GET', '/api/logs', query: {'lines': '$lines'});
+    return asMap(j);
+  }
+
+  Future<Map<String, dynamic>> invalidMedia({int limit = 300}) async {
+    final j = await _request(
+      'GET',
+      '/api/media/invalid',
+      query: {'limit': '$limit'},
+    );
+    return asMap(j);
+  }
+
+  Future<int> cleanupInvalidMedia() async {
+    final j = await _request(
+      'POST',
+      '/api/media/invalid/cleanup',
+      body: const {},
+    );
+    return asInt(asMap(j)['deleted']);
+  }
+
+  Future<List<Map<String, dynamic>>> settings() async {
+    final j = await _request('GET', '/api/settings');
+    return asMapList(j is Map ? j['items'] : null);
+  }
+
+  Future<void> putSetting(String key, String value) async {
+    await _request('PUT', '/api/settings', body: {'key': key, 'value': value});
+  }
+
   /// GET /api/libraries without throwing: used to probe that a server is up.
   Future<bool> ping() async {
     try {

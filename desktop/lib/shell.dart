@@ -562,8 +562,8 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                     children: [
                       Icon(
                         expanded
-                            ? Icons.keyboard_double_arrow_left
-                            : Icons.keyboard_double_arrow_right,
+                            ? Icons.chevron_left
+                            : Icons.chevron_right,
                         size: expanded ? 16 : 18,
                         color: VelaColors.muted,
                       ),
@@ -633,7 +633,7 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(
-                        Icons.deselect,
+                        Icons.check_box_outline_blank,
                         size: 15,
                         color: VelaColors.dim,
                       ),

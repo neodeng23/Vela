@@ -29,11 +29,14 @@ class _AdminPageState extends State<AdminPage> {
     ('unmatched', '未匹配', Icons.error_outline),
     ('duplicates', '重复媒体', Icons.copy_outlined),
     ('organize', '整理', Icons.folder_open_outlined),
+    ('invalid', '无效媒体', Icons.broken_image_outlined),
     ('people', '演员', Icons.people_outline),
     ('tags', '标签', Icons.sell_outlined),
     ('jobs', '任务中心', Icons.task_alt),
     ('scrape', '刮削源', Icons.storage_outlined),
     ('account', '115 账号', Icons.account_circle_outlined),
+    ('settings', '系统设置', Icons.settings_outlined),
+    ('logs', '日志', Icons.article_outlined),
   ];
 
   @override
@@ -130,11 +133,14 @@ class _AdminPageState extends State<AdminPage> {
             'unmatched' => _UnmatchedTab(api: widget.api),
             'duplicates' => _DuplicatesTab(api: widget.api),
             'organize' => _OrganizeTab(api: widget.api),
+            'invalid' => _InvalidTab(api: widget.api),
             'people' => _PeopleTab(api: widget.api),
             'tags' => _TagsTab(api: widget.api),
             'jobs' => _JobsTab(api: widget.api),
             'scrape' => _ScrapeTab(api: widget.api),
             'account' => _AccountTab(api: widget.api),
+            'settings' => _SettingsTab(api: widget.api),
+            'logs' => _LogsTab(api: widget.api),
             _ => const SizedBox.shrink(),
           },
         ),
@@ -3465,7 +3471,7 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                           child: Row(
                             children: [
                               const Icon(
-                                Icons.folder_delete_outlined,
+                                Icons.delete_outline,
                                 size: 15,
                                 color: Colors.amber,
                               ),
@@ -5030,6 +5036,611 @@ class _AccountTabState extends State<_AccountTab> {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+
+// ─────────────────────────── Invalid media ───────────────────────────
+
+class _InvalidTab extends StatefulWidget {
+  const _InvalidTab({required this.api});
+  final ApiClient api;
+
+  @override
+  State<_InvalidTab> createState() => _InvalidTabState();
+}
+
+class _InvalidTabState extends State<_InvalidTab> {
+  List<Map<String, dynamic>> _items = const [];
+  int _total = 0;
+  bool _loading = true;
+  bool _busy = false;
+  String? _err;
+  String _msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.api.invalidMedia(limit: 300);
+      if (!mounted) return;
+      setState(() {
+        _items = asMapList(res['items']);
+        _total = asInt(res['total']);
+        _loading = false;
+        _err = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _cleanup() async {
+    final ok = await confirmAction(
+      context,
+      title: '清理失效媒体记录',
+      message:
+          '清理全部 $_total 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。',
+      confirmLabel: '清理',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _busy = true;
+      _msg = '';
+    });
+    try {
+      final n = await widget.api.cleanupInvalidMedia();
+      if (!mounted) return;
+      setState(() {
+        _msg = '已清理 $n 条失效媒体记录';
+        _busy = false;
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _msg = '清理失败：${friendlyError(e)}';
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '无效媒体',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    '扫描时发现 115 / 本地已不存在的文件（valid=0）。这些记录只是墓碑，清理会删掉它们（不删作品）。',
+                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            OutlinedButton.icon(
+              onPressed: _busy || _total == 0 ? null : _cleanup,
+              icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+              label: Text(_busy ? '清理中…' : '清理全部'),
+            ),
+          ],
+        ),
+        if (_msg.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            _msg,
+            style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+        ],
+        const SizedBox(height: 10),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_err != null)
+          ErrorRetry(message: _err!, onRetry: _load)
+        else if (_items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Text(
+                '没有失效媒体文件',
+                style: TextStyle(color: VelaColors.muted),
+              ),
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: VelaColors.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: VelaColors.line),
+            ),
+            child: Column(
+              children: [
+                for (final it in _items)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    decoration: const BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: VelaColors.line, width: 0.5),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                asStr(it['file_name']),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${asStr(it['library_name'])} / ${asStr(it['relative_path'])}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: VelaColors.dim,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          formatBytes(asInt(it['size_bytes'])),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: VelaColors.muted,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 150,
+                          child: Text(
+                            asStr(it['work_title']).isEmpty
+                                ? '无作品'
+                                : asStr(it['work_title']),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: VelaColors.dim,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────── System settings ───────────────────────────
+
+class _SettingsTab extends StatefulWidget {
+  const _SettingsTab({required this.api});
+  final ApiClient api;
+
+  @override
+  State<_SettingsTab> createState() => _SettingsTabState();
+}
+
+class _SettingsTabState extends State<_SettingsTab> {
+  List<Map<String, dynamic>> _items = const [];
+  bool _loading = true;
+  String? _err;
+  String _msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final items = await widget.api.settings();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+        _err = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      children: [
+        const Text(
+          '系统设置',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 2),
+        const Text(
+          '保存在数据库 setting 表；改动立即生效（TMDB key / JavBus cookie 每次请求现读）。',
+          style: TextStyle(fontSize: 12, color: VelaColors.muted),
+        ),
+        if (_msg.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            _msg,
+            style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+        ],
+        const SizedBox(height: 10),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_err != null)
+          ErrorRetry(message: _err!, onRetry: _load)
+        else
+          for (final it in _items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _SettingRow(
+                item: it,
+                api: widget.api,
+                onMsg: (m) {
+                  setState(() => _msg = m);
+                  _load();
+                },
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _SettingRow extends StatefulWidget {
+  const _SettingRow({
+    required this.item,
+    required this.api,
+    required this.onMsg,
+  });
+  final Map<String, dynamic> item;
+  final ApiClient api;
+  final void Function(String) onMsg;
+
+  @override
+  State<_SettingRow> createState() => _SettingRowState();
+}
+
+class _SettingRowState extends State<_SettingRow> {
+  late final bool _secret;
+  late final TextEditingController _ctrl;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _secret = asBool(widget.item['secret']);
+    _ctrl = TextEditingController(
+      text: _secret ? '' : asStr(widget.item['value']),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(String v) async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.putSetting(asStr(widget.item['key']), v);
+      widget.onMsg(
+        v.isEmpty ? '已清空「${asStr(widget.item['label'])}」' : '已保存「${asStr(widget.item['label'])}」',
+      );
+      if (_secret) _ctrl.clear();
+    } catch (e) {
+      widget.onMsg('保存失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.item;
+    final isSet = asBool(it['is_set']);
+    final label = asStr(it['label']);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: VelaColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                asStr(it['key']),
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: VelaColors.dim,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isSet
+                      ? const Color(0xFF10B981).withValues(alpha: 0.15)
+                      : Colors.white.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  isSet ? '已设置' : '未设置',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: isSet
+                        ? const Color(0xFF6EE7B7)
+                        : VelaColors.muted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            asStr(it['description']),
+            style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  obscureText: _secret,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: _secret
+                        ? (isSet ? '已设置（留空保持不变）' : '未设置')
+                        : '',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _busy || (_secret && _ctrl.text.trim().isEmpty)
+                    ? null
+                    : () => _save(_ctrl.text),
+                icon: const Icon(Icons.save_outlined, size: 15),
+                label: Text(_busy ? '保存中…' : '保存'),
+              ),
+              if (isSet) ...[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _save(''),
+                  child: const Text('清空'),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────── Logs ───────────────────────────
+
+class _LogsTab extends StatefulWidget {
+  const _LogsTab({required this.api});
+  final ApiClient api;
+
+  @override
+  State<_LogsTab> createState() => _LogsTabState();
+}
+
+class _LogsTabState extends State<_LogsTab> {
+  int _lines = 300;
+  List<String> _rows = const [];
+  String _path = '';
+  bool _exists = true;
+  bool _loading = true;
+  String? _err;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.api.logs(lines: _lines);
+      if (!mounted) return;
+      setState(() {
+        _rows = (res['lines'] is List ? res['lines'] as List : const [])
+            .map((e) => '$e')
+            .toList();
+        _path = asStr(res['path']);
+        _exists = res['exists'] != false;
+        _loading = false;
+        _err = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '日志',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '服务端 slog 输出（$_path）。最多取最后 2000 行，每 5 秒刷新。',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            DropdownButton<int>(
+              value: _lines,
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(value: 100, child: Text('100 行', style: TextStyle(fontSize: 12))),
+                DropdownMenuItem(value: 300, child: Text('300 行', style: TextStyle(fontSize: 12))),
+                DropdownMenuItem(value: 1000, child: Text('1000 行', style: TextStyle(fontSize: 12))),
+                DropdownMenuItem(value: 2000, child: Text('2000 行', style: TextStyle(fontSize: 12))),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _lines = v);
+                _load();
+              },
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text('刷新'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () => launchUrl(
+                Uri.parse(widget.api.resolveUrl('/api/logs/archive')),
+                mode: LaunchMode.externalApplication,
+              ),
+              icon: const Icon(Icons.download, size: 16),
+              label: const Text('下载归档'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_err != null)
+          ErrorRetry(message: _err!, onRetry: _load)
+        else if (_rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Text(
+                '暂无日志（${_exists ? '空' : '日志文件还没生成'}）',
+                style: const TextStyle(color: VelaColors.muted),
+              ),
+            ),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: VelaColors.bg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: VelaColors.line),
+            ),
+            child: SelectableText(
+              _rows.join('\n'),
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.5,
+                color: VelaColors.muted,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
       ],
     );
   }

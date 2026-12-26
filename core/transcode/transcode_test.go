@@ -24,7 +24,7 @@ func TestRemuxArgs(t *testing.T) {
 
 func TestSegmentArgs(t *testing.T) {
 	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, "h264_videotoolbox", true), " ")
-	for _, want := range []string{"-hwaccel videotoolbox -ss 12.000 -i in.mkv", "-t 6.000", "-c:v h264_videotoolbox -allow_sw 0 -pix_fmt yuv420p", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k -ac 2 -ar 48000 -muxdelay 0 -muxpreload 0 -f mpegts seg.ts"} {
+	for _, want := range []string{"-hwaccel videotoolbox -ss 12.000 -i in.mkv", "-t 6.000", "-c:v h264_videotoolbox -allow_sw 0 -pix_fmt yuv420p", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k -ac 2 -ar 48000 -output_ts_offset 12.000 -muxdelay 0 -muxpreload 0 -f mpegts seg.ts"} {
 		if !strings.Contains(hw, want) {
 			t.Fatalf("hw args missing %q: %s", want, hw)
 		}

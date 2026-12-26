@@ -31,7 +31,7 @@ const hlsSegmentSeconds = 6.0
 // hlsCacheVersion is part of every segment cache directory name: bump it
 // whenever SegmentArgs/output changes so old incompatible segments are never
 // served again.
-const hlsCacheVersion = 2
+const hlsCacheVersion = 3
 
 const (
 	// playbackCacheMaxBytes caps <dataDir>/cache (remux + HLS intermediates);

@@ -74,7 +74,7 @@ function LibrarySideRail({
   expanded: boolean
   onToggleExpand: () => void
 }) {
-  const { libraries, loading, selected, filtered, toggle, clear, selectNone } = useLibraryFilter()
+  const { libraries, loading, selected, filtered, toggle, clear, selectNone, selectOnly } = useLibraryFilter()
   const onDetail = useLibraryToggleOnDetail()
   const glyphClass = (glyph: string) =>
     glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'
@@ -149,9 +149,10 @@ function LibrarySideRail({
                   key={l.id}
                   type="button"
                   onClick={() => onDetail(() => toggle(l.id))}
+                  onDoubleClick={() => onDetail(() => selectOnly(l.id))}
                   aria-pressed={enabled}
                   aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
-                  title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）`}
+                  title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}；双击只看这个库）`}
                   className={`relative flex h-10 shrink-0 items-center rounded-xl border font-semibold transition-colors ${
                     expanded ? 'w-full gap-2.5 whitespace-nowrap px-3 text-left' : 'w-10 justify-center'
                   } ${

@@ -230,6 +230,14 @@ CREATE TABLE IF NOT EXISTS person_alias (
 
 CREATE INDEX IF NOT EXISTS person_alias_person ON person_alias(person_id);
 
+-- 用户标记「不是同一演员」的候选对（a < b 规范化存储），之后不再作为合并候选出现。
+CREATE TABLE IF NOT EXISTS person_merge_dismissal (
+  person_a    INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  person_b    INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (person_a, person_b)
+);
+
 CREATE TABLE IF NOT EXISTS work_person (
   work_id         INTEGER NOT NULL REFERENCES work(id) ON DELETE CASCADE,
   person_id       INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,

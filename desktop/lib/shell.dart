@@ -494,7 +494,7 @@ double _railExpandedWidth(BuildContext context, LibraryScope scope) {
   return content.clamp(96, 220).toDouble();
 }
 
-class _SideLibraryRail extends StatelessWidget {
+class _SideLibraryRail extends StatefulWidget {
   const _SideLibraryRail({
     required this.scope,
     required this.expanded,
@@ -506,7 +506,35 @@ class _SideLibraryRail extends StatelessWidget {
   final VoidCallback onToggleExpand;
 
   @override
+  State<_SideLibraryRail> createState() => _SideLibraryRailState();
+}
+
+class _SideLibraryRailState extends State<_SideLibraryRail> {
+  int? _lastTapId;
+  DateTime? _lastTapAt;
+
+  // 单击切换该库显示/隐藏；400ms 内双击同一个库 = 只看这个库（单选）。
+  void _handleLibraryTap(int id) {
+    final now = DateTime.now();
+    final isDouble =
+        _lastTapId == id &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!) < const Duration(milliseconds: 400);
+    if (isDouble) {
+      _lastTapId = null;
+      _lastTapAt = null;
+      widget.scope.selectOnly(id);
+      return;
+    }
+    _lastTapId = id;
+    _lastTapAt = now;
+    widget.scope.toggle(id);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final scope = widget.scope;
+    final expanded = widget.expanded;
     return AnimatedBuilder(
       animation: scope,
       builder: (context, _) {
@@ -521,7 +549,7 @@ class _SideLibraryRail extends StatelessWidget {
               _RailButton(
                 expanded: expanded,
                 height: 40,
-                onTap: onToggleExpand,
+                onTap: widget.onToggleExpand,
                 tooltip: expanded ? '收起媒体库栏' : '展开媒体库栏',
                 background: VelaColors.surface,
                 borderColor: VelaColors.line,
@@ -701,10 +729,10 @@ class _SideLibraryRail extends StatelessWidget {
                           child: _RailButton(
                             expanded: expanded,
                             height: 40,
-                            onTap: () => scope.toggle(l.id),
+                            onTap: () => _handleLibraryTap(l.id),
                             tooltip:
                                 '${l.name} · ${l.videoCount} 个视频（'
-                                '${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）',
+                                '${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}；双击只看这个库）',
                             background: enabled
                                 ? VelaColors.accent.withValues(alpha: 0.16)
                                 : VelaColors.surface.withValues(alpha: 0.5),

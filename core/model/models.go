@@ -157,6 +157,12 @@ type PersonAlias struct {
 	Source          string `json:"source"`
 }
 
+type PersonMergeDismissal struct {
+	PersonA   int64  `json:"person_a"`
+	PersonB   int64  `json:"person_b"`
+	CreatedAt string `json:"created_at"`
+}
+
 type PlayProgress struct {
 	WorkID              int64         `json:"work_id"`
 	MediaFileID         sql.NullInt64 `json:"media_file_id"`

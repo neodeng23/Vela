@@ -73,6 +73,22 @@ func parseLibraryCSV(raw string) []int64 {
 	return ids
 }
 
+// parseIntCSV parses a comma separated list of positive ids (duplicates and
+// invalid parts ignored).
+func parseIntCSV(raw string) []int64 {
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func libraryCSV(ids []int64) string {
 	if len(ids) == 0 {
 		return ""
@@ -90,7 +106,7 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	kind := strings.TrimSpace(q.Get("kind"))
 	search := strings.TrimSpace(q.Get("q"))
 	personID, _ := strconv.ParseInt(q.Get("person_id"), 10, 64)
-	tagID, _ := strconv.ParseInt(q.Get("tag_id"), 10, 64)
+	tagIDs := parseIntCSV(q.Get("tag_ids"))
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
@@ -129,9 +145,13 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.person_id = ?)")
 		args = append(args, personID)
 	}
-	if tagID > 0 {
-		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id = ?)")
-		args = append(args, tagID)
+	if len(tagIDs) > 0 {
+		// 多选标签：命中任一标签即匹配（OR，对齐 SakuraMedia media_tag_ids 默认语义）。
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(tagIDs)), ",")
+		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id IN ("+marks+"))")
+		for _, id := range tagIDs {
+			args = append(args, id)
+		}
 	}
 	// Filter dimensions (10-dev-plan B2): region / release_family / year and
 	// rating ranges / maker / series_name / favorite / watched.

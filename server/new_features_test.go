@@ -127,7 +127,7 @@ func TestManualEditEntitiesFiltersAndProjection(t *testing.T) {
 	if rec := doRequest(h, http.MethodGet, "/api/works?person_id="+strconv.FormatInt(personID, 10), ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("works by person = %d %.200s", rec.Code, rec.Body.String())
 	}
-	if rec := doRequest(h, http.MethodGet, "/api/works?tag_id="+strconv.FormatInt(tagID, 10), ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) {
+	if rec := doRequest(h, http.MethodGet, "/api/works?tag_ids="+strconv.FormatInt(tagID, 10), ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("works by tag = %d %.200s", rec.Code, rec.Body.String())
 	}
 	if rec := doRequest(h, http.MethodGet, "/api/works?person_id=99999", ""); !strings.Contains(rec.Body.String(), `"total":0`) {

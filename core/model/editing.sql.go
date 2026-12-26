@@ -77,6 +77,20 @@ func (q *Queries) DeletePersonAliases(ctx context.Context, personID int64) error
 	return err
 }
 
+const deletePersonDismissals = `-- name: DeletePersonDismissals :exec
+DELETE FROM person_merge_dismissal WHERE person_a = ? OR person_b = ?
+`
+
+type DeletePersonDismissalsParams struct {
+	PersonA int64 `json:"person_a"`
+	PersonB int64 `json:"person_b"`
+}
+
+func (q *Queries) DeletePersonDismissals(ctx context.Context, arg DeletePersonDismissalsParams) error {
+	_, err := q.db.ExecContext(ctx, deletePersonDismissals, arg.PersonA, arg.PersonB)
+	return err
+}
+
 const deleteWorkPersonsByPerson = `-- name: DeleteWorkPersonsByPerson :exec
 DELETE FROM work_person WHERE person_id = ?
 `
@@ -291,6 +305,21 @@ func (q *Queries) InsertPersonAvatar(ctx context.Context, arg InsertPersonAvatar
 		arg.Source,
 		arg.CreatedAt,
 	)
+}
+
+const insertPersonDismissal = `-- name: InsertPersonDismissal :exec
+INSERT OR IGNORE INTO person_merge_dismissal (person_a, person_b, created_at) VALUES (?, ?, ?)
+`
+
+type InsertPersonDismissalParams struct {
+	PersonA   int64  `json:"person_a"`
+	PersonB   int64  `json:"person_b"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (q *Queries) InsertPersonDismissal(ctx context.Context, arg InsertPersonDismissalParams) error {
+	_, err := q.db.ExecContext(ctx, insertPersonDismissal, arg.PersonA, arg.PersonB, arg.CreatedAt)
+	return err
 }
 
 const listActivePersonsRaw = `-- name: ListActivePersonsRaw :many
@@ -554,6 +583,43 @@ func (q *Queries) ListPersonAliases(ctx context.Context, personID int64) ([]stri
 			return nil, err
 		}
 		items = append(items, alias)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPersonDismissals = `-- name: ListPersonDismissals :many
+SELECT person_a, person_b FROM person_merge_dismissal WHERE person_a = ? OR person_b = ?
+`
+
+type ListPersonDismissalsParams struct {
+	PersonA int64 `json:"person_a"`
+	PersonB int64 `json:"person_b"`
+}
+
+type ListPersonDismissalsRow struct {
+	PersonA int64 `json:"person_a"`
+	PersonB int64 `json:"person_b"`
+}
+
+func (q *Queries) ListPersonDismissals(ctx context.Context, arg ListPersonDismissalsParams) ([]ListPersonDismissalsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPersonDismissals, arg.PersonA, arg.PersonB)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPersonDismissalsRow{}
+	for rows.Next() {
+		var i ListPersonDismissalsRow
+		if err := rows.Scan(&i.PersonA, &i.PersonB); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

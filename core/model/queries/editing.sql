@@ -21,7 +21,7 @@ WHERE merged_into IS NULL
 GROUP BY category;
 
 -- name: GetPersonByID :one
-SELECT id, name, kind, category, image_id FROM person WHERE id = ? AND merged_into IS NULL;
+SELECT * FROM person WHERE id = ? AND merged_into IS NULL;
 
 -- name: ListTagsWithCounts :many
 SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count

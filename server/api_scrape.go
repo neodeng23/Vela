@@ -58,7 +58,7 @@ type scrapeSourceJSON struct {
 func (s *server) handleScrapeSources(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	svc := s.scrapeService()
-	names := svc.SourceNames()
+	names := append(svc.SourceNames(), svc.PersonSourceNames()...)
 	cooldowns := map[string]model.SourceCooldown{}
 	if rows, err := s.q.ListSourceCooldowns(ctx); err == nil {
 		for _, cd := range rows {
@@ -68,7 +68,13 @@ func (s *server) handleScrapeSources(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	items := make([]scrapeSourceJSON, 0, len(names))
 	for _, name := range names {
-		item := scrapeSourceJSON{Name: name, Policy: policyToJSON(svc.Source(name).Policy())}
+		pol := scrape.Policy{}
+		if sc := svc.Source(name); sc != nil {
+			pol = sc.Policy()
+		} else if ps := svc.PersonSource(name); ps != nil {
+			pol = ps.Policy()
+		}
+		item := scrapeSourceJSON{Name: name, Policy: policyToJSON(pol)}
 		if cd, ok := cooldowns[name]; ok {
 			item.Cooldown = &cooldownJSON{
 				Source: cd.Source, Active: cd.Until > now, Until: cd.Until,
@@ -82,7 +88,7 @@ func (s *server) handleScrapeSources(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleClearScrapeCooldown(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("source")
-	if s.scrapeService().Source(name) == nil {
+	if s.scrapeService().Source(name) == nil && s.scrapeService().PersonSource(name) == nil {
 		writeError(w, http.StatusNotFound, "unknown scrape source")
 		return
 	}

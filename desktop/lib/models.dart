@@ -838,6 +838,17 @@ class Person {
     this.category = '',
     this.imageId = 0,
     this.workCount = 0,
+    this.birthday = '',
+    this.heightCm = 0,
+    this.bustCm = 0,
+    this.waistCm = 0,
+    this.hipsCm = 0,
+    this.cup = '',
+    this.birthplace = '',
+    this.debutYear = 0,
+    this.kana = '',
+    this.romaji = '',
+    this.bloodType = '',
   });
 
   final int id;
@@ -846,6 +857,30 @@ class Person {
   final String category;
   final int imageId;
   final int workCount;
+  final String birthday;
+  final int heightCm;
+  final int bustCm;
+  final int waistCm;
+  final int hipsCm;
+  final String cup;
+  final String birthplace;
+  final int debutYear;
+  final String kana;
+  final String romaji;
+  final String bloodType;
+
+  /// Profile facts line (web Entity page parity): 生日 · 身高 · 三围 · 罩杯 · 出生地 · 出道年.
+  List<String> get profileFacts => [
+    if (birthday.isNotEmpty) '生日 $birthday',
+    if (heightCm > 0) '$heightCm cm',
+    if (bustCm > 0 && waistCm > 0 && hipsCm > 0) '三围 $bustCm-$waistCm-$hipsCm',
+    if (cup.isNotEmpty) '$cup 罩杯',
+    if (birthplace.isNotEmpty) birthplace,
+    if (debutYear > 0) '$debutYear 年出道',
+    if (kana.isNotEmpty) kana,
+    if (romaji.isNotEmpty) romaji,
+    if (bloodType.isNotEmpty) '$bloodType 型血',
+  ];
 
   factory Person.fromJson(Map<String, dynamic> j) => Person(
     id: asInt(j['id']),
@@ -854,6 +889,17 @@ class Person {
     category: asStr(j['category']),
     imageId: asInt(j['image_id']),
     workCount: asInt(j['work_count']),
+    birthday: asStr(j['birthday']),
+    heightCm: asInt(j['height_cm']),
+    bustCm: asInt(j['bust_cm']),
+    waistCm: asInt(j['waist_cm']),
+    hipsCm: asInt(j['hips_cm']),
+    cup: asStr(j['cup']),
+    birthplace: asStr(j['birthplace']),
+    debutYear: asInt(j['debut_year']),
+    kana: asStr(j['kana']),
+    romaji: asStr(j['romaji']),
+    bloodType: asStr(j['blood_type']),
   );
 }
 

@@ -352,10 +352,20 @@ func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Requ
 			myStored[f] = true
 		}
 	}
+	dismissed := map[int64]bool{}
+	if rows, err := s.q.ListPersonDismissals(ctx, model.ListPersonDismissalsParams{PersonA: id, PersonB: id}); err == nil {
+		for _, d := range rows {
+			if d.PersonA == id {
+				dismissed[d.PersonB] = true
+			} else {
+				dismissed[d.PersonA] = true
+			}
+		}
+	}
 	myName := personNorm(me.Name)
 	cands := []mergeCandidate{}
 	for _, p := range persons {
-		if p.ID == me.ID {
+		if p.ID == me.ID || dismissed[p.ID] {
 			continue
 		}
 		score := 0
@@ -379,18 +389,28 @@ func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Requ
 				reasons = append(reasons, "gfriends_alias")
 			}
 		}
+		// 名字相似只在同分类之间比较：跨分类（如 Julia 与 Julian Assange）
+		// 的前缀/子串巧合不算候选；生日相同只是加分项，不能单独成为候选。
+		sameCat := samePersonCategoryFamily(me.Category, p.Category)
+		bdaySame := me.Birthday.Valid && me.Birthday.String != "" && p.Birthday.Valid && me.Birthday.String == p.Birthday.String
 		theirName := personNorm(p.Name)
-		if myName != "" && theirName != "" {
+		if sameCat && myName != "" && theirName != "" {
 			minLen := len([]rune(myName))
 			if l := len([]rune(theirName)); l < minLen {
 				minLen = l
 			}
 			similar := false
-			if myName == theirName {
+			switch {
+			case myName == theirName:
 				similar = true
-			} else if minLen >= 3 && (strings.Contains(myName, theirName) || strings.Contains(theirName, myName)) {
+			case minLen >= 4 && (strings.HasPrefix(myName, theirName) || strings.HasSuffix(myName, theirName) ||
+				strings.HasPrefix(theirName, myName) || strings.HasSuffix(theirName, myName)):
 				similar = true
-			} else {
+			case minLen >= 3 && levenshtein(myName, theirName) <= 1 && bdaySame:
+				// 3 字名只差一个字（如 愛/爱 简繁异体）噪声很大（梁家辉/张家辉），
+				// 只有同生日时才认作同一人候选。
+				similar = true
+			default:
 				lim := 0
 				if minLen >= 8 {
 					lim = 2
@@ -406,7 +426,7 @@ func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Requ
 				reasons = append(reasons, "similar_name")
 			}
 		}
-		if me.Birthday.Valid && me.Birthday.String != "" && p.Birthday.Valid && me.Birthday.String == p.Birthday.String {
+		if score > 0 && bdaySame {
 			score += 1
 			reasons = append(reasons, "same_birthday")
 		}
@@ -428,6 +448,56 @@ func (s *server) handlePersonMergeCandidates(w http.ResponseWriter, r *http.Requ
 		cands = cands[:30]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"person_id": id, "items": cands})
+}
+
+// handlePersonDismissCandidate records that two persons are NOT the same
+// performer, so they stop showing up as merge candidates in both directions.
+func (s *server) handlePersonDismissCandidate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconvParseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	var req struct {
+		OtherID int64 `json:"other_id"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.OtherID <= 0 || req.OtherID == id {
+		writeError(w, http.StatusBadRequest, "other_id must be a distinct positive id")
+		return
+	}
+	ctx := r.Context()
+	for _, pid := range []int64{id, req.OtherID} {
+		if _, err := s.q.GetPersonRaw(ctx, pid); errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "person not found")
+			return
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	a, b := id, req.OtherID
+	if a > b {
+		a, b = b, a
+	}
+	if err := s.q.InsertPersonDismissal(ctx, model.InsertPersonDismissalParams{PersonA: a, PersonB: b, CreatedAt: model.Now()}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// samePersonCategoryFamily 判断两位演员是否属于同一类目（空类目视为兼容；
+// western 与 western_adult 同属欧美，允许比较）。
+func samePersonCategoryFamily(a, b string) bool {
+	if a == "" || b == "" || a == b {
+		return true
+	}
+	western := func(s string) bool { return s == "western" || s == "western_adult" }
+	return western(a) && western(b)
 }
 
 func mergeNullStr(dst, src sql.NullString) sql.NullString {
@@ -537,6 +607,9 @@ func (s *server) handlePersonMerge(w http.ResponseWriter, r *http.Request) {
 				return q.SetPersonImage(ctx, model.SetPersonImageParams{ImageID: src.ImageID, UpdatedAt: now, ID: req.TargetID})
 			}
 			return nil
+		},
+		func() error {
+			return q.DeletePersonDismissals(ctx, model.DeletePersonDismissalsParams{PersonA: req.SourceID, PersonB: req.SourceID})
 		},
 		func() error {
 			return q.SetPersonMergedInto(ctx, model.SetPersonMergedIntoParams{

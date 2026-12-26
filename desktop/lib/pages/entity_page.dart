@@ -48,6 +48,7 @@ class _EntityPageState extends State<EntityPage> {
   String? _error;
   String _msg = '';
   int? _mergeBusy;
+  int? _dismissBusy;
   bool _profileBusy = false;
   bool _catBusy = false;
 
@@ -79,7 +80,7 @@ class _EntityPageState extends State<EntityPage> {
         });
       } else {
         final t = await widget.api.tag(widget.id);
-        final w = await widget.api.works(tagId: widget.id, limit: 120);
+        final w = await widget.api.works(tagIds: {widget.id}, limit: 120);
         if (!mounted) return;
         setState(() {
           _tag = t;
@@ -146,6 +147,30 @@ class _EntityPageState extends State<EntityPage> {
       if (mounted) setState(() => _msg = '合并失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _mergeBusy = null);
+    }
+  }
+
+  Future<void> _dismissCandidate(Person other) async {
+    setState(() {
+      _dismissBusy = other.id;
+      _msg = '';
+    });
+    try {
+      await widget.api.dismissMergeCandidate(
+        personId: widget.id,
+        otherId: other.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _candidates = _candidates
+            .where((c) => c.person.id != other.id)
+            .toList();
+        _msg = '已标记「${other.name}」不是同一演员，不再提示';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _msg = '标记失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _dismissBusy = null);
     }
   }
 
@@ -416,6 +441,11 @@ class _EntityPageState extends State<EntityPage> {
                   '可能重复的演员',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
+                const SizedBox(height: 2),
+                const Text(
+                  '按名字相似或 Gfriends 头像匹配；点「不是同一人」后两边都不再提示。',
+                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
                 const SizedBox(height: 8),
                 for (final c in _candidates)
                   Padding(
@@ -467,7 +497,24 @@ class _EntityPageState extends State<EntityPage> {
                             ),
                           ),
                           OutlinedButton(
-                            onPressed: _mergeBusy == null
+                            onPressed: _dismissBusy == null && _mergeBusy == null
+                                ? () => _dismissCandidate(c.person)
+                                : null,
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              foregroundColor: VelaColors.dim,
+                            ),
+                            child: Text(
+                              _dismissBusy == c.person.id ? '处理中…' : '不是同一人',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: _mergeBusy == null && _dismissBusy == null
                                 ? () => _merge(c.person)
                                 : null,
                             style: OutlinedButton.styleFrom(

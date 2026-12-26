@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ChevronUp, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
   api,
   fmtDuration,
@@ -14,13 +14,39 @@ import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../com
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 
-function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders') {
-  const qs = new URLSearchParams()
-  if (libraryId > 0) qs.set('library', String(libraryId))
-  if (path) qs.set('path', path)
-  if (mode !== 'works') qs.set('mode', mode)
+// 只改指定参数，保留其余（sort/order/seed/tag_ids/pages 由 ContentWorks 维护）。
+function replaceFoldersQuery(updates: Record<string, string | null>) {
+  const qs = new URLSearchParams(window.location.search)
+  for (const [k, v] of Object.entries(updates)) {
+    if (v == null || v === '') qs.delete(k)
+    else qs.set(k, v)
+  }
   window.history.replaceState(null, '', `/folders${qs.toString() ? `?${qs.toString()}` : ''}`)
 }
+
+function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders', resetContent = false) {
+  replaceFoldersQuery({
+    library: libraryId > 0 ? String(libraryId) : null,
+    path: path || null,
+    mode: mode !== 'works' ? mode : null,
+    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, pages: null } : {}),
+  })
+}
+
+function parseIdList(raw: string | null): number[] {
+  if (!raw) return []
+  const out: number[] = []
+  for (const part of raw.split(',')) {
+    const n = Number(part.trim())
+    if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n)
+  }
+  return out
+}
+
+const TAG_ROW_H = 32
+const TAG_GAP = 6
+const TAG_COLLAPSED_H = TAG_ROW_H * 2 + TAG_GAP
+const CONTENT_SCROLL_KEY = 'vela.folders.scroll'
 
 function FolderCoverDialog({
   libId,
@@ -345,27 +371,59 @@ const DECRACK_TAG_NAME = '无码破解'
 // 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
 // （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
 function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
-  const [sort, setSort] = useState<ContentSort>('random')
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
-  const [seed, setSeed] = useState<number>(() => Math.floor(Math.random() * 99999) + 1)
-  const [tagId, setTagId] = useState<number>(0)
+  const initial = useRef(new URLSearchParams(window.location.search)).current
+  const initialSort: ContentSort = CONTENT_SORTS.some((s) => s.key === initial.get('sort'))
+    ? (initial.get('sort') as ContentSort)
+    : 'random'
+  const [sort, setSort] = useState<ContentSort>(initialSort)
+  const [order, setOrder] = useState<'asc' | 'desc'>(initial.get('order') === 'asc' ? 'asc' : 'desc')
+  const [seed, setSeed] = useState<number>(() => {
+    const n = Number(initial.get('seed'))
+    return Number.isInteger(n) && n > 0 ? n : Math.floor(Math.random() * 99999) + 1
+  })
+  const [tagIds, setTagIds] = useState<number[]>(() => parseIdList(initial.get('tag_ids')))
+  const [tagExpanded, setTagExpanded] = useState(false)
+  const [tagOverflow, setTagOverflow] = useState(false)
+  const tagBoxRef = useRef<HTMLDivElement | null>(null)
+  // 从作品详情返回时按 URL 里的 pages 补齐已加载页数，再恢复滚动位置。
+  const targetPages = useRef(Math.max(1, Math.min(50, Number(initial.get('pages')) || 1)))
+  const scrollRestored = useRef(false)
+  const firstLib = useRef(libId)
   const qc = useQueryClient()
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  // 切换媒体库时标签列表会变，清掉当前标签筛选
+  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}`
+
+  // 切换媒体库：重置标签筛选 / 随机种子 / 分页，回到顶部
   useEffect(() => {
-    setTagId(0)
+    if (firstLib.current === libId) return
+    firstLib.current = libId
+    setTagIds([])
+    setTagExpanded(false)
+    setSeed(Math.floor(Math.random() * 99999) + 1)
+    targetPages.current = 1
+    scrollRestored.current = false
+    try {
+      sessionStorage.removeItem(CONTENT_SCROLL_KEY)
+    } catch {
+      /* ignore storage failures */
+    }
   }, [libId])
+
   // 影视库不做高潮次数（详情页也不显示）
   const sorts = CONTENT_SORTS.filter((s) => !(s.key === 'climax' && libKind === 'mixed'))
+  useEffect(() => {
+    if (libKind === 'mixed' && sort === 'climax') setSort('random')
+  }, [libKind, sort])
+
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagId],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(',')],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
       if (libId > 0) qs.set('library', String(libId))
       if (sort === 'random') qs.set('seed', String(seed))
       else if (order === 'asc') qs.set('order', 'asc')
-      if (tagId > 0) qs.set('tag_id', String(tagId))
+      if (tagIds.length) qs.set('tag_ids', tagIds.join(','))
       return api<WorkList>('/api/works?' + qs.toString())
     },
     getNextPageParam: (last) => {
@@ -380,14 +438,72 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
+  const loadedPages = list.data?.pages.length ?? 0
   const tagItems = [...(tags.data?.items ?? [])].sort((a, b) => {
     const pa = a.name === DECRACK_TAG_NAME ? 0 : 1
     const pb = b.name === DECRACK_TAG_NAME ? 0 : 1
     if (pa !== pb) return pa - pb
     return (b.work_count ?? 0) - (a.work_count ?? 0)
   })
-  // 滑到底自动加载下一页（不需要手点「加载更多」）
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
+
+  // 补齐返回前已加载的页数
+  useEffect(() => {
+    if (!list.data || list.isFetchingNextPage) return
+    if (loadedPages < targetPages.current && list.hasNextPage) void fetchNextPage()
+  }, [list.data, list.isFetchingNextPage, loadedPages, list.hasNextPage, fetchNextPage])
+
+  // 内容视图状态写进 URL：返回/刷新都能回到原来的排序、标签、随机种子与页数
+  useEffect(() => {
+    replaceFoldersQuery({
+      sort: sort === 'random' ? null : sort,
+      order: sort !== 'random' && order === 'asc' ? 'asc' : null,
+      seed: sort === 'random' ? String(seed) : null,
+      tag_ids: tagIds.length ? tagIds.join(',') : null,
+      pages: loadedPages > 1 ? String(loadedPages) : null,
+    })
+  }, [sort, order, seed, tagIds, loadedPages])
+
+  // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
+  useEffect(() => {
+    if (scrollRestored.current || !list.data) return
+    if (loadedPages < targetPages.current) return
+    scrollRestored.current = true
+    let saved: { sig: string; y: number } | null = null
+    try {
+      saved = JSON.parse(sessionStorage.getItem(CONTENT_SCROLL_KEY) || 'null')
+    } catch {
+      saved = null
+    }
+    if (saved && saved.sig === viewSig && saved.y > 0) {
+      const y = saved.y
+      // 不用 requestAnimationFrame：后台标签页/无头环境会节流；直接等布局后再试一次。
+      setTimeout(() => window.scrollTo(0, y), 0)
+      setTimeout(() => {
+        if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y)
+      }, 300)
+    }
+  }, [list.data, loadedPages, viewSig])
+
+  // 记录滚动位置（直接写入，不用 rAF 节流——后台标签页/无头环境 rAF 会被暂停）；
+  // 同时做滚动位置触底兜底加载（IntersectionObserver 之外多一层保险）。
+  useEffect(() => {
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(CONTENT_SCROLL_KEY, JSON.stringify({ sig: viewSig, y: window.scrollY }))
+      } catch {
+        /* ignore storage failures */
+      }
+      if (hasNextPage && !isFetchingNextPage) {
+        const doc = document.documentElement
+        if (window.innerHeight + window.scrollY >= doc.scrollHeight - 600) void fetchNextPage()
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [viewSig, hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  // 滑到底自动加载下一页（不需要手点「加载更多」）
   useEffect(() => {
     const el = sentinelRef.current
     if (!el || !hasNextPage) return
@@ -402,7 +518,46 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     obs.observe(el)
     return () => obs.disconnect()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  // 标签区是否超过两行（超出才显示展开/收起箭头）
+  useEffect(() => {
+    const el = tagBoxRef.current
+    if (!el) return
+    const check = () => setTagOverflow(el.scrollHeight > TAG_COLLAPSED_H + 1)
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [tagItems.length, tagIds.length])
+
+  const resetViewForFilter = () => {
+    targetPages.current = 1
+    scrollRestored.current = false
+    try {
+      sessionStorage.removeItem(CONTENT_SCROLL_KEY)
+    } catch {
+      /* ignore storage failures */
+    }
+    window.scrollTo(0, 0)
+  }
+  const changeSort = (v: ContentSort) => {
+    resetViewForFilter()
+    setSort(v)
+  }
+  const toggleOrder = () => {
+    resetViewForFilter()
+    setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))
+  }
+  const toggleTag = (id: number) => {
+    resetViewForFilter()
+    setTagIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+  const clearTags = () => {
+    resetViewForFilter()
+    setTagIds([])
+  }
   const refresh = () => {
+    resetViewForFilter()
     if (sort === 'random') {
       setSeed(Math.floor(Math.random() * 99999) + 1)
     } else {
@@ -414,7 +569,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select
           value={sort}
-          onChange={(e) => setSort(e.target.value as ContentSort)}
+          onChange={(e) => changeSort(e.target.value as ContentSort)}
           aria-label="排序方式"
           className="h-9 rounded-full border border-white/10 bg-surface px-3 text-[13px] text-muted outline-none focus:border-white/25"
         >
@@ -427,7 +582,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
         {sort !== 'random' ? (
           <button
             type="button"
-            onClick={() => setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
+            onClick={toggleOrder}
             title={order === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
             aria-label={order === 'asc' ? '升序' : '降序'}
             className="flex h-9 items-center gap-1 rounded-full border border-white/10 px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
@@ -446,33 +601,57 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
         <span className="text-xs text-muted">共 {total} 部</span>
       </div>
       {tagItems.length > 0 ? (
-        <div className="no-scrollbar -mx-1 mb-4 flex items-center gap-1.5 overflow-x-auto px-1">
-          <button
-            type="button"
-            onClick={() => setTagId(0)}
-            className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
-              tagId === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
-            }`}
+        <div className="mb-4">
+          <div
+            ref={tagBoxRef}
+            className="flex flex-wrap gap-1.5"
+            style={tagExpanded ? undefined : { maxHeight: TAG_COLLAPSED_H, overflow: 'hidden' }}
           >
-            全部标签
-          </button>
-          {tagItems.map((t) => (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setTagId(tagId === t.id ? 0 : t.id)}
+              onClick={clearTags}
               className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
-                tagId === t.id
-                  ? 'bg-fg font-medium text-bg'
-                  : t.name === DECRACK_TAG_NAME
-                    ? 'border border-accent/40 text-accent hover:border-accent/70'
-                    : 'border border-white/10 text-muted hover:text-fg'
+                tagIds.length === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
               }`}
             >
-              {t.name}
-              {t.work_count ? <span className="ml-1 text-[10px] tabular-nums opacity-70">{t.work_count}</span> : null}
+              全部标签
             </button>
-          ))}
+            {tagItems.map((t) => {
+              const active = tagIds.includes(t.id)
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => toggleTag(t.id)}
+                  aria-pressed={active}
+                  className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
+                    active
+                      ? 'bg-fg font-medium text-bg'
+                      : t.name === DECRACK_TAG_NAME
+                        ? 'border border-accent/40 text-accent hover:border-accent/70'
+                        : 'border border-white/10 text-muted hover:text-fg'
+                  }`}
+                >
+                  {t.name}
+                  {t.work_count ? <span className="ml-1 text-[10px] tabular-nums opacity-70">{t.work_count}</span> : null}
+                </button>
+              )
+            })}
+          </div>
+          {tagOverflow ? (
+            <div className="mt-1.5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setTagExpanded((v) => !v)}
+                aria-expanded={tagExpanded}
+                aria-label={tagExpanded ? '收起标签' : '展开全部标签'}
+                title={tagExpanded ? '收起标签' : '展开全部标签'}
+                className="flex h-6 w-12 items-center justify-center rounded-full border border-white/10 text-muted transition-colors hover:border-white/25 hover:text-fg"
+              >
+                {tagExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {list.isLoading ? (
@@ -532,7 +711,7 @@ export default function FoldersPage() {
   const goLib = (id: number) => {
     setLibId(id)
     setPath('')
-    syncUrl(id, '', mode)
+    syncUrl(id, '', mode, true)
   }
   const goPath = (next: string) => {
     setPath(next)

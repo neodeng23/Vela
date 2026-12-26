@@ -29,6 +29,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const numericId = Number(id)
   const [msg, setMsg] = useState('')
   const [mergeBusy, setMergeBusy] = useState<number | null>(null)
+  const [dismissBusy, setDismissBusy] = useState<number | null>(null)
   const [catBusy, setCatBusy] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [profileBusy, setProfileBusy] = useState(false)
@@ -68,6 +69,23 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       setMsg('合并失败：' + (e as Error).message)
     } finally {
       setMergeBusy(null)
+    }
+  }
+
+  const dismissCandidate = async (other: Person) => {
+    setDismissBusy(other.id)
+    setMsg('')
+    try {
+      await api(`/api/persons/${numericId}/merge-candidates/dismiss`, {
+        method: 'POST',
+        body: JSON.stringify({ other_id: other.id }),
+      })
+      setMsg(`已标记「${other.name}」不是同一演员，不再提示`)
+      qc.invalidateQueries({ queryKey: ['person-merge-candidates', id] })
+    } catch (e) {
+      setMsg('标记失败：' + (e as Error).message)
+    } finally {
+      setDismissBusy(null)
     }
   }
 
@@ -252,7 +270,8 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
 
       {kind === 'person' && (candidates.data?.items.length ?? 0) > 0 ? (
         <div className="mb-5 rounded-lg border border-white/5 bg-surface p-3">
-          <div className="mb-2 text-sm font-semibold">可能重复的演员</div>
+          <div className="mb-1 text-sm font-semibold">可能重复的演员</div>
+          <div className="mb-2 text-[11px] text-dim">按名字相似或 Gfriends 头像匹配；点「不是同一人」后两边都不再提示。</div>
           <div className="space-y-2">
             {candidates.data!.items.map((c) => (
               <div key={c.person.id} className="flex flex-wrap items-center gap-2 rounded border border-white/5 bg-bg/50 px-2.5 py-2 text-xs">
@@ -264,9 +283,17 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
                   {c.reasons.map((r) => ` · ${REASON_LABELS[r] ?? r}`).join('')} · 分数 {c.score}
                 </span>
                 <button
+                  onClick={() => dismissCandidate(c.person)}
+                  disabled={dismissBusy !== null || mergeBusy !== null}
+                  title="不是同一演员：标记后不再作为候选提示"
+                  className="ml-auto rounded-full border border-white/10 px-3 py-1 text-dim hover:text-fg disabled:opacity-40"
+                >
+                  {dismissBusy === c.person.id ? '处理中…' : '不是同一人'}
+                </button>
+                <button
                   onClick={() => doMerge(c.person)}
-                  disabled={mergeBusy !== null}
-                  className="ml-auto rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
+                  disabled={mergeBusy !== null || dismissBusy !== null}
+                  className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
                 >
                   {mergeBusy === c.person.id ? '合并中…' : '合并到当前'}
                 </button>

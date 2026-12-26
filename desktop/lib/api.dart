@@ -172,7 +172,7 @@ class ApiClient {
     int page = 1,
     int limit = 60,
     int? personId,
-    int? tagId,
+    Set<int> tagIds = const {},
     int? seed,
     String order = '',
   }) async {
@@ -190,7 +190,7 @@ class ApiClient {
     }
     if (q != null && q.trim().isNotEmpty) query['q'] = q.trim();
     if (personId != null && personId > 0) query['person_id'] = '$personId';
-    if (tagId != null && tagId > 0) query['tag_id'] = '$tagId';
+    if (tagIds.isNotEmpty) query['tag_ids'] = tagIds.join(',');
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -391,6 +391,14 @@ class ApiClient {
     return asMapList(j is Map ? j['items'] : null)
         .map(MergeCandidate.fromJson)
         .toList();
+  }
+
+  Future<void> dismissMergeCandidate({required int personId, required int otherId}) async {
+    await _request(
+      'POST',
+      '/api/persons/$personId/merge-candidates/dismiss',
+      body: {'other_id': otherId},
+    );
   }
 
   Future<void> mergePerson({required int sourceId, required int targetId}) async {

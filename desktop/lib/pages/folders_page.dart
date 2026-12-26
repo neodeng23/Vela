@@ -1093,6 +1093,127 @@ class _FolderCoverDialogState extends State<_FolderCoverDialog> {
 
 /// 内容 · 影片模式：平铺所选媒体库的影片，支持排序（含带种子的随机：刷新换
 /// 一批）与标签筛选（无码破解固定在最左第一个）。
+
+/// 标签多选区：默认最多两行，超出时显示展开/收起箭头。
+class _CollapsibleTagWrap extends StatefulWidget {
+  const _CollapsibleTagWrap({required this.chips});
+
+  final List<Widget> chips;
+
+  @override
+  State<_CollapsibleTagWrap> createState() => _CollapsibleTagWrapState();
+}
+
+class _CollapsibleTagWrapState extends State<_CollapsibleTagWrap> {
+  static const double _gap = 6;
+
+  bool _expanded = false;
+  bool _overflow = false;
+  double? _collapsedHeight;
+  final GlobalKey _wrapKey = GlobalKey();
+  final GlobalKey _firstChipKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+  }
+
+  @override
+  void didUpdateWidget(covariant _CollapsibleTagWrap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+  }
+
+  void _measure() {
+    if (!mounted) return;
+    final chipBox = _firstChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final wrapBox = _wrapKey.currentContext?.findRenderObject() as RenderBox?;
+    if (chipBox == null || wrapBox == null) return;
+    final collapsed = chipBox.size.height * 2 + _gap;
+    final overflow = wrapBox.size.height > collapsed + 1;
+    if (overflow != _overflow || collapsed != _collapsedHeight) {
+      setState(() {
+        _overflow = overflow;
+        _collapsedHeight = collapsed;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+        final wrap = Wrap(
+          key: _wrapKey,
+          spacing: _gap,
+          runSpacing: _gap,
+          children: [
+            for (var i = 0; i < widget.chips.length; i++)
+              i == 0
+                  ? KeyedSubtree(key: _firstChipKey, child: widget.chips[i])
+                  : widget.chips[i],
+          ],
+        );
+        final collapsedHeight = _collapsedHeight;
+        final clip = !_expanded && _overflow && collapsedHeight != null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (clip)
+              SizedBox(
+                height: collapsedHeight,
+                width: double.infinity,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: constraints.maxWidth,
+                    maxWidth: constraints.maxWidth,
+                    minHeight: 0,
+                    maxHeight: double.infinity,
+                    child: wrap,
+                  ),
+                ),
+              )
+            else
+              wrap,
+            if (_overflow)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Center(
+                  child: Tooltip(
+                    message: _expanded ? '收起标签' : '展开全部标签',
+                    child: InkWell(
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        height: 24,
+                        width: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: VelaColors.line),
+                        ),
+                        child: Icon(
+                          _expanded
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                          size: 16,
+                          color: VelaColors.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _ContentWorks extends StatefulWidget {
   const _ContentWorks({
     super.key,
@@ -1126,7 +1247,7 @@ class _ContentWorksState extends State<_ContentWorks> {
   String _sort = 'random';
   String _order = 'desc';
   int _seed = Random().nextInt(99999) + 1;
-  int _tagId = 0;
+  final Set<int> _tagIds = <int>{};
   final List<WorkCard> _items = [];
   List<Tag> _tags = const [];
   int _total = 0;
@@ -1151,7 +1272,7 @@ class _ContentWorksState extends State<_ContentWorks> {
   void didUpdateWidget(covariant _ContentWorks oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.libId != widget.libId || oldWidget.libKind != widget.libKind) {
-      _tagId = 0;
+      _tagIds.clear();
       _items.clear();
       _total = 0;
       _loadTags();
@@ -1199,7 +1320,7 @@ class _ContentWorksState extends State<_ContentWorks> {
         libraryIds: {widget.libId},
         sort: _sort,
         seed: _sort == 'random' ? _seed : null,
-        tagId: _tagId > 0 ? _tagId : null,
+        tagIds: _tagIds,
         page: page,
         limit: 120,
         order: _sort == 'random' ? '' : _order,
@@ -1316,23 +1437,24 @@ class _ContentWorksState extends State<_ContentWorks> {
         ),
         if (_tags.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _tagChip('全部标签', _tagId == 0, () {
-                setState(() => _tagId = 0);
+          _CollapsibleTagWrap(
+            chips: [
+              _tagChip('全部标签', _tagIds.isEmpty, () {
+                if (_tagIds.isEmpty) return;
+                setState(() => _tagIds.clear());
                 _load(reset: true);
               }),
               for (final t in _tags)
                 _tagChip(
                   t.workCount > 0 ? '${t.name} ${t.workCount}' : t.name,
-                  _tagId == t.id,
+                  _tagIds.contains(t.id),
                   () {
-                    setState(() => _tagId = _tagId == t.id ? 0 : t.id);
+                    setState(() {
+                      if (!_tagIds.remove(t.id)) _tagIds.add(t.id);
+                    });
                     _load(reset: true);
                   },
-                  accent: t.name == '无码破解' && _tagId != t.id,
+                  accent: t.name == '无码破解' && !_tagIds.contains(t.id),
                 ),
             ],
           ),

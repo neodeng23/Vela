@@ -160,3 +160,12 @@ WHERE p.merged_into IS NULL AND (
 )
 ORDER BY CASE WHEN p.normalized_name = ?1 THEN 0 ELSE 1 END, p.id
 LIMIT 1;
+
+-- name: ListPersonDismissals :many
+SELECT person_a, person_b FROM person_merge_dismissal WHERE person_a = ? OR person_b = ?;
+
+-- name: InsertPersonDismissal :exec
+INSERT OR IGNORE INTO person_merge_dismissal (person_a, person_b, created_at) VALUES (?, ?, ?);
+
+-- name: DeletePersonDismissals :exec
+DELETE FROM person_merge_dismissal WHERE person_a = ? OR person_b = ?;

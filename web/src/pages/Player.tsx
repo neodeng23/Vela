@@ -249,7 +249,10 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
     if (!restored && prefs.defaultSubtitleLanguage !== 'off') {
       const lang = prefs.defaultSubtitleLanguage
-      const found = selectableSubtitles.find((t) => {
+      // 默认字幕语言只自动选文本字幕（可转 WebVTT 的原生 <track> / 分块）。
+      // 位图字幕（PGS/DVD）选中 = 整片烧录重编码（4K 源每 6s 段 ~20s+），
+      // 不能默认替用户选，只能在字幕菜单里手动挑。
+      const found = subtitleTracks.find((t) => {
         const l = (t.language || '').toLowerCase()
         const title = (t.title || t.file_name || '').toLowerCase()
         if (lang === 'zh') return l.startsWith('chi') || l.startsWith('zh') || l.startsWith('zho') || title.includes('中文') || title.includes('中字') || title.includes('简') || title.includes('繁')
@@ -260,7 +263,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       if (found) nextSub = found.key
     }
     if (nextSub !== 'off') setSubKey(nextSub)
-  }, [tracks.data, detail.data, selectableSubtitles, plan.data])
+  }, [tracks.data, detail.data, selectableSubtitles, subtitleTracks, plan.data])
 
   const fetchThumbs = useCallback(
     async (generate: boolean) => {

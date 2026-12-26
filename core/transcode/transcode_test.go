@@ -143,11 +143,11 @@ func TestSegmentArgsAudioTrack(t *testing.T) {
 }
 
 func TestSegmentArgsBurnSubtitle(t *testing.T) {
-	// Bitmap subtitle burn-in: filter_complex overlay over the video, scaled
-	// after the overlay, mapped as [vout]; no -vf left over.
+	// Bitmap subtitle burn-in: scale the picture and the subtitle canvas to
+	// the output size first, then overlay, mapped as [vout]; no -vf left over.
 	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 6, 6, 1920, 1280, 0, 0, SegmentAttempt{Encoder: "h264_videotoolbox"}, 5), " ")
 	for _, want := range []string{
-		"-filter_complex [0:v][0:5]overlay[vsub];[vsub]scale=1280:-2,format=yuv420p[vout]",
+		"-filter_complex [0:v]scale=1280:-2[vmain];[0:5]scale=1280:-2[vsubsrc];[vmain][vsubsrc]overlay[vsub];[vsub]format=yuv420p[vout]",
 		"-map [vout] -map 0:a:0?",
 		"-c:v h264_videotoolbox",
 	} {

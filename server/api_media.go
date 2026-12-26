@@ -190,6 +190,13 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid subtitle stream")
 			return
 		}
+		// Bitmap subtitle burn-in re-encodes every frame in software: a 4K
+		// source takes >20s per 6s segment even with the overlay done at the
+		// output size. Cap burn-in at 1080p unless the client asked for
+		// something smaller.
+		if w := clampMaxWidth(caps.MaxWidth); w == 0 || w > 1920 {
+			caps.MaxWidth = 1920
+		}
 	}
 	// native=1: the caller (Windows desktop client / libmpv) plays the original
 	// file itself, so codec/container/audio checks don't apply — hand back the

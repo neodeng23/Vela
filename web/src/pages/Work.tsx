@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
-import { api, fmtDuration, type Library, type WorkDetail, type WorkFile, type WorkList } from '../api'
+import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Plus, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
+import { api, fmtDuration, type Library, type Person, type WorkDetail, type WorkFile, type WorkList } from '../api'
 import { ScrapeDialog } from '../Scrape'
 import { ratingScale, ratingSourceLabel } from '../format'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
@@ -10,6 +10,7 @@ import PlayerPanel from './Player'
 import { Modal } from '../Modal'
 import { fmtBytes } from '../format'
 import { useLibraryFilter } from '../libraryFilter'
+import { useAutoLoadMore } from '../infinite'
 import { resolvePlaybackResumePosition } from '../resume'
 
 const KIND_LABELS: Record<string, string> = { movie: '电影', series: '剧集', episode: '单集' }
@@ -19,16 +20,27 @@ export default function SearchPage() {
   const [q, setQ] = useState(initial)
   const [query, setQuery] = useState(initial.trim())
   const { selected, filtered, selectedParam, libraries } = useLibraryFilter()
-  const list = useQuery({
+  const list = useInfiniteQuery({
     queryKey: ['works', 'search', query, selectedParam],
     enabled: query !== '',
-    queryFn: () =>
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
       api<WorkList>(
         '/api/works?q=' +
           encodeURIComponent(query) +
-          '&limit=120' +
+          '&limit=120&page=' +
+          String(pageParam) +
           (selectedParam ? '&library=' + encodeURIComponent(selectedParam) : ''),
       ),
+    getNextPageParam: (last) => {
+      const loaded = last.page * last.limit
+      return loaded < last.total ? last.page + 1 : undefined
+    },
+  })
+  const setSentinel = useAutoLoadMore({
+    hasNextPage: list.hasNextPage,
+    isFetchingNextPage: list.isFetchingNextPage,
+    fetchNextPage: list.fetchNextPage,
   })
   const submit = (value: string) => {
     const next = value.trim()
@@ -78,8 +90,10 @@ export default function SearchPage() {
         <div className="py-8 text-sm text-red-400">搜索失败：{(list.error as Error).message}</div>
       ) : (
         <>
-          <SectionTitle hint={`共 ${list.data?.total ?? 0} 个结果`}>「{query}」的搜索结果</SectionTitle>
-          <PosterGrid works={list.data?.items ?? []} />
+          <SectionTitle hint={`共 ${list.data?.pages[0]?.total ?? 0} 个结果`}>「{query}」的搜索结果</SectionTitle>
+          <PosterGrid works={list.data?.pages.flatMap((p) => p.items) ?? []} />
+          <div ref={setSentinel} aria-hidden className="h-px" />
+          {list.isFetchingNextPage ? <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div> : null}
         </>
       )}
     </div>
@@ -489,6 +503,15 @@ export function WorkPage() {
   )
 }
 
+function castOf(work: WorkDetail): { id: number; name: string }[] {
+  const out: { id: number; name: string }[] = []
+  for (const p of work.persons ?? []) {
+    if (p.role !== 'actor' && p.role !== 'actress') continue
+    if (!out.some((x) => x.id === p.person_id)) out.push({ id: p.person_id, name: p.name })
+  }
+  return out
+}
+
 function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }) {
   const [form, setForm] = useState({
     title: work.title ?? '',
@@ -505,8 +528,60 @@ function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }
     critic_rating: work.critic_rating ? String(work.critic_rating) : '',
   })
   const initial = useRef(form)
+  const initialCast = useRef(castOf(work)).current
+  const [cast, setCast] = useState<{ id: number; name: string }[]>(initialCast)
+  const [actorQuery, setActorQuery] = useState('')
+  const [actorResults, setActorResults] = useState<Person[]>([])
+  const [actorBusy, setActorBusy] = useState(false)
+  const [actorMsg, setActorMsg] = useState('')
   const [msg, setMsg] = useState('')
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    const q = actorQuery.trim()
+    if (!q) {
+      setActorResults([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      api<{ items: Person[] }>(`/api/persons?q=${encodeURIComponent(q)}&limit=20`)
+        .then((res) => {
+          if (!cancelled) setActorResults((res.items ?? []).filter((p) => !cast.some((c) => c.id === p.id)))
+        })
+        .catch(() => {
+          if (!cancelled) setActorResults([])
+        })
+    }, 200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [actorQuery, cast])
+
+  const addActor = (p: { id: number; name: string }) => {
+    setCast((prev) => (prev.some((c) => c.id === p.id) ? prev : [...prev, p]))
+    setActorQuery('')
+    setActorResults([])
+    setActorMsg('')
+  }
+  const createActor = async () => {
+    const name = actorQuery.trim()
+    if (!name || actorBusy) return
+    setActorBusy(true)
+    setActorMsg('')
+    try {
+      const res = await api<{ person: Person; existing?: boolean }>('/api/persons', {
+        method: 'POST',
+        body: JSON.stringify({ name, category: work.kind === 'jav' ? 'japanese_adult' : '' }),
+      })
+      addActor({ id: res.person.id, name: res.person.name })
+    } catch (e) {
+      setActorMsg('新建演员失败：' + (e as Error).message)
+    } finally {
+      setActorBusy(false)
+    }
+  }
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }))
   const save = async () => {
@@ -516,6 +591,10 @@ function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }
       if (k === 'year') body[k] = form.year ? Number(form.year) : 0
       else if (k === 'critic_rating') body[k] = form.critic_rating ? Number(form.critic_rating) : 0
       else body[k] = form[k]
+    }
+    const castIds = cast.map((c) => c.id)
+    if (castIds.length !== initialCast.length || castIds.some((id, i) => id !== initialCast[i].id)) {
+      body.person_ids = castIds
     }
     if (Object.keys(body).length === 0) {
       setMsg('没有改动')
@@ -562,6 +641,65 @@ function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }
           <div className={labelCls}>简介</div>
           <textarea rows={3} className="w-full rounded border border-white/10 bg-bg px-2 py-1.5 text-sm" value={form.synopsis} onChange={set('synopsis')} />
         </label>
+      </div>
+      <div className="mt-3 rounded-lg border border-white/10 bg-bg/40 p-3">
+        <div className={labelCls}>演员</div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {cast.map((c) => (
+            <span key={c.id} className="flex items-center gap-1 rounded-full border border-white/15 bg-surface px-2.5 py-1 text-xs">
+              {c.name}
+              <button
+                type="button"
+                aria-label={`移除 ${c.name}`}
+                onClick={() => setCast((prev) => prev.filter((x) => x.id !== c.id))}
+                className="text-dim hover:text-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          {cast.length === 0 ? <span className="text-[11px] text-dim">还没有演员</span> : null}
+        </div>
+        <div className="relative mt-2 max-w-sm">
+          <input
+            value={actorQuery}
+            onChange={(e) => setActorQuery(e.target.value)}
+            placeholder="搜索现有演员，或输入名字新建…"
+            className={inputCls}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              if (actorResults.length > 0) addActor({ id: actorResults[0].id, name: actorResults[0].name })
+              else void createActor()
+            }}
+          />
+          {actorQuery.trim() ? (
+            <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-surface p-1 shadow-xl">
+              {actorResults.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => addActor({ id: p.id, name: p.name })}
+                  className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-white/[0.06]"
+                >
+                  <span className="truncate">{p.name}</span>
+                  <span className="shrink-0 text-[10px] text-dim">{p.work_count ?? 0} 部</span>
+                </button>
+              ))}
+              {!actorResults.some((p) => p.name.toLowerCase() === actorQuery.trim().toLowerCase()) ? (
+                <button
+                  type="button"
+                  disabled={actorBusy}
+                  onClick={() => void createActor()}
+                  className="flex w-full items-center gap-1 rounded px-2 py-1.5 text-left text-xs text-accent hover:bg-white/[0.06] disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" /> 新建演员「{actorQuery.trim()}」
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {actorMsg ? <div className="mt-1 text-xs text-red-400">{actorMsg}</div> : null}
       </div>
       <div className="mt-3 flex items-center gap-3">
         <button onClick={save} disabled={saving} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40">

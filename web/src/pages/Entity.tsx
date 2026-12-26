@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { ChevronLeft } from 'lucide-react'
 import { api, type MergeCandidate, type Person, type Tag, type WorkList } from '../api'
+import { useAutoLoadMore } from '../infinite'
 import { AvatarPicker } from '../AvatarPicker'
 import { PosterGrid } from '../components'
 import { Modal } from '../Modal'
@@ -39,10 +40,21 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
     enabled: !!id,
     queryFn: () => api<Person | Tag>(`/api/${kind === 'person' ? 'persons' : 'tags'}/${id}`),
   })
-  const works = useQuery({
+  const works = useInfiniteQuery({
     queryKey: ['works', kind, id],
     enabled: !!id,
-    queryFn: () => api<WorkList>(`/api/works?${kind}_id=${encodeURIComponent(id)}&limit=120`),
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api<WorkList>(`/api/works?${kind}_id=${encodeURIComponent(id)}&limit=120&page=${pageParam}`),
+    getNextPageParam: (last) => {
+      const loaded = last.page * last.limit
+      return loaded < last.total ? last.page + 1 : undefined
+    },
+  })
+  const setSentinel = useAutoLoadMore({
+    hasNextPage: works.hasNextPage,
+    isFetchingNextPage: works.isFetchingNextPage,
+    fetchNextPage: works.fetchNextPage,
   })
   const candidates = useQuery({
     queryKey: ['person-merge-candidates', id],
@@ -189,7 +201,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         {kind === 'person' && meta.data && 'kind' in meta.data && meta.data.kind ? (
           <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-muted">{meta.data.kind}</span>
         ) : null}
-        {works.data ? <span className="text-xs text-muted">共 {works.data.total} 部</span> : null}
+        {works.data ? <span className="text-xs text-muted">共 {works.data.pages[0]?.total ?? 0} 部</span> : null}
         {person ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setEditOpen(true)} className="h-8 rounded-full border border-white/10 px-3 text-xs text-muted hover:text-fg">编辑资料</button>
@@ -241,7 +253,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
             </div>
             <div>
               <div className="text-dim">作品数</div>
-              <div className="mt-0.5 text-fg">{works.data?.total ?? 0} 部</div>
+              <div className="mt-0.5 text-fg">{works.data?.pages[0]?.total ?? 0} 部</div>
             </div>
             {facts.map((f) => (
               <div key={f.label}>
@@ -304,7 +316,9 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       ) : null}
 
       {works.isLoading ? <div className="py-8 text-sm text-muted">加载中…</div> : null}
-      {works.data ? <PosterGrid works={works.data.items} /> : null}
+      {works.data ? <PosterGrid works={works.data.pages.flatMap((p) => p.items)} /> : null}
+      <div ref={setSentinel} aria-hidden className="h-px" />
+      {works.isFetchingNextPage ? <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div> : null}
       {person && editOpen ? (
         <PersonEditModal
           person={person}

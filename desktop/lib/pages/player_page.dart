@@ -29,12 +29,16 @@ class PlayerPanel extends StatefulWidget {
     required this.workId,
     required this.fileId,
     this.detail,
+    this.files = const [],
+    this.onSwitchFile,
   });
 
   final ApiClient api;
   final int workId;
   final int fileId;
   final WorkDetail? detail;
+  final List<MediaFileRef> files;
+  final ValueChanged<MediaFileRef>? onSwitchFile;
 
   @override
   State<PlayerPanel> createState() => _PlayerPanelState();
@@ -58,6 +62,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Tracks? _nativeTracks;
   TracksInfo? _serverTracks;
   bool _opened = false;
+  Timer? _speedTimer;
+  bool _is115 = false;
+  double _speedBps = 0;
   bool _disposed = false;
   bool _volumeReady = false;
   bool _tracksLoaded = false;
@@ -81,6 +88,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
   @override
   void initState() {
     super.initState();
+    _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _pollSpeed();
+    });
     _player = Player();
     _controller = VideoController(_player);
     _tracksSub = _player.stream.tracks.listen((t) {
@@ -134,6 +144,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   @override
   void dispose() {
     _disposed = true;
+    _speedTimer?.cancel();
     _retryTimer?.cancel();
     _progressTimer?.cancel();
     _shareTimer?.cancel();
@@ -704,6 +715,29 @@ class _PlayerPanelState extends State<PlayerPanel> {
   /// Built twice while the window-fullscreen overlay is open: the inline
   /// player stays mounted underneath (same controller, like media_kit's own
   /// fullscreen route does), the overlay one is what the user sees.
+  int get _discIndex =>
+      widget.files.indexWhere((f) => f.id == widget.fileId);
+
+  Widget _discButton({
+    required IconData icon,
+    required String label,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: label,
+      child: IconButton(
+        onPressed: enabled ? onTap : null,
+        icon: Icon(icon, size: 26),
+        color: Colors.white,
+        disabledColor: Colors.white24,
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.black.withValues(alpha: 0.45),
+        ),
+      ),
+    );
+  }
+
   Widget _videoStack({Key? videoKey}) {
     return Stack(
       fit: StackFit.expand,
@@ -717,6 +751,40 @@ class _PlayerPanelState extends State<PlayerPanel> {
             style: _subtitleStyle(),
           ),
         ),
+        if (widget.files.length > 1 && widget.onSwitchFile != null)
+          Positioned.fill(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: _discButton(
+                    icon: Icons.skip_previous,
+                    label: '上一碟',
+                    enabled: _discIndex > 0,
+                    onTap: () {
+                      final next = widget.files[_discIndex - 1];
+                      widget.onSwitchFile?.call(next);
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _discButton(
+                    icon: Icons.skip_next,
+                    label: '下一碟',
+                    enabled:
+                        _discIndex >= 0 &&
+                        _discIndex < widget.files.length - 1,
+                    onTap: () {
+                      final next = widget.files[_discIndex + 1];
+                      widget.onSwitchFile?.call(next);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (_chunkSub != null && _activeCue.isNotEmpty)
           Positioned(
             left: 24,
@@ -844,6 +912,30 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
+  Future<void> _pollSpeed() async {
+    if (!mounted || _disposed) return;
+    try {
+      final st = await widget.api.streamStats(widget.fileId);
+      if (!mounted || _disposed) return;
+      if (st.is115 != _is115 ||
+          (st.bytesPerSec - _speedBps).abs() > 1024) {
+        setState(() {
+          _is115 = st.is115;
+          _speedBps = st.bytesPerSec;
+        });
+      }
+    } catch (_) {
+      // ignore stats failures
+    }
+  }
+
+  String get _speedLabel {
+    if (_speedBps >= 1024 * 1024) {
+      return '${(_speedBps / (1024 * 1024)).toStringAsFixed(2)} MB/s';
+    }
+    return '${(_speedBps / 1024).round()} KB/s';
+  }
+
   Widget _buildPanel(BuildContext context) {
     final audioMenu = _audioMenu();
     return Container(
@@ -873,6 +965,22 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     ),
                   ),
                 ),
+                if (_is115) ...[
+                  Tooltip(
+                    message: '115 实时读取速度',
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Text(
+                        '115 ${_speedLabel}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: VelaColors.muted,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 _subtitleMenu(),
                 if (audioMenu != null) audioMenu,
                 Tooltip(

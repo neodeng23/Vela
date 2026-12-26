@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Camera, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX } from 'lucide-react'
+import { Camera, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { probeBrowserDecode, useDeviceProfile } from '../device'
@@ -103,10 +103,45 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     queryKey: ['work', workId],
     queryFn: () => api<WorkDetail>(`/api/works/${workId}`),
   })
-  const files = (detail.data?.files ?? []).filter((f) => f.valid)
+  const files = (detail.data?.files ?? []).filter((f) => f.valid && f.file_kind === 'video')
+  const fileIndex = files.findIndex((f) => f.id === fileId)
+  const hasDiscs = files.length > 1
   useEffect(() => {
     if (!fileId && files.length > 0) setFileId(files[0].id)
   }, [fileId, files])
+  // 多碟片切换：上一碟 / 下一碟（切过去从头播，不弹续播提示）
+  const switchDisc = useCallback(
+    (dir: -1 | 1) => {
+      if (fileIndex < 0) return
+      const next = files[fileIndex + dir]
+      if (!next) return
+      resumedRef.current = true
+      resumePromptShownRef.current = true
+      resumeResolvedRef.current = true
+      pendingSeekRef.current = 0
+      setResumePrompt(null)
+      setError('')
+      setCurrent(0)
+      setDuration(0)
+      setNotice(`第 ${fileIndex + dir + 1}/${files.length} 碟 · ${next.file_name}`)
+      window.setTimeout(() => setNotice(''), 2500)
+      setFileId(next.id)
+    },
+    [fileIndex, files],
+  )
+  // 115 实时读取速度（服务端 relay 计量；本地文件不显示）
+  const streamStats = useQuery({
+    queryKey: ['stream-stats', fileId],
+    enabled: fileId > 0,
+    refetchInterval: playing ? 1000 : false,
+    queryFn: () => api<{ file_id: number; is_115: boolean; bytes_per_sec: number }>(`/api/files/${fileId}/stream-stats`),
+  })
+  const speedText = (() => {
+    if (!streamStats.data?.is_115) return ''
+    const bps = playing ? streamStats.data.bytes_per_sec || 0 : 0
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`
+    return `${Math.round(bps / 1024)} KB/s`
+  })()
 
   const plan = useQuery({
     // subKey 进 key：选中图形字幕（burnable）时 plan 带 sub=<stream index>，服务端
@@ -1227,16 +1262,48 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
           ) : null}
 
           {plan.data && !error && !plan.data.processing && !playing ? (
-            <button
-              type="button"
+            <div
               onClick={togglePlay}
-              aria-label="播放"
-              className="absolute inset-0 z-[5] flex items-center justify-center bg-black/15"
+              className="absolute inset-0 z-[5] flex cursor-pointer items-center justify-center gap-5 bg-black/15"
             >
-              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black/90">
+              {hasDiscs ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    switchDisc(-1)
+                  }}
+                  disabled={fileIndex <= 0}
+                  aria-label="上一碟"
+                  title="上一碟"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/90 disabled:opacity-30"
+                >
+                  <SkipBack className="h-5 w-5" />
+                </button>
+              ) : null}
+              <span
+                role="button"
+                aria-label="播放"
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-black/90"
+              >
                 <Play className="ml-1 h-7 w-7 fill-current" />
               </span>
-            </button>
+              {hasDiscs ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    switchDisc(1)
+                  }}
+                  disabled={fileIndex >= files.length - 1}
+                  aria-label="下一碟"
+                  title="下一碟"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/90 disabled:opacity-30"
+                >
+                  <SkipForward className="h-5 w-5" />
+                </button>
+              ) : null}
+            </div>
           ) : null}
 
           {thumbHover != null && controlsVisible ? (
@@ -1282,9 +1349,33 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                 className="h-2 w-full cursor-pointer accent-[var(--color-accent)]"
               />
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                {hasDiscs ? (
+                  <button
+                    type="button"
+                    onClick={() => switchDisc(-1)}
+                    disabled={fileIndex <= 0}
+                    title="上一碟"
+                    aria-label="上一碟"
+                    className={`${ctlBtn} disabled:opacity-30`}
+                  >
+                    <SkipBack className="h-4.5 w-4.5" />
+                  </button>
+                ) : null}
                 <button type="button" onClick={togglePlay} title="播放/暂停 (空格)" aria-label={playing ? '暂停' : '播放'} className={ctlBtn}>
                   {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
                 </button>
+                {hasDiscs ? (
+                  <button
+                    type="button"
+                    onClick={() => switchDisc(1)}
+                    disabled={fileIndex >= files.length - 1}
+                    title="下一碟"
+                    aria-label="下一碟"
+                    className={`${ctlBtn} disabled:opacity-30`}
+                  >
+                    <SkipForward className="h-4.5 w-4.5" />
+                  </button>
+                ) : null}
                 <span className="tabular-nums text-white/75">
                   {fmtClock(current)} / {fmtClock(duration)}
                 </span>
@@ -1308,6 +1399,14 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                     aria-label="音量"
                     className={`${touch || tablet ? 'w-24' : 'w-16 md:w-20'} accent-[var(--color-accent)]`}
                   />
+                  {speedText ? (
+                    <span
+                      className="ml-1 min-w-[74px] whitespace-nowrap text-[11px] tabular-nums text-white/65"
+                      title="115 实时读取速度"
+                    >
+                      <span className="text-white/40">115</span> {speedText}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                   <label className="flex items-center gap-1 text-[11px] text-white/70" title="字幕选择">

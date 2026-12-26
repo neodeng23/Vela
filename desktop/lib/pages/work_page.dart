@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -319,6 +321,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       workId: d.id,
                       fileId: _activeFile!.id,
                       detail: d,
+                      files: d.files
+                          .where((f) => f.valid != 0 && f.fileKind == 'video')
+                          .toList(),
+                      onSwitchFile: (f) => setState(() => _activeFile = f),
                     ),
                   ),
                 ),
@@ -670,7 +676,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   Future<void> _openScrapeDialog(WorkDetail d) async {
     await showDialog<void>(
       context: context,
-      builder: (_) => Dialog(
+      builder: (dialogContext) => Dialog(
         backgroundColor: VelaColors.surface,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820, maxHeight: 720),
@@ -688,7 +694,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     ),
                     const Spacer(),
                     IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => Navigator.of(dialogContext).pop(),
                       icon: const Icon(Icons.close, size: 18),
                     ),
                   ],
@@ -699,7 +705,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   kind: d.kind,
                   title: d.title,
                   records: d.scrapeRecords,
-                  onDone: () => _load(silent: true),
+                  onDone: () {
+                    _load(silent: true);
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                  },
                 ),
               ],
             ),
@@ -884,6 +893,13 @@ class _WorkEditPanel extends StatefulWidget {
 class _WorkEditPanelState extends State<_WorkEditPanel> {
   late final Map<String, TextEditingController> _c;
   late final Map<String, String> _initial;
+  late final List<PersonRef> _initialCast;
+  late List<PersonRef> _cast;
+  final _actorCtrl = TextEditingController();
+  List<Person> _actorResults = const [];
+  bool _actorBusy = false;
+  Timer? _actorDebounce;
+  String _actorMsg = '';
   bool _saving = false;
   String _msg = '';
 
@@ -891,6 +907,14 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
   void initState() {
     super.initState();
     final w = widget.work;
+    final cast = <PersonRef>[];
+    for (final p in w.persons) {
+      if (p.role != 'actor' && p.role != 'actress') continue;
+      if (cast.any((x) => x.id == p.id)) continue;
+      cast.add(p);
+    }
+    _initialCast = cast;
+    _cast = List.of(cast);
     final values = {
       'title': w.title,
       'original_title': w.originalTitle,
@@ -914,10 +938,70 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
 
   @override
   void dispose() {
+    _actorDebounce?.cancel();
+    _actorCtrl.dispose();
     for (final c in _c.values) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  void _onActorQuery(String value) {
+    _actorDebounce?.cancel();
+    final q = value.trim();
+    if (q.isEmpty) {
+      setState(() => _actorResults = const []);
+      return;
+    }
+    _actorDebounce = Timer(const Duration(milliseconds: 220), () async {
+      try {
+        final items = await widget.api.searchPersons(q);
+        if (!mounted || _actorCtrl.text.trim() != q) return;
+        setState(() {
+          _actorResults = items
+              .where((p) => !_cast.any((c) => c.id == p.id))
+              .toList();
+        });
+      } catch (_) {
+        if (mounted) setState(() => _actorResults = const []);
+      }
+    });
+  }
+
+  void _addActor(PersonRef p) {
+    setState(() {
+      if (!_cast.any((c) => c.id == p.id)) _cast.add(p);
+      _actorCtrl.clear();
+      _actorResults = const [];
+      _actorMsg = '';
+    });
+  }
+
+  Future<void> _createActor() async {
+    final name = _actorCtrl.text.trim();
+    if (name.isEmpty || _actorBusy) return;
+    setState(() {
+      _actorBusy = true;
+      _actorMsg = '';
+    });
+    try {
+      final res = await widget.api.createPerson(
+        name,
+        category: widget.work.kind == 'jav' ? 'japanese_adult' : '',
+      );
+      if (!mounted) return;
+      _addActor(
+        PersonRef(
+          id: res.person.id,
+          name: res.person.name,
+          role: widget.work.kind == 'jav' ? 'actress' : 'actor',
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _actorMsg = '新建演员失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _actorBusy = false);
+    }
   }
 
   Future<void> _save() async {
@@ -932,6 +1016,12 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
       } else {
         body[k] = v;
       }
+    }
+    final castIds = _cast.map((c) => c.id).toList();
+    final initialIds = _initialCast.map((c) => c.id).toList();
+    if (castIds.length != initialIds.length ||
+        List.generate(castIds.length, (i) => castIds[i] != initialIds[i]).any((x) => x)) {
+      body['person_ids'] = castIds;
     }
     if (body.isEmpty) {
       setState(() => _msg = '没有改动');
@@ -1032,6 +1122,114 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
             maxLines: 3,
             decoration: const InputDecoration(labelText: '简介'),
           ),
+          const SizedBox(height: 10),
+          const Text(
+            '演员',
+            style: TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in _cast)
+                InputChip(
+                  label: Text(p.name, style: const TextStyle(fontSize: 12)),
+                  onDeleted: () => setState(
+                    () => _cast.removeWhere((x) => x.id == p.id),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              if (_cast.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    '还没有演员',
+                    style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _actorCtrl,
+                  onChanged: (v) {
+                    setState(() {});
+                    _onActorQuery(v);
+                  },
+                  onSubmitted: (_) {
+                    if (_actorResults.isNotEmpty) {
+                      final p = _actorResults.first;
+                      _addActor(
+                        PersonRef(
+                          id: p.id,
+                          name: p.name,
+                          role: widget.work.kind == 'jav' ? 'actress' : 'actor',
+                        ),
+                      );
+                    } else {
+                      _createActor();
+                    }
+                  },
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '搜索现有演员，或输入名字新建…',
+                  ),
+                ),
+              ),
+              if (_actorCtrl.text.trim().isNotEmpty) ...[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _actorBusy ? null : _createActor,
+                  child: Text(_actorBusy ? '新建中…' : '新建演员'),
+                ),
+              ],
+            ],
+          ),
+          if (_actorResults.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              constraints: const BoxConstraints(maxHeight: 180),
+              decoration: BoxDecoration(
+                color: VelaColors.bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: VelaColors.line),
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final p in _actorResults)
+                    ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      title: Text(p.name, style: const TextStyle(fontSize: 12)),
+                      trailing: Text(
+                        '${p.workCount} 部',
+                        style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+                      ),
+                      onTap: () => _addActor(
+                        PersonRef(
+                          id: p.id,
+                          name: p.name,
+                          role: widget.work.kind == 'jav' ? 'actress' : 'actor',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (_actorMsg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _actorMsg,
+                style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+              ),
+            ),
           const SizedBox(height: 10),
           Row(
             children: [

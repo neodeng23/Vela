@@ -59,6 +59,29 @@ func (q *Queries) DeleteConflictingAliases(ctx context.Context, arg DeleteConfli
 	return err
 }
 
+const deleteDuplicateDismissal = `-- name: DeleteDuplicateDismissal :exec
+DELETE FROM duplicate_dismissal WHERE kind = ? AND group_key = ?
+`
+
+type DeleteDuplicateDismissalParams struct {
+	Kind     string `json:"kind"`
+	GroupKey string `json:"group_key"`
+}
+
+func (q *Queries) DeleteDuplicateDismissal(ctx context.Context, arg DeleteDuplicateDismissalParams) error {
+	_, err := q.db.ExecContext(ctx, deleteDuplicateDismissal, arg.Kind, arg.GroupKey)
+	return err
+}
+
+const deleteDuplicateDismissalsByKind = `-- name: DeleteDuplicateDismissalsByKind :exec
+DELETE FROM duplicate_dismissal WHERE kind = ?
+`
+
+func (q *Queries) DeleteDuplicateDismissalsByKind(ctx context.Context, kind string) error {
+	_, err := q.db.ExecContext(ctx, deleteDuplicateDismissalsByKind, kind)
+	return err
+}
+
 const deleteImageByID = `-- name: DeleteImageByID :exec
 DELETE FROM image WHERE id = ?
 `
@@ -88,6 +111,15 @@ type DeletePersonDismissalsParams struct {
 
 func (q *Queries) DeletePersonDismissals(ctx context.Context, arg DeletePersonDismissalsParams) error {
 	_, err := q.db.ExecContext(ctx, deletePersonDismissals, arg.PersonA, arg.PersonB)
+	return err
+}
+
+const deleteWorkCast = `-- name: DeleteWorkCast :exec
+DELETE FROM work_person WHERE work_id = ? AND role IN ('actor', 'actress')
+`
+
+func (q *Queries) DeleteWorkCast(ctx context.Context, workID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkCast, workID)
 	return err
 }
 
@@ -256,6 +288,21 @@ func (q *Queries) GetTagByID(ctx context.Context, id int64) (GetTagByIDRow, erro
 	var i GetTagByIDRow
 	err := row.Scan(&i.ID, &i.Name)
 	return i, err
+}
+
+const insertDuplicateDismissal = `-- name: InsertDuplicateDismissal :exec
+INSERT OR IGNORE INTO duplicate_dismissal (kind, group_key, created_at) VALUES (?, ?, ?)
+`
+
+type InsertDuplicateDismissalParams struct {
+	Kind      string `json:"kind"`
+	GroupKey  string `json:"group_key"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (q *Queries) InsertDuplicateDismissal(ctx context.Context, arg InsertDuplicateDismissalParams) error {
+	_, err := q.db.ExecContext(ctx, insertDuplicateDismissal, arg.Kind, arg.GroupKey, arg.CreatedAt)
+	return err
 }
 
 const insertPersonAlias = `-- name: InsertPersonAlias :exec
@@ -485,6 +532,33 @@ func (q *Queries) ListAllPersonWorkContexts(ctx context.Context) ([]ListAllPerso
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDuplicateDismissals = `-- name: ListDuplicateDismissals :many
+SELECT group_key FROM duplicate_dismissal WHERE kind = ?
+`
+
+func (q *Queries) ListDuplicateDismissals(ctx context.Context, kind string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listDuplicateDismissals, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var group_key string
+		if err := rows.Scan(&group_key); err != nil {
+			return nil, err
+		}
+		items = append(items, group_key)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -821,6 +895,64 @@ type MovePersonImagesParams struct {
 func (q *Queries) MovePersonImages(ctx context.Context, arg MovePersonImagesParams) error {
 	_, err := q.db.ExecContext(ctx, movePersonImages, arg.PersonID, arg.PersonID_2)
 	return err
+}
+
+const searchPersons = `-- name: SearchPersons :many
+SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+FROM person p
+LEFT JOIN work_person wp ON wp.person_id = p.id
+WHERE p.merged_into IS NULL AND (
+  p.name LIKE ?1
+  OR p.normalized_name LIKE ?1
+  OR EXISTS (SELECT 1 FROM person_alias pa WHERE pa.person_id = p.id AND (pa.alias LIKE ?1 OR pa.normalized_alias LIKE ?1))
+)
+GROUP BY p.id
+ORDER BY work_count DESC, p.name
+LIMIT ?2
+`
+
+type SearchPersonsParams struct {
+	Name  string `json:"name"`
+	Limit int64  `json:"limit"`
+}
+
+type SearchPersonsRow struct {
+	ID        int64         `json:"id"`
+	Name      string        `json:"name"`
+	Kind      string        `json:"kind"`
+	Category  string        `json:"category"`
+	ImageID   sql.NullInt64 `json:"image_id"`
+	WorkCount int64         `json:"work_count"`
+}
+
+func (q *Queries) SearchPersons(ctx context.Context, arg SearchPersonsParams) ([]SearchPersonsRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchPersons, arg.Name, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchPersonsRow{}
+	for rows.Next() {
+		var i SearchPersonsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Kind,
+			&i.Category,
+			&i.ImageID,
+			&i.WorkCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setImageDimensions = `-- name: SetImageDimensions :exec

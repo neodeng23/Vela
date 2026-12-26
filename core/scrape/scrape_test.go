@@ -1745,3 +1745,84 @@ func TestBabepediaSearchRedirectIsNotFound(t *testing.T) {
 		t.Fatalf("search redirect err = %v (want ErrNotFound)", err)
 	}
 }
+
+func TestServiceScrapeSeriesMergesTmdbConflict(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	now := "2026-12-26T00:00:00Z"
+	// series A already owns tv:999; series B is a stray season-folder series.
+	res, err := db.Exec(`INSERT INTO work (kind, title, tmdb_id, created_at, updated_at) VALUES ('series','真爱如血','tv:999',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesA, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO season (series_id, season_number) VALUES (?, 1)`, seriesA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seasonA1, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','E1',?,?,1,?,?)`, seriesA, seasonA1, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = db.Exec(`INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','SE02',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesB, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO season (series_id, season_number) VALUES (?, 2)`, seriesB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seasonB2, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','第1集',?,?,1,?,?)`, seriesB, seasonB2, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epB, _ := res.LastInsertId()
+
+	svc := NewService(q, db, dir)
+	svc.SetSource(&fakeScraper{name: "tmdb", draft: &Draft{
+		Source: "tmdb", SourceID: "tv:999", Title: "真爱如血", TMDBID: "tv:999",
+		Seasons: []Season{{Number: 2, EpisodeCount: 1, Episodes: []Episode{{Number: 1, Title: "第二季第一集"}}}},
+	}})
+	out, err := svc.Scrape(ctx, seriesB)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("scrape stray season series = %+v %v", out, err)
+	}
+	if _, err := q.GetWork(ctx, seriesB); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("stray series should be merged away, err=%v", err)
+	}
+	ep, err := q.GetWork(ctx, epB)
+	if err != nil || ep.SeriesID.Int64 != seriesA {
+		t.Fatalf("episode not moved to series A: %+v %v", ep, err)
+	}
+	se2, err := q.GetSeason(ctx, model.GetSeasonParams{SeriesID: seriesA, SeasonNumber: 2})
+	if err != nil || se2.ID != ep.SeasonID.Int64 {
+		t.Fatalf("season 2 not created under series A: %+v %v", se2, err)
+	}
+	if ep.Title != "第二季第一集" {
+		t.Fatalf("episode title = %q", ep.Title)
+	}
+
+	// movie collision: clear error, no raw UNIQUE constraint failure.
+	res, err = db.Exec(`INSERT INTO work (kind, title, tmdb_id, created_at, updated_at) VALUES ('movie','电影A','movie:1',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = db.Exec(`INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','电影B',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movieB, _ := res.LastInsertId()
+	svc.SetSource(&fakeScraper{name: "tmdb", draft: &Draft{Source: "tmdb", SourceID: "movie:1", Title: "电影A", TMDBID: "movie:1"}})
+	_, err = svc.Scrape(ctx, movieB)
+	if err == nil || !strings.Contains(err.Error(), "已被作品") || strings.Contains(err.Error(), "UNIQUE") {
+		t.Fatalf("movie conflict err = %v", err)
+	}
+}

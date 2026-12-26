@@ -13,6 +13,7 @@ import {
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
+import { useAutoLoadMore } from '../infinite'
 
 // 只改指定参数，保留其余（sort/order/seed/tag_ids/pages 由 ContentWorks 维护）。
 function replaceFoldersQuery(updates: Record<string, string | null>) {
@@ -29,7 +30,7 @@ function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders', res
     library: libraryId > 0 ? String(libraryId) : null,
     path: path || null,
     mode: mode !== 'works' ? mode : null,
-    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, pages: null } : {}),
+    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, pages: null, category: null } : {}),
   })
 }
 
@@ -370,7 +371,7 @@ const DECRACK_TAG_NAME = '无码破解'
 
 // 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
 // （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
-function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
+function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKind?: string; singleLibrary?: boolean }) {
   const initial = useRef(new URLSearchParams(window.location.search)).current
   const initialSort: ContentSort = CONTENT_SORTS.some((s) => s.key === initial.get('sort'))
     ? (initial.get('sort') as ContentSort)
@@ -382,6 +383,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     return Number.isInteger(n) && n > 0 ? n : Math.floor(Math.random() * 99999) + 1
   })
   const [tagIds, setTagIds] = useState<number[]>(() => parseIdList(initial.get('tag_ids')))
+  const [category, setCategory] = useState<string>(() => initial.get('category') || '')
   const [tagExpanded, setTagExpanded] = useState(false)
   const [tagOverflow, setTagOverflow] = useState(false)
   const tagBoxRef = useRef<HTMLDivElement | null>(null)
@@ -390,8 +392,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
   const scrollRestored = useRef(false)
   const firstLib = useRef(libId)
   const qc = useQueryClient()
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}`
+  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}`
 
   // 切换媒体库：重置标签筛选 / 随机种子 / 分页，回到顶部
   useEffect(() => {
@@ -399,6 +400,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     firstLib.current = libId
     setTagIds([])
     setTagExpanded(false)
+    setCategory('')
     setSeed(Math.floor(Math.random() * 99999) + 1)
     targetPages.current = 1
     scrollRestored.current = false
@@ -409,6 +411,16 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     }
   }, [libId])
 
+  // 影视库（mixed）在只选这一个库时显示分类 tab；多库同选时自动隐藏
+  const showCategories = libKind === 'mixed' && !!singleLibrary
+  const categories = useQuery({
+    queryKey: ['library-categories', libId],
+    enabled: showCategories && libId > 0,
+    queryFn: () => api<{ items: { path: string; label: string; work_count: number }[] }>(`/api/libraries/${libId}/categories`),
+  })
+  useEffect(() => {
+    if (!showCategories && category) setCategory('')
+  }, [showCategories, category])
   // 影视库不做高潮次数（详情页也不显示）
   const sorts = CONTENT_SORTS.filter((s) => !(s.key === 'climax' && libKind === 'mixed'))
   useEffect(() => {
@@ -416,7 +428,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
   }, [libKind, sort])
 
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(',')],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
@@ -424,6 +436,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       if (sort === 'random') qs.set('seed', String(seed))
       else if (order === 'asc') qs.set('order', 'asc')
       if (tagIds.length) qs.set('tag_ids', tagIds.join(','))
+      if (category) qs.set('category', category)
       return api<WorkList>('/api/works?' + qs.toString())
     },
     getNextPageParam: (last) => {
@@ -460,9 +473,10 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       order: sort !== 'random' && order === 'asc' ? 'asc' : null,
       seed: sort === 'random' ? String(seed) : null,
       tag_ids: tagIds.length ? tagIds.join(',') : null,
+      category: showCategories && category ? category : null,
       pages: loadedPages > 1 ? String(loadedPages) : null,
     })
-  }, [sort, order, seed, tagIds, loadedPages])
+  }, [sort, order, seed, tagIds, category, showCategories, loadedPages])
 
   // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
   useEffect(() => {
@@ -485,8 +499,7 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     }
   }, [list.data, loadedPages, viewSig])
 
-  // 记录滚动位置（直接写入，不用 rAF 节流——后台标签页/无头环境 rAF 会被暂停）；
-  // 同时做滚动位置触底兜底加载（IntersectionObserver 之外多一层保险）。
+  // 记录滚动位置（直接写入，不用 rAF 节流——后台标签页/无头环境 rAF 会被暂停）
   useEffect(() => {
     const onScroll = () => {
       try {
@@ -494,30 +507,13 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       } catch {
         /* ignore storage failures */
       }
-      if (hasNextPage && !isFetchingNextPage) {
-        const doc = document.documentElement
-        if (window.innerHeight + window.scrollY >= doc.scrollHeight - 600) void fetchNextPage()
-      }
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
-  }, [viewSig, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [viewSig])
 
-  // 滑到底自动加载下一页（不需要手点「加载更多」）
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting) && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage()
-        }
-      },
-      { rootMargin: '600px 0px' },
-    )
-    obs.observe(el)
-    return () => obs.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  // 滑到底自动加载下一页（IntersectionObserver + scroll 位置兜底）
+  const setSentinel = useAutoLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage })
 
   // 标签区是否超过两行（超出才显示展开/收起箭头）
   useEffect(() => {
@@ -555,6 +551,11 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
   const clearTags = () => {
     resetViewForFilter()
     setTagIds([])
+  }
+  const pickCategory = (next: string) => {
+    if (next === category) return
+    resetViewForFilter()
+    setCategory(next)
   }
   const refresh = () => {
     resetViewForFilter()
@@ -600,6 +601,34 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
         </button>
         <span className="text-xs text-muted">共 {total} 部</span>
       </div>
+      {showCategories && (categories.data?.items.length ?? 0) > 0 ? (
+        <div className="no-scrollbar -mx-1 mb-3 flex items-center gap-1.5 overflow-x-auto px-1">
+          <button
+            type="button"
+            onClick={() => pickCategory('')}
+            aria-pressed={category === ''}
+            className={`h-8 shrink-0 rounded-full px-3.5 text-xs transition-colors ${
+              category === '' ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
+            }`}
+          >
+            全部
+          </button>
+          {(categories.data?.items ?? []).map((c) => (
+            <button
+              key={c.path}
+              type="button"
+              onClick={() => pickCategory(c.path)}
+              aria-pressed={category === c.path}
+              className={`h-8 shrink-0 rounded-full px-3.5 text-xs transition-colors ${
+                category === c.path ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
+              }`}
+            >
+              {c.label}
+              <span className="ml-1 text-[10px] tabular-nums opacity-70">{c.work_count}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {tagItems.length > 0 ? (
         <div className="mb-4">
           <div
@@ -663,18 +692,9 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       ) : (
         <PosterGrid works={items} />
       )}
-      <div ref={sentinelRef} aria-hidden className="h-px" />
+      <div ref={setSentinel} aria-hidden className="h-px" />
       {list.isFetchingNextPage ? (
         <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div>
-      ) : list.hasNextPage ? (
-        <div className="mt-8 flex justify-center">
-          <button
-            onClick={() => void fetchNextPage()}
-            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg"
-          >
-            加载更多
-          </button>
-        </div>
       ) : null}
     </div>
   )
@@ -780,7 +800,7 @@ export default function FoldersPage() {
       ) : activeLibs.length === 0 || libId === 0 ? (
         <EmptyState icon={<Folder className="h-7 w-7" />} title="没有可浏览的媒体库" hint="先在左侧打开至少一个媒体库" />
       ) : mode === 'works' ? (
-        <ContentWorks libId={libId} libKind={lib?.kind} />
+        <ContentWorks libId={libId} libKind={lib?.kind} singleLibrary={activeLibs.length === 1} />
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-surface px-3 py-2 text-xs text-muted">

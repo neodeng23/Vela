@@ -62,6 +62,25 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		rows, err := s.q.SearchPersons(ctx, model.SearchPersonsParams{Name: "%" + q + "%", Limit: int64(queryLimit(r, 50, 100))})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out := make([]personJSON, 0, len(rows))
+		for _, row := range rows {
+			if category != "" && row.Category != category {
+				continue
+			}
+			out = append(out, personJSON{
+				ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category,
+				ImageID: row.ImageID.Int64, WorkCount: row.WorkCount,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": out})
+		return
+	}
 	rows, err := s.q.ListPersonsWithCounts(ctx, int64(queryLimit(r, 200, 2000)))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -90,6 +109,64 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "categories": counts})
+}
+
+// handleCreatePerson creates a person (or returns the existing one when the
+// normalized name already resolves via name/alias). Used by the work edit
+// form's actor picker to add a new actor on the spot.
+func (s *server) handleCreatePerson(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		Category string `json:"category"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	category := strings.TrimSpace(req.Category)
+	if category != "" && !personcat.Valid(category) {
+		writeError(w, http.StatusBadRequest, "invalid category")
+		return
+	}
+	ctx := r.Context()
+	nn := scrape.NormalizeName(name)
+	if nn == "" {
+		writeError(w, http.StatusBadRequest, "name is invalid")
+		return
+	}
+	if row, err := s.q.GetPersonByIdentity(ctx, nn); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"existing": true,
+			"person":   personJSON{ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category, ImageID: row.ImageID.Int64},
+		})
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	kind := "person"
+	if category == "japanese_adult" {
+		kind = "jav_performer"
+	}
+	now := model.Now()
+	res, err := s.q.CreatePerson(ctx, model.CreatePersonParams{
+		Name: name, NormalizedName: nn, Kind: kind, Category: category,
+		UpdatedAt: now, CreatedAt: now,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"existing": false,
+		"person":   personJSON{ID: id, Name: name, Kind: kind, Category: category},
+	})
 }
 
 func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
@@ -276,6 +353,7 @@ type workPatchRequest struct {
 	IsWatched     *bool    `json:"is_watched"`
 	UserRating    *int64   `json:"user_rating"`
 	ClimaxCount   *int64   `json:"climax_count"`
+	PersonIDs     *[]int64 `json:"person_ids"`
 }
 
 func nullStr(v string) sql.NullString {
@@ -401,6 +479,53 @@ func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
 			params.CriticRating = sql.NullFloat64{Float64: *req.CriticRating, Valid: true}
 		}
 		changed["critic_rating"] = true
+	}
+	if req.PersonIDs != nil {
+		ids := make([]int64, 0, len(*req.PersonIDs))
+		seen := map[int64]bool{}
+		for _, pid := range *req.PersonIDs {
+			if pid <= 0 || seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			if _, perr := s.q.GetPersonByID(ctx, pid); errors.Is(perr, sql.ErrNoRows) {
+				writeError(w, http.StatusBadRequest, "person not found: "+strconv.FormatInt(pid, 10))
+				return
+			} else if perr != nil {
+				writeError(w, http.StatusInternalServerError, perr.Error())
+				return
+			}
+			ids = append(ids, pid)
+		}
+		existing := map[int64]string{}
+		if rows, lerr := s.q.ListWorkPersons(ctx, id); lerr == nil {
+			for _, row := range rows {
+				if row.Role == "actor" || row.Role == "actress" {
+					existing[row.PersonID] = row.Role
+				}
+			}
+		}
+		if derr := s.q.DeleteWorkCast(ctx, id); derr != nil {
+			writeError(w, http.StatusInternalServerError, derr.Error())
+			return
+		}
+		defaultRole := "actor"
+		if wk.Kind == "jav" {
+			defaultRole = "actress"
+		}
+		for i, pid := range ids {
+			role := existing[pid]
+			if role == "" {
+				role = defaultRole
+			}
+			if ierr := s.q.InsertWorkPerson(ctx, model.InsertWorkPersonParams{
+				WorkID: id, PersonID: pid, Role: role, OrderIndex: int64(i),
+			}); ierr != nil {
+				writeError(w, http.StatusInternalServerError, ierr.Error())
+				return
+			}
+		}
+		changed["persons"] = true
 	}
 	// user dimensions (favorite / watched / user rating / climax count) live in
 	// their own columns and are never scrape-managed, so they do not go into

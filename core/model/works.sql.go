@@ -441,6 +441,69 @@ func (q *Queries) GetWorkByJAVNumber(ctx context.Context, javNumber sql.NullStri
 	return i, err
 }
 
+const getWorkByTmdbID = `-- name: GetWorkByTmdbID :one
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE tmdb_id = ? LIMIT 1
+`
+
+func (q *Queries) GetWorkByTmdbID(ctx context.Context, tmdbID sql.NullString) (Work, error) {
+	row := q.db.QueryRowContext(ctx, getWorkByTmdbID, tmdbID)
+	var i Work
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.TmdbID,
+		&i.JavNumber,
+		&i.ImdbID,
+		&i.ExternalIds,
+		&i.Title,
+		&i.OriginalTitle,
+		&i.SortTitle,
+		&i.Tagline,
+		&i.Year,
+		&i.ReleaseDate,
+		&i.EndDate,
+		&i.DurationSec,
+		&i.Synopsis,
+		&i.CriticRating,
+		&i.CommunityRating,
+		&i.OfficialRating,
+		&i.HomepageUrl,
+		&i.ProductionCompanies,
+		&i.ProductionCountries,
+		&i.Genres,
+		&i.Status,
+		&i.AirDayOfWeek,
+		&i.AirTime,
+		&i.DisplayOrder,
+		&i.IsHd,
+		&i.AspectRatio,
+		&i.CollectionID,
+		&i.SeriesID,
+		&i.SeasonID,
+		&i.EpisodeNumber,
+		&i.EpisodeNumberEnd,
+		&i.AirDate,
+		&i.AirsBeforeSeason,
+		&i.AirsBeforeEpisode,
+		&i.AirsAfterSeason,
+		&i.Maker,
+		&i.Label,
+		&i.Director,
+		&i.SeriesName,
+		&i.ReleaseFamily,
+		&i.Region,
+		&i.ClimaxCount,
+		&i.IsDecoded,
+		&i.UserRating,
+		&i.IsFavorite,
+		&i.IsWatched,
+		&i.FieldOwners,
+		&i.UpdatedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listSeriesValidMediaFiles = `-- name: ListSeriesValidMediaFiles :many
 SELECT mf.id, mf.library_id, mf.work_id, mf.file_kind, mf.cid, mf.pickcode, mf.parent_cid, mf.mtime_ns, mf.sha1, mf.size_bytes, mf.relative_path, mf.file_name, mf.parsed_number, mf.edition, mf.parse_error, mf.match_status, mf.container, mf.video_codec, mf.audio_codec, mf.pixel_format, mf.width, mf.height, mf.bitrate, mf.fps, mf.has_bframes_no_ctts, mf.duration_sec, mf.projection, mf.disc_index, mf.disc_index_pinned, mf.episode_range, mf.valid, mf.probe_error, mf.probed_at, mf.created_at FROM media_file mf
 JOIN work ew ON ew.id = mf.work_id

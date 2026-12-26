@@ -22,6 +22,10 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final _ctrl = TextEditingController();
   bool _loading = false;
+  bool _loadingMore = false;
+  int _page = 1;
+  int _total = 0;
+  final ScrollController _scrollCtrl = ScrollController();
   bool _searched = false;
   String? _error;
   List<WorkCard> _items = const [];
@@ -34,11 +38,14 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     widget.scope.addListener(_onScopeChanged);
+    _scrollCtrl.addListener(_onScroll);
   }
 
   @override
   void dispose() {
     widget.scope.removeListener(_onScopeChanged);
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -67,6 +74,37 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 600) _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || _items.length >= _total) return;
+    final q = _ctrl.text.trim();
+    if (q.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final res = await widget.api.works(
+        q: q,
+        page: _page + 1,
+        limit: 120,
+        libraryIds: widget.scope.selected,
+        noLibraries: widget.scope.isNone,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = [..._items, ...res.items];
+        _page = res.page;
+        _total = res.total;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   Future<void> _search() async {
     final q = _ctrl.text.trim();
     if (q.isEmpty) return;
@@ -83,6 +121,8 @@ class _SearchPageState extends State<SearchPage> {
         libraryIds: widget.scope.selected,
         noLibraries: widget.scope.isNone,
       );
+      _page = res.page;
+      _total = res.total;
       final lower = q.toLowerCase();
       final persons = (_allPersons ?? const <Person>[])
           .where((p) => p.name.toLowerCase().contains(lower))
@@ -167,6 +207,7 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     return ListView(
+      controller: _scrollCtrl,
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
       children: [
         if (_persons.isNotEmpty) ...[

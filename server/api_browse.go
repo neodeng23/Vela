@@ -107,6 +107,7 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	search := strings.TrimSpace(q.Get("q"))
 	personID, _ := strconv.ParseInt(q.Get("person_id"), 10, 64)
 	tagIDs := parseIntCSV(q.Get("tag_ids"))
+	category := strings.TrimSpace(q.Get("category"))
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
@@ -144,6 +145,13 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	if personID > 0 {
 		where = append(where, "EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.person_id = ?)")
 		args = append(args, personID)
+	}
+	if category != "" {
+		// mixed 影视 library: restrict to works whose files live under the
+		// top-level category folder (same rule as /libraries/{id}/categories).
+		like := strings.ReplaceAll(strings.ReplaceAll(category, "%", ""), "_", "") + "/%"
+		where = append(where, "((EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.relative_path LIKE ?)) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id = w.id AND mf.relative_path LIKE ?)))")
+		args = append(args, like, like)
 	}
 	if len(tagIDs) > 0 {
 		// 多选标签：命中任一标签即匹配（OR，对齐 SakuraMedia media_tag_ids 默认语义）。

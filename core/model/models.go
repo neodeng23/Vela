@@ -15,6 +15,12 @@ type Collection struct {
 	PosterImageID sql.NullInt64  `json:"poster_image_id"`
 }
 
+type DuplicateDismissal struct {
+	Kind      string `json:"kind"`
+	GroupKey  string `json:"group_key"`
+	CreatedAt string `json:"created_at"`
+}
+
 type FileEpisode struct {
 	MediaFileID   int64 `json:"media_file_id"`
 	EpisodeWorkID int64 `json:"episode_work_id"`

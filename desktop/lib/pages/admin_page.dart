@@ -2176,6 +2176,47 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
   String _keyOf(Map<String, dynamic> g) =>
       _mode == 'sha1' ? asStr(g['sha1']) : asStr(g['key']);
 
+  List<Map<String, dynamic>> _groupsOf(Map<String, dynamic>? data) {
+    if (data == null) return const [];
+    if (_mode == 'multidisc') return asMapList(data['multi_disc_items']);
+    return asMapList(data['items']);
+  }
+
+  String get _dismissKind => _mode == 'sha1' ? 'media' : 'works';
+
+  Future<void> _dismiss(Map<String, dynamic> g) async {
+    final key = _keyOf(g);
+    setState(() {
+      _busy = key;
+      _msg = '';
+    });
+    try {
+      await widget.api.dismissDuplicate(_dismissKind, key);
+      if (mounted) {
+        setState(() {
+          _msg = _mode == 'multidisc'
+              ? '已确认多碟片并隐藏该组'
+              : '已标记为不是重复（全部保留），不再提示';
+        });
+      }
+      _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '操作失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = '');
+    }
+  }
+
+  Future<void> _restoreIgnored() async {
+    try {
+      await widget.api.restoreDuplicates(_dismissKind);
+      if (mounted) setState(() => _msg = '已恢复显示被忽略的分组');
+      _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '恢复失败：${friendlyError(e)}');
+    }
+  }
+
   int _keepOf(Map<String, dynamic> g) {
     final key = _keyOf(g);
     final files = asMapList(g['files']);
@@ -2245,9 +2286,10 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
-    final groups = data == null
-        ? const <Map<String, dynamic>>[]
-        : asMapList(data['items']);
+    final groups = _groupsOf(data);
+    final ignored = data == null ? 0 : asInt(data['ignored_groups']);
+    final multiCount =
+        _mode == 'multidisc' ? 0 : asInt(data?['multi_disc_groups']);
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
@@ -2257,16 +2299,30 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
         ),
         const SizedBox(height: 2),
         const Text(
-          '两种重复：① 内容相同（文件 SHA1 一致，多为同一文件多份拷贝）；② 同一部片子（刮削到同一个作品下的多个文件，大小可能不同）。每组选择一个保留文件，其余会被删除。',
+          '① 内容相同（SHA1 一致）；② 同一部片子（刮削一致/同作品重复文件）；③ 多碟片（同作品多段文件，不参与去重）。不是重复的分组可点「都不是重复」保留全部并隐藏。',
           style: TextStyle(fontSize: 12, color: VelaColors.muted),
         ),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
           runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _modeBtn('内容相同（SHA1）', _mode == 'sha1', () => _switchMode('sha1')),
             _modeBtn('同一部片子（刮削）', _mode == 'works', () => _switchMode('works')),
+            _modeBtn(
+              '多碟片${multiCount > 0 ? '（$multiCount）' : ''}',
+              _mode == 'multidisc',
+              () => _switchMode('multidisc'),
+            ),
+            if (ignored > 0)
+              OutlinedButton(
+                onPressed: _restoreIgnored,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text('已忽略 $ignored 组 · 恢复显示'),
+              ),
           ],
         ),
         if (_msg.isNotEmpty)
@@ -2277,7 +2333,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
               style: const TextStyle(fontSize: 12, color: VelaColors.muted),
             ),
           ),
-        if (data != null && asInt(data['total_groups']) > 0)
+        if (data != null && _mode != 'multidisc' && asInt(data['total_groups']) > 0)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Wrap(
@@ -2308,7 +2364,9 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
               child: Text(
                 _mode == 'sha1'
                     ? '没有发现内容重复的媒体文件'
-                    : '没有发现刮削到同一部片子的重复文件',
+                    : _mode == 'works'
+                    ? '没有发现刮削到同一部片子的重复文件'
+                    : '没有发现多碟片/多文件作品',
                 style: const TextStyle(color: VelaColors.muted),
               ),
             ),
@@ -2378,9 +2436,12 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     final title = _mode == 'sha1'
         ? '$count 个重复文件'
         : (asStr(g['title']).isNotEmpty ? asStr(g['title']) : '$count 个文件');
+    final isMulti = _mode == 'multidisc';
     final meta = _mode == 'sha1'
         ? '${asStr(g['sha1']).substring(0, asStr(g['sha1']).length > 12 ? 12 : asStr(g['sha1']).length)} · 每个 ${formatBytes(asInt(g['size_bytes']))} · 可释放 ${formatBytes(asInt(g['wasted_bytes']))}'
-        : '${asStr(g['reason']) == 'same_work' ? '同一作品多个文件' : '同一部影片（刮削一致）'}${asStr(g['jav_number']).isNotEmpty ? ' · ${asStr(g['jav_number'])}' : ''} · 可释放 ${formatBytes(asInt(g['wasted_bytes']))}';
+        : isMulti
+        ? '同一作品的多碟片/多文件（自动识别，不参与去重）${asStr(g['jav_number']).isNotEmpty ? ' · ${asStr(g['jav_number'])}' : ''} · 共 ${formatBytes(asInt(g['size_bytes']))}'
+        : '${asStr(g['reason']) == 'same_work' ? '同一作品多个文件（疑似重复）' : '同一部影片（刮削一致）'}${asStr(g['jav_number']).isNotEmpty ? ' · ${asStr(g['jav_number'])}' : ''} · 可释放 ${formatBytes(asInt(g['wasted_bytes']))}';
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -2421,46 +2482,67 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                   style: const TextStyle(fontSize: 11, color: VelaColors.muted),
                 ),
               ),
-              OutlinedButton(
-                onPressed: _busy == key ? null : () => _resolve(g),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.red.shade300,
-                  side: BorderSide(color: Colors.red.shade900),
-                  visualDensity: VisualDensity.compact,
+              if (isMulti)
+                OutlinedButton(
+                  onPressed: _busy == key ? null : () => _dismiss(g),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(_busy == key ? '处理中…' : '确认保留全部'),
+                )
+              else ...[
+                OutlinedButton(
+                  onPressed: _busy == key ? null : () => _dismiss(g),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(_busy == key ? '处理中…' : '都不是重复（全部保留）'),
                 ),
-                child: Text(_busy == key ? '删除中…' : '删除其余 ${count - 1} 个'),
-              ),
+                const SizedBox(width: 6),
+                OutlinedButton(
+                  onPressed: _busy == key ? null : () => _resolve(g),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red.shade300,
+                    side: BorderSide(color: Colors.red.shade900),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(_busy == key ? '删除中…' : '删除其余 ${count - 1} 个'),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 8),
           for (final f in files)
             InkWell(
-              onTap: () => setState(() => _keeps[key] = asInt(f['id'])),
+              onTap: isMulti
+                  ? null
+                  : () => setState(() => _keeps[key] = asInt(f['id'])),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: asInt(f['id']) == keep
+                  color: !isMulti && asInt(f['id']) == keep
                       ? VelaColors.accent.withValues(alpha: 0.08)
                       : VelaColors.bg.withValues(alpha: 0.4),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: asInt(f['id']) == keep
+                    color: !isMulti && asInt(f['id']) == keep
                         ? VelaColors.accent.withValues(alpha: 0.6)
                         : Colors.white.withValues(alpha: 0.06),
                   ),
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      asInt(f['id']) == keep
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      size: 16,
-                      color: asInt(f['id']) == keep
-                          ? VelaColors.accent
-                          : VelaColors.dim,
-                    ),
+                    if (!isMulti)
+                      Icon(
+                        asInt(f['id']) == keep
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 16,
+                        color: asInt(f['id']) == keep
+                            ? VelaColors.accent
+                            : VelaColors.dim,
+                      ),
                     const SizedBox(width: 8),
                     if (asInt(f['poster_id']) > 0)
                       ClipRRect(

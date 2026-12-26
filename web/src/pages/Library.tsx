@@ -5,6 +5,7 @@ import { CheckSquare, Search, X } from 'lucide-react'
 import { api, type WorkList } from '../api'
 import { EmptyState, PosterCard, PosterGrid, PosterGridSkeleton } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
+import { useAutoLoadMore } from '../infinite'
 
 type SortKey = 'recent' | 'title' | 'year' | 'rating'
 
@@ -35,10 +36,13 @@ export default function LibraryPage() {
   const { libraries: allLibs, selected: picked, filtered, selectedParam, selectOnly, loading: libsLoading } = useLibraryFilter()
 
   useEffect(() => {
+    // 等媒体库列表加载完再单选：列表为空时 selectOnly 会把 disabled 算成 []（= 全选），
+    // 刷新库页时媒体库选择就被清成全部了。
+    if (libsLoading || allLibs.length === 0) return
     const id = Number(libraryId || 0)
     if (id > 0 && !(picked.length === 1 && picked[0] === id)) selectOnly(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraryId])
+  }, [libraryId, libsLoading, allLibs.length])
 
   const list = useInfiniteQuery({
     queryKey: ['works', 'library', selectedParam, sort, query, yearMin, yearMax, ratingMin, favOnly, watched],
@@ -58,6 +62,11 @@ export default function LibraryPage() {
       const loaded = last.page * last.limit
       return loaded < last.total ? last.page + 1 : undefined
     },
+  })
+  const setSentinel = useAutoLoadMore({
+    hasNextPage: list.hasNextPage,
+    isFetchingNextPage: list.isFetchingNextPage,
+    fetchNextPage: list.fetchNextPage,
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
@@ -292,16 +301,9 @@ export default function LibraryPage() {
       ) : (
         <PosterGrid works={items} />
       )}
-      {list.hasNextPage ? (
-        <div className="mt-8 flex justify-center">
-          <button
-            onClick={() => list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
-            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg disabled:opacity-50"
-          >
-            {list.isFetchingNextPage ? '加载中…' : '加载更多'}
-          </button>
-        </div>
+      <div ref={setSentinel} aria-hidden className="h-px" />
+      {list.isFetchingNextPage ? (
+        <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div>
       ) : null}
     </div>
   )

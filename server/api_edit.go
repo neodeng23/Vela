@@ -113,16 +113,124 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleListTags(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.q.ListTagsWithCounts(r.Context(), int64(queryLimit(r, 500, 5000)))
+	limit := int64(queryLimit(r, 500, 5000))
+	out := make([]tagJSON, 0, 256)
+	// ?library=1,2 restricts the list to tags used by works in those libraries
+	// (the 内容 page tag filter follows the selected libraries).
+	if libs := parseLibraryCSV(r.URL.Query().Get("library")); len(libs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(libs)), ",")
+		args := make([]any, 0, len(libs)+1)
+		for _, id := range libs {
+			args = append(args, id)
+		}
+		args = append(args, limit)
+		rows, err := s.db.QueryContext(r.Context(), `
+SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
+FROM tag t JOIN work_tag wt ON wt.tag_id = t.id
+JOIN media_file mf ON mf.work_id = wt.work_id AND mf.valid = 1 AND mf.library_id IN (`+marks+`)
+GROUP BY t.id ORDER BY work_count DESC, t.name LIMIT ?`, args...)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it tagJSON
+			if err := rows.Scan(&it.ID, &it.Name, &it.WorkCount); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			out = append(out, it)
+		}
+		if err := rows.Err(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": out})
+		return
+	}
+	rows, err := s.q.ListTagsWithCounts(r.Context(), limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := make([]tagJSON, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, tagJSON{ID: row.ID, Name: row.Name, WorkCount: row.WorkCount})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+type workTagMutationRequest struct {
+	Operation string `json:"operation"`
+	Tag       string `json:"tag"`
+}
+
+// handleMutateWorkTag adds or removes one tag on a work
+// (POST /api/works/{id}/tags {"operation":"add|remove","tag":"无码破解"}).
+// Adding a tag that does not exist yet creates it; removing never deletes the
+// tag row itself. Mirrors SakuraMedia's POST /movies/{number}/tags.
+func (s *server) handleMutateWorkTag(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid work id")
+		return
+	}
+	var req workTagMutationRequest
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	req.Operation = strings.ToLower(strings.TrimSpace(req.Operation))
+	tagName := strings.TrimSpace(req.Tag)
+	if req.Operation != "add" && req.Operation != "remove" {
+		writeError(w, http.StatusBadRequest, "operation must be add or remove")
+		return
+	}
+	if tagName == "" {
+		writeError(w, http.StatusBadRequest, "tag is required")
+		return
+	}
+	ctx := r.Context()
+	if _, err := s.q.GetWork(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "work not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	norm := scrape.NormalizeName(tagName)
+	tag, err := s.q.GetTagByNormalizedName(ctx, norm)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if req.Operation == "remove" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tag": tagName})
+			return
+		}
+		res, cerr := s.q.CreateTag(ctx, model.CreateTagParams{
+			Name: tagName, NormalizedName: norm, Source: sql.NullString{String: "user", Valid: true},
+		})
+		if cerr != nil {
+			writeError(w, http.StatusInternalServerError, cerr.Error())
+			return
+		}
+		newID, _ := res.LastInsertId()
+		tag = model.Tag{ID: newID, Name: tagName, NormalizedName: norm, Source: sql.NullString{String: "user", Valid: true}}
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.Operation == "add" {
+		if err := s.q.InsertWorkTag(ctx, model.InsertWorkTagParams{
+			WorkID: id, TagID: tag.ID, Source: sql.NullString{String: "user", Valid: true},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else if err := s.q.DeleteWorkTag(ctx, model.DeleteWorkTagParams{WorkID: id, TagID: tag.ID}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tag": tagName})
 }
 
 func (s *server) handleGetTag(w http.ResponseWriter, r *http.Request) {

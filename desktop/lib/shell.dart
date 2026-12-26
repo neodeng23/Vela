@@ -288,7 +288,7 @@ class _TopBar extends StatelessWidget {
 
   static const _tabs = [
     (Icons.home_outlined, '首页'),
-    (Icons.folder_open, '目录'),
+    (Icons.folder_open, '内容'),
     (Icons.search, '搜索'),
     (Icons.dashboard_customize_outlined, '管理'),
     (Icons.settings_outlined, '设置'),

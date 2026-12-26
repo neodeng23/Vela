@@ -177,6 +177,15 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "COALESCE(w.user_rating, 0) >= ?")
 		args = append(args, v)
 	}
+	// sort: recent (default, updated_at) | added (入库时间) | release (发行时间)
+	// | title | year | rating | duration (时长) | watched (观看时长) | climax
+	// (高潮次数) | random (with an optional seed so paging stays stable and a
+	// refresh button can reshuffle by picking a new seed).
+	seed, _ := strconv.ParseInt(strings.TrimSpace(q.Get("seed")), 10, 64)
+	if seed < 0 {
+		seed = -seed
+	}
+	seed %= 100000
 	order := "w.updated_at DESC, w.id DESC"
 	switch q.Get("sort") {
 	case "title":
@@ -185,8 +194,26 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		order = "COALESCE(w.year, 0) DESC, w.id DESC"
 	case "rating":
 		order = "COALESCE(w.critic_rating, 0) DESC, w.id DESC"
+	case "added":
+		order = "w.created_at DESC, w.id DESC"
+	case "release":
+		order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date DESC, COALESCE(w.year, 0) DESC, w.id DESC"
+	case "duration":
+		order = "COALESCE(w.duration_sec, 0) DESC, w.id DESC"
+	case "watched":
+		order = "COALESCE(p.position_sec, 0) DESC, w.id DESC"
+	case "climax":
+		order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) DESC, w.id DESC"
 	case "random":
-		order = "RANDOM()"
+		if seed > 0 {
+			// Deterministic seeded shuffle (sin-hash): the same seed keeps the
+			// order stable across pages while a refresh button reshuffles by
+			// picking a new seed.
+			h := fmt.Sprintf("(sin(w.id * 12.9898 + %d * 78.233) * 43758.5453)", seed)
+			order = fmt.Sprintf("(%s - floor(%s)), w.id", h, h)
+		} else {
+			order = "RANDOM()"
+		}
 	}
 	whereSQL := strings.Join(where, " AND ")
 	var total int64

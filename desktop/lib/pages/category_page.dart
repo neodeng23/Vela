@@ -775,8 +775,6 @@ class _EpisodeTile extends StatelessWidget {
               api: api,
               workId: ep.id,
               title: ep.title.isNotEmpty ? ep.title : series.title,
-              autoplay: true,
-              initialFileId: ep.fileId,
             ),
           ),
         );

@@ -420,33 +420,22 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                           if (videos.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 10),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: VelaColors.bg.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: Colors.white10),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    for (final f in videos)
-                                      Padding(
-                                        padding: const EdgeInsets.only(bottom: 3),
-                                        child: Text(
-                                          '实际路径：${(f.libraryName.isNotEmpty ? f.libraryName : d.libraryName).isNotEmpty ? '${f.libraryName.isNotEmpty ? f.libraryName : d.libraryName} / ' : ''}${f.relativePath}',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            height: 1.5,
-                                            color: VelaColors.muted,
-                                          ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final f in videos)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: Text(
+                                        '实际路径  ${(f.libraryName.isNotEmpty ? f.libraryName : d.libraryName).isNotEmpty ? '${f.libraryName.isNotEmpty ? f.libraryName : d.libraryName} / ' : ''}${f.relativePath}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          height: 1.5,
+                                          color: VelaColors.dim,
                                         ),
                                       ),
-                                  ],
-                                ),
+                                    ),
+                                ],
                               ),
                             ),
                           const SizedBox(height: 12),
@@ -479,6 +468,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 ),
                                 label: const Text('在浏览器中打开 VR'),
                               ),
+                              if (d.libraryKind != 'mixed')
+                                _ClimaxButton(
+                                  api: widget.api,
+                                  workId: d.id,
+                                  value: d.climaxCount,
+                                  onChanged: () => _load(silent: true),
+                                ),
                             ],
                           ),
                         ],
@@ -490,7 +486,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ],
           ),
         ),
-        if (d.tags.isNotEmpty)
+        if (d.kind == 'jav' || d.tags.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Wrap(
@@ -502,13 +498,21 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   '标签',
                   style: TextStyle(fontSize: 11, color: VelaColors.dim),
                 ),
-                for (final t in d.tags)
-                  InkWell(
-                    onTap: () => _openLink(
-                      EntityPage(api: widget.api, kind: 'tag', id: t.id),
-                    ),
-                    child: VelaTag(t.name),
+                if (d.kind == 'jav')
+                  _DecrackToggle(
+                    api: widget.api,
+                    workId: d.id,
+                    active: d.tags.any((t) => t.name.trim() == '无码破解'),
+                    onChanged: () => _load(silent: true),
                   ),
+                for (final t in d.tags)
+                  if (t.name.trim() != '无码破解')
+                    InkWell(
+                      onTap: () => _openLink(
+                        EntityPage(api: widget.api, kind: 'tag', id: t.id),
+                      ),
+                      child: VelaTag(t.name),
+                    ),
               ],
             ),
           ),
@@ -2293,6 +2297,145 @@ class _ManualCandidatePoster extends StatelessWidget {
         height: 62,
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) => placeholder,
+      ),
+    );
+  }
+}
+
+/// 高潮次数按键（对照 SakuraMedia/Peach）：左键 +1，右键 -1，范围 0-10。
+class _ClimaxButton extends StatefulWidget {
+  const _ClimaxButton({
+    required this.api,
+    required this.workId,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final ApiClient api;
+  final int workId;
+  final int value;
+  final VoidCallback onChanged;
+
+  @override
+  State<_ClimaxButton> createState() => _ClimaxButtonState();
+}
+
+class _ClimaxButtonState extends State<_ClimaxButton> {
+  bool _busy = false;
+
+  Future<void> _bump(int delta) async {
+    if (_busy) return;
+    final next = (widget.value + delta).clamp(0, 10);
+    if (next == widget.value) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.patchWork(widget.workId, {'climax_count': next});
+      widget.onChanged();
+    } catch (_) {
+      // 保存失败保持原值
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '左键 +1 · 右键 -1',
+      child: GestureDetector(
+        onTap: () => _bump(1),
+        onSecondaryTap: () => _bump(-1),
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: VelaColors.accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: VelaColors.accent.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('高潮次数', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 6),
+              Text(
+                '${widget.value}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: VelaColors.accent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 无码破解标签开关：点击在 enable / disable 之间切换（固定在最左边）。
+class _DecrackToggle extends StatefulWidget {
+  const _DecrackToggle({
+    required this.api,
+    required this.workId,
+    required this.active,
+    required this.onChanged,
+  });
+
+  final ApiClient api;
+  final int workId;
+  final bool active;
+  final VoidCallback onChanged;
+
+  @override
+  State<_DecrackToggle> createState() => _DecrackToggleState();
+}
+
+class _DecrackToggleState extends State<_DecrackToggle> {
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.mutateWorkTag(
+        widget.workId,
+        tag: '无码破解',
+        add: !widget.active,
+      );
+      widget.onChanged();
+    } catch (_) {
+      // 失败保持原状态
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.active;
+    return InkWell(
+      onTap: _toggle,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.accent.withValues(alpha: 0.15) : null,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active
+                ? VelaColors.accent.withValues(alpha: 0.6)
+                : VelaColors.line,
+          ),
+        ),
+        child: Text(
+          '无码破解',
+          style: TextStyle(
+            fontSize: 12,
+            color: active ? VelaColors.accent : VelaColors.dim,
+          ),
+        ),
       ),
     );
   }

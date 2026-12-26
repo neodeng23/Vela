@@ -167,6 +167,30 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	if audioOrd > 63 {
 		audioOrd = 63
 	}
+	// sub = absolute ffmpeg stream index of an embedded subtitle to burn into
+	// the picture (bitmap PGS/DVD tracks can't be converted to WebVTT).
+	subStream, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("sub")))
+	if subStream < 0 {
+		subStream = 0
+	}
+	if subStream > 0 {
+		streams, serr := s.q.ListMediaStreamsByFile(r.Context(), f.ID)
+		if serr != nil {
+			writeError(w, http.StatusInternalServerError, serr.Error())
+			return
+		}
+		found := false
+		for _, st := range streams {
+			if st.Kind == "subtitle" && st.Index == int64(subStream) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeError(w, http.StatusBadRequest, "invalid subtitle stream")
+			return
+		}
+	}
 	hlsSrc := func(audio int) string {
 		q := url.Values{}
 		if w := clampMaxWidth(caps.MaxWidth); w > 0 {
@@ -177,6 +201,9 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		if audio > 0 {
 			q.Set("a", strconv.Itoa(audio))
+		}
+		if subStream > 0 {
+			q.Set("s", strconv.Itoa(subStream))
 		}
 		u := fmt.Sprintf("/api/files/%d/hls/index.m3u8", f.ID)
 		if len(q) > 0 {
@@ -207,6 +234,20 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		plan.Segments = nil
 		plan.Processing = false
 		plan.Reason = fmt.Sprintf("audio track %d selected; transcode", audioOrd)
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if subStream > 0 {
+		// Bitmap subtitles (PGS/DVD) cannot become WebVTT: transcode with the
+		// subtitle burned into the picture.
+		plan.Level = 5
+		plan.Protocol = "hls"
+		plan.Src = hlsSrc(audioOrd)
+		plan.FallbackSrc = ""
+		plan.OriginalSrc = ""
+		plan.Segments = nil
+		plan.Processing = false
+		plan.Reason = fmt.Sprintf("subtitle %d burn-in; transcode", subStream)
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
@@ -502,7 +543,7 @@ func (s *server) serveHLSPlaylist(w http.ResponseWriter, r *http.Request, f mode
 	}
 	suffix := ""
 	q := url.Values{}
-	for _, k := range []string{"w", "b", "a"} {
+	for _, k := range []string{"w", "b", "a", "s"} {
 		if v := r.URL.Query().Get(k); v != "" {
 			q.Set(k, v)
 		}
@@ -557,6 +598,13 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	if audioOrd > 63 {
 		audioOrd = 63
 	}
+	subStream, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("s")))
+	if subStream < 0 {
+		subStream = 0
+	}
+	if subStream > 63 {
+		subStream = 63
+	}
 	if s.dataDir == "" {
 		writeError(w, http.StatusBadGateway, "data dir unavailable")
 		return
@@ -564,6 +612,9 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	dirName := fmt.Sprintf("v%d_f%d_%d_w%d_b%d", hlsCacheVersion, f.ID, f.SizeBytes, maxWidth, maxBitrate)
 	if audioOrd > 0 {
 		dirName += fmt.Sprintf("_a%d", audioOrd)
+	}
+	if subStream > 0 {
+		dirName += fmt.Sprintf("_s%d", subStream)
 	}
 	dir := filepath.Join(s.dataDir, "cache", "hls", dirName)
 	target := filepath.Join(dir, name)
@@ -608,13 +659,28 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 				srcWidth := int(f.Width.Int64)
 				needScale := maxWidth > 0 && srcWidth > maxWidth
 				attempts := transcode.HostSegmentAttempts(f.VideoCodec.String, needScale)
+				if subStream > 0 {
+					// Subtitle burn-in (sub2video overlay) runs on software
+					// frames: skip hardware-decoder attempts (with -t before -i
+					// software decode + VideoToolbox encode is ~2.9s/segment).
+					sw := attempts[:0]
+					for _, a := range attempts {
+						if a.HWAccel == "" {
+							sw = append(sw, a)
+						}
+					}
+					if len(sw) == 0 {
+						sw = []transcode.SegmentAttempt{{Encoder: "libx264"}}
+					}
+					attempts = sw
+				}
 				var lastErr error
 				for _, a := range attempts {
 					if jobCtx.Err() != nil {
 						return jobCtx.Err()
 					}
 					segCtx, segCancel := context.WithTimeout(jobCtx, transcode.SegmentTimeout)
-					segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a))
+					segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a, subStream))
 					segCancel()
 					if segErr == nil {
 						lastErr = nil

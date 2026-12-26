@@ -218,7 +218,11 @@ func SegmentAttempts(goos, videoCodec string, needScale bool) []SegmentAttempt {
 // Output is always 8-bit H.264 + stereo 48k AAC, which Android/Safari MSE
 // decoders can play; 10-bit HEVC would otherwise become High 10 and 7.1 DTS
 // would become 8-channel AAC.
-func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, attempt SegmentAttempt) []string {
+//
+// subStream > 0 burns that embedded subtitle stream (bitmap PGS/DVD, which
+// cannot be converted to WebVTT) into the picture: ffmpeg decodes the subtitle
+// stream into overlay frames (sub2video) and composites them over the video.
+func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, attempt SegmentAttempt, subStream int) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
 	if attempt.HWAccel != "" {
 		args = append(args, "-hwaccel", attempt.HWAccel)
@@ -229,19 +233,53 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
-	args = append(args, "-i", input, "-t", strconv.FormatFloat(dur, 'f', 3, 64),
-		"-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", audioOrdinal), "-sn", "-dn")
+	// -t before -i (input duration limit): with the output option ffmpeg kept
+	// reading far ahead through the 115 relay and one 6s segment took ~17s
+	// wall clock; as an input option the same segment encodes in ~2.3s.
+	args = append(args, "-t", strconv.FormatFloat(dur, 'f', 3, 64), "-i", input)
 
 	needScale := maxWidth > 0 && srcWidth > maxWidth
 	scaleFilter := ""
 	if needScale {
 		scaleFilter = fmt.Sprintf("scale=%d:-2", maxWidth)
 	}
+	videoMap := "0:v:0"
+	var filterArgs []string
+	if subStream > 0 {
+		// Overlay BEFORE scaling: the subtitle canvas (sub2video) is the
+		// source video size, so scaling first would place the subtitles
+		// off-frame. Then scale + convert to 8-bit for the encoder.
+		graph := fmt.Sprintf("[0:v][0:%d]overlay[vsub]", subStream)
+		post := "format=yuv420p"
+		if scaleFilter != "" {
+			post = scaleFilter + ",format=yuv420p"
+		}
+		graph += ";[vsub]" + post + "[vout]"
+		filterArgs = []string{"-filter_complex", graph}
+		videoMap = "[vout]"
+	} else {
+		vf := scaleFilter
+		switch attempt.Encoder {
+		case "h264_nvenc":
+			if attempt.HWOut {
+				vf = "scale_cuda=format=nv12"
+			}
+		case "h264_qsv", "h264_amf":
+			if vf != "" {
+				vf += ",format=nv12"
+			} else {
+				vf = "format=nv12"
+			}
+		}
+		if vf != "" {
+			filterArgs = []string{"-vf", vf}
+		}
+	}
+	args = append(args, "-map", videoMap, "-map", fmt.Sprintf("0:a:%d?", audioOrdinal), "-sn", "-dn")
+	args = append(args, filterArgs...)
+
 	switch attempt.Encoder {
 	case "h264_videotoolbox":
-		if scaleFilter != "" {
-			args = append(args, "-vf", scaleFilter)
-		}
 		args = append(args, "-c:v", "h264_videotoolbox", "-allow_sw", "0", "-pix_fmt", "yuv420p")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
@@ -249,12 +287,9 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 	case "h264_nvenc":
 		if attempt.HWOut {
 			// Frames stay in CUDA memory: convert 10-bit to 8-bit NV12 in the GPU.
-			args = append(args, "-vf", "scale_cuda=format=nv12", "-c:v", "h264_nvenc",
+			args = append(args, "-c:v", "h264_nvenc",
 				"-preset", "p1", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high")
 		} else {
-			if scaleFilter != "" {
-				args = append(args, "-vf", scaleFilter)
-			}
 			args = append(args, "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "hq",
 				"-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high", "-pix_fmt", "yuv420p")
 		}
@@ -263,29 +298,16 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 				"-bufsize", strconv.FormatInt(maxBitrate*2, 10))
 		}
 	case "h264_qsv":
-		if scaleFilter != "" {
-			scaleFilter += ",format=nv12"
-		} else {
-			scaleFilter = "format=nv12"
-		}
-		args = append(args, "-vf", scaleFilter, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-profile:v", "high", "-pix_fmt", "nv12")
+		args = append(args, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-profile:v", "high", "-pix_fmt", "nv12")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 		}
 	case "h264_amf":
-		if scaleFilter != "" {
-			scaleFilter += ",format=nv12"
-		} else {
-			scaleFilter = "format=nv12"
-		}
-		args = append(args, "-vf", scaleFilter, "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-profile:v", "high", "-pix_fmt", "nv12")
+		args = append(args, "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-profile:v", "high", "-pix_fmt", "nv12")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 		}
 	default:
-		if scaleFilter != "" {
-			args = append(args, "-vf", scaleFilter)
-		}
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))

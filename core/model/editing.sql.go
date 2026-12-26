@@ -86,6 +86,20 @@ func (q *Queries) DeleteWorkPersonsByPerson(ctx context.Context, personID int64)
 	return err
 }
 
+const deleteWorkTag = `-- name: DeleteWorkTag :exec
+DELETE FROM work_tag WHERE work_id = ? AND tag_id = ?
+`
+
+type DeleteWorkTagParams struct {
+	WorkID int64 `json:"work_id"`
+	TagID  int64 `json:"tag_id"`
+}
+
+func (q *Queries) DeleteWorkTag(ctx context.Context, arg DeleteWorkTagParams) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkTag, arg.WorkID, arg.TagID)
+	return err
+}
+
 const demoteWorkPosters = `-- name: DemoteWorkPosters :exec
 UPDATE image SET kind = 'still' WHERE work_id = ? AND kind = 'poster'
 `

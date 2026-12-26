@@ -318,7 +318,7 @@ export function SeriesPage() {
                 ep.position_sec && ep.progress_duration && ep.progress_duration > 0
                   ? Math.min(100, Math.round((ep.position_sec / ep.progress_duration) * 100))
                   : 0
-              const playHref = `/work/${ep.id}?play=1${ep.file_id ? `&file=${ep.file_id}` : ''}`
+              const playHref = `/work/${ep.id}`
               return (
                 <div
                   key={ep.id}

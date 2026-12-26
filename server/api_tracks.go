@@ -40,7 +40,9 @@ type subtitleTrackJSON struct {
 	Default     bool   `json:"default"`
 	FileName    string `json:"file_name,omitempty"`
 	Convertible bool   `json:"convertible"`
-	Chunked     bool   `json:"chunked,omitempty"` // 115 embedded text: extracted per 60s window
+	Chunked     bool   `json:"chunked,omitempty"`  // 115 embedded text: extracted per 60s window
+	Bitmap      bool   `json:"bitmap,omitempty"`   // PGS/DVD/DVB image subtitles
+	Burnable    bool   `json:"burnable,omitempty"` // embedded bitmap: transcode with subtitle burned in
 	URL         string `json:"url,omitempty"`
 }
 
@@ -64,6 +66,16 @@ func sidecarMatches(videoName, subName string) bool {
 func textSubtitleCodec(codec string) bool {
 	switch strings.ToLower(codec) {
 	case "subrip", "srt", "ass", "ssa", "text", "mov_text", "tx3g", "webvtt":
+		return true
+	}
+	return false
+}
+
+// bitmapSubtitleCodec reports image-based subtitle codecs (PGS / DVD / DVB
+// bitmaps) that cannot be converted to WebVTT and can only be burned in.
+func bitmapSubtitleCodec(codec string) bool {
+	switch strings.ToLower(strings.TrimSpace(codec)) {
+	case "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub", "pgssub":
 		return true
 	}
 	return false
@@ -148,10 +160,12 @@ func (s *server) handleFileTracks(w http.ResponseWriter, r *http.Request) {
 			// upstream link and download the entire movie.
 			convertible := textSubtitleCodec(codec)
 			chunked := convertible && lib.Source == "115"
+			bitmap := bitmapSubtitleCodec(codec)
 			item := subtitleTrackJSON{
 				Key: key, Source: "embedded", Ordinal: subOrd, Index: st.Index,
 				Codec: codec, Language: st.Language.String, Title: st.Title.String,
 				Default: st.IsDefault != 0, Convertible: convertible, Chunked: chunked,
+				Bitmap: bitmap, Burnable: bitmap,
 			}
 			if item.Convertible {
 				item.URL = fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key)
@@ -181,6 +195,7 @@ func (s *server) handleFileTracks(w http.ResponseWriter, r *http.Request) {
 				item := subtitleTrackJSON{
 					Key: key, Source: "external", Ordinal: subOrd, Codec: strings.TrimPrefix(ext, "."),
 					Title: sf.FileName, FileName: sf.FileName, Convertible: conv,
+					Bitmap: ext == ".sup" || ext == ".pgs",
 				}
 				if conv {
 					item.URL = fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key)

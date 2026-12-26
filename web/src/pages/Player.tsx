@@ -109,7 +109,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   }, [fileId, files])
 
   const plan = useQuery({
-    queryKey: ['plan', fileId, audio, forceTranscode, caps],
+    // subKey 进 key：选中图形字幕（burnable）时 plan 带 sub=<stream index>，服务端
+    // 改走 HLS 烧录转码；在文本字幕之间切换时 src 不变、不会重新加载视频。
+    queryKey: ['plan', fileId, audio, forceTranscode, caps, subKey],
     enabled: fileId > 0 && decodeSupport !== null,
     queryFn: () => {
       const qs = new URLSearchParams()
@@ -117,6 +119,8 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
       if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
       if (audio > 0) qs.set('audio', String(audio))
+      const picked = (tracks.data?.subtitles ?? []).find((t) => t.key === subKey)
+      if (picked?.burnable && picked.index) qs.set('sub', String(picked.index))
       if (forceTranscode) qs.set('force', 'transcode')
       return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
     },
@@ -140,8 +144,18 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       ),
     [tracks.data, directUpstreamPlay],
   )
+  // 内嵌图形字幕（PGS/DVD 等位图字幕）不能转 WebVTT：选中后由服务端转码把字幕
+  // 烧进画面（plan?sub=<stream index> → HLS）。
+  const burnableSubtitles = useMemo(
+    () => (tracks.data?.subtitles ?? []).filter((t) => t.burnable),
+    [tracks.data],
+  )
+  const selectableSubtitles = useMemo(
+    () => [...subtitleTracks, ...burnableSubtitles],
+    [subtitleTracks, burnableSubtitles],
+  )
   const unsupportedSubtitles = useMemo(
-    () => (tracks.data?.subtitles ?? []).filter((t) => !t.convertible),
+    () => (tracks.data?.subtitles ?? []).filter((t) => !t.convertible && !t.burnable),
     [tracks.data],
   )
   const nativeSubtitleTracks = useMemo(
@@ -149,18 +163,19 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     [subtitleTracks],
   )
   const activeSubTrack = useMemo(
-    () => subtitleTracks.find((t) => t.key === subKey),
-    [subtitleTracks, subKey],
+    () => selectableSubtitles.find((t) => t.key === subKey),
+    [selectableSubtitles, subKey],
   )
   const chunkedSub = activeSubTrack?.chunked ? activeSubTrack : null
+  const burnSub = activeSubTrack?.burnable ? (activeSubTrack.index ?? 0) : 0
 
   const subOrdinalOf = useCallback(
     (key: string): number | null => {
       if (key === 'off') return null
-      const found = subtitleTracks.find((t) => t.key === key)
+      const found = selectableSubtitles.find((t) => t.key === key)
       return found ? found.ordinal : null
     },
-    [subtitleTracks],
+    [selectableSubtitles],
   )
 
   const saveTrackPrefs = useCallback(
@@ -191,7 +206,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     let nextSub = 'off'
     let restored = false
     if (prefs.rememberTracks && pr && typeof pr.subtitle_stream_index === 'number') {
-      const found = subtitleTracks.find((t) => t.ordinal === pr.subtitle_stream_index)
+      const found = selectableSubtitles.find((t) => t.ordinal === pr.subtitle_stream_index)
       if (found) {
         nextSub = found.key
         restored = true
@@ -199,7 +214,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
     if (!restored && prefs.defaultSubtitleLanguage !== 'off') {
       const lang = prefs.defaultSubtitleLanguage
-      const found = subtitleTracks.find((t) => {
+      const found = selectableSubtitles.find((t) => {
         const l = (t.language || '').toLowerCase()
         const title = (t.title || t.file_name || '').toLowerCase()
         if (lang === 'zh') return l.startsWith('chi') || l.startsWith('zh') || l.startsWith('zho') || title.includes('中文') || title.includes('中字') || title.includes('简') || title.includes('繁')
@@ -210,7 +225,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       if (found) nextSub = found.key
     }
     if (nextSub !== 'off') setSubKey(nextSub)
-  }, [tracks.data, detail.data, subtitleTracks, plan.data])
+  }, [tracks.data, detail.data, selectableSubtitles, plan.data])
 
   const fetchThumbs = useCallback(
     async (generate: boolean) => {
@@ -1063,6 +1078,15 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   }
 
   const onSelectSubtitle = (key: string) => {
+    const next = selectableSubtitles.find((t) => t.key === key)
+    const cur = selectableSubtitles.find((t) => t.key === subKey)
+    if (next?.burnable || cur?.burnable) {
+      // 切换烧录字幕要重发播放方案（HLS 重新转码），保留当前进度。
+      pendingSeekRef.current = videoRef.current?.currentTime ?? 0
+      resumedRef.current = false
+      resumeResolvedRef.current = true
+      setResumePrompt(null)
+    }
     setSubKey(key)
     saveTrackPrefs(audio, key)
   }
@@ -1290,31 +1314,29 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                     <span>字幕</span>
                     <select
                       aria-label="字幕"
-                      value={subtitleTracks.length === 0 ? 'off' : subKey}
-                      disabled={subtitleTracks.length === 0 && unsupportedSubtitles.length === 0}
+                      value={subKey}
+                      disabled={selectableSubtitles.length === 0 && unsupportedSubtitles.length === 0}
                       onChange={(e) => onSelectSubtitle(e.target.value)}
                       className="h-9 max-w-[140px] rounded-lg border border-white/15 bg-black/70 px-1.5 text-xs text-white disabled:opacity-65 md:max-w-[170px]"
                     >
-                      {subtitleTracks.length === 0 ? (
-                        <option value="off">
-                          {unsupportedSubtitles.length > 0 ? '图形字幕（暂不支持）' : '无字幕'}
+                      <option value="off">{selectableSubtitles.length === 0 ? '无字幕' : '关闭'}</option>
+                      {selectableSubtitles.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {subtitleLabel(t)}
+                          {t.burnable ? '（烧录）' : ''}
                         </option>
-                      ) : (
-                        <>
-                          <option value="off">关闭</option>
-                          {subtitleTracks.map((t) => (
-                            <option key={t.key} value={t.key}>
-                              {subtitleLabel(t)}
-                            </option>
-                          ))}
-                        </>
-                      )}
+                      ))}
                       {unsupportedSubtitles.map((t) => (
                         <option key={t.key} value={t.key} disabled>
                           {unsupportedSubtitleLabel(t)}
                         </option>
                       ))}
                     </select>
+                    {burnSub > 0 ? (
+                      <span className="text-[10px] text-amber-300" title="图形字幕转码烧录进画面">
+                        烧录
+                      </span>
+                    ) : null}
                   </label>
                   {audioTracks.length > 1 ? (
                     <label className="flex items-center gap-1 text-[11px] text-white/70" title="音轨选择">

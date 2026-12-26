@@ -146,3 +146,6 @@ FROM work_person wp
 JOIN work w ON w.id = wp.work_id
 LEFT JOIN media_file mf ON mf.work_id = w.id AND mf.valid = 1
 LEFT JOIN library l ON l.id = mf.library_id;
+
+-- name: DeleteWorkTag :exec
+DELETE FROM work_tag WHERE work_id = ? AND tag_id = ?;

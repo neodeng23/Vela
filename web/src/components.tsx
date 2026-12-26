@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   ChevronLeft,
   ChevronRight,
@@ -56,6 +56,16 @@ function libraryGlyph(name: string): string {
   return chars.length <= 3 ? chars.join('') : chars[0]
 }
 
+// 在影片详情页改变左侧媒体库显示状态时回到首页（详情页不属于任何单个库的列表）。
+function useLibraryToggleOnDetail() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const router = useRouter()
+  return (fn: () => void) => {
+    fn()
+    if (pathname.startsWith('/work/')) router.navigate({ to: '/' })
+  }
+}
+
 function LibrarySideRail({
   expanded,
   onToggleExpand,
@@ -64,6 +74,7 @@ function LibrarySideRail({
   onToggleExpand: () => void
 }) {
   const { libraries, loading, selected, filtered, toggle, clear, selectNone } = useLibraryFilter()
+  const onDetail = useLibraryToggleOnDetail()
   const glyphClass = (glyph: string) =>
     glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'
   return (
@@ -96,7 +107,7 @@ function LibrarySideRail({
       {filtered ? (
         <button
           type="button"
-          onClick={clear}
+          onClick={() => onDetail(clear)}
           title="显示全部媒体库"
           aria-label="显示全部媒体库"
           className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
@@ -110,7 +121,7 @@ function LibrarySideRail({
       {selected.length > 0 ? (
         <button
           type="button"
-          onClick={selectNone}
+          onClick={() => onDetail(selectNone)}
           title="全不选（隐藏全部媒体库）"
           aria-label="全不选"
           className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
@@ -136,7 +147,7 @@ function LibrarySideRail({
                 <button
                   key={l.id}
                   type="button"
-                  onClick={() => toggle(l.id)}
+                  onClick={() => onDetail(() => toggle(l.id))}
                   aria-pressed={enabled}
                   aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
                   title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）`}
@@ -174,11 +185,12 @@ function LibrarySideRail({
 
 function LibraryRail() {
   const { libraries, loading, selected, filtered, selectOnly, toggle, clear } = useLibraryFilter()
+  const onDetail = useLibraryToggleOnDetail()
   return (
     <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
       <button
         type="button"
-        onClick={clear}
+        onClick={() => onDetail(clear)}
         className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
           !filtered ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted'
         }`}
@@ -199,11 +211,11 @@ function LibraryRail() {
                 <input
                   type="checkbox"
                   checked={active}
-                  onChange={() => toggle(l.id)}
+                  onChange={() => onDetail(() => toggle(l.id))}
                   aria-label={`多选 ${l.name}`}
                   className="h-3.5 w-3.5 accent-[var(--color-accent)]"
                 />
-                <button type="button" onClick={() => selectOnly(l.id)} className="max-w-28 truncate">
+                <button type="button" onClick={() => onDetail(() => selectOnly(l.id))} className="max-w-28 truncate">
                   {l.name}
                 </button>
               </div>
@@ -267,7 +279,7 @@ export function Shell() {
             </Link>
             <Link to="/folders" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
               <FolderOpen className="h-4 w-4" />
-              目录
+              内容
             </Link>
             <Link to="/search" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
               <Search className="h-4 w-4" />
@@ -315,7 +327,7 @@ export function Shell() {
         className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-surface px-2 py-1.5 shadow-2xl md:hidden"
       >
         <MobileNavItem to="/" label="首页" icon={<Home className="h-4.5 w-4.5" />} />
-        <MobileNavItem to="/folders" label="目录" icon={<FolderOpen className="h-4.5 w-4.5" />} />
+        <MobileNavItem to="/folders" label="内容" icon={<FolderOpen className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/search" label="搜索" icon={<Search className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/admin" label="管理" icon={<Settings className="h-4.5 w-4.5" />} />
       </nav>

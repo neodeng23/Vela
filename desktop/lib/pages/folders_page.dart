@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -36,6 +37,8 @@ class _FoldersPageState extends State<FoldersPage> {
   bool _loading = true;
   String? _error;
   bool _libsLoading = true;
+  // 内容页两种模式：影片（默认，去掉目录结构平铺影片）/ 文件夹（真实目录树）
+  bool _worksMode = true;
 
   @override
   void initState() {
@@ -164,7 +167,7 @@ class _FoldersPageState extends State<FoldersPage> {
                       ),
                       const SizedBox(width: 8),
                       const Text(
-                        '目录',
+                        '内容',
                         style: TextStyle(
                           fontSize: 26,
                           fontWeight: FontWeight.w700,
@@ -173,21 +176,49 @@ class _FoldersPageState extends State<FoldersPage> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    '仓库内部实际目录结构（按扫描到的媒体文件生成）',
-                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                  Text(
+                    _worksMode
+                        ? '去掉目录结构，直接平铺影片；支持排序、随机与标签筛选'
+                        : '仓库内部实际目录结构（按扫描到的媒体文件生成）',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
                   ),
                 ],
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: _libId > 0 ? () => _load(_path) : null,
-              icon: const Icon(Icons.refresh, size: 15),
-              label: const Text('刷新'),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+            Container(
+              decoration: BoxDecoration(
+                color: VelaColors.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: VelaColors.line),
+              ),
+              padding: const EdgeInsets.all(3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _modeBtn('影片', _worksMode, () {
+                    setState(() => _worksMode = true);
+                  }),
+                  _modeBtn('文件夹', !_worksMode, () {
+                    setState(() => _worksMode = false);
+                    _load(_path);
+                  }),
+                ],
               ),
             ),
+            if (!_worksMode) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _libId > 0 ? () => _load(_path) : null,
+                icon: const Icon(Icons.refresh, size: 15),
+                label: const Text('刷新'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
@@ -249,6 +280,14 @@ class _FoldersPageState extends State<FoldersPage> {
               ],
             ),
           const SizedBox(height: 12),
+          if (_worksMode)
+            _ContentWorks(
+              key: ValueKey('content-works-$_libId'),
+              api: widget.api,
+              libId: _libId,
+              libKind: lib?.kind ?? '',
+            )
+          else ...[
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -381,8 +420,33 @@ class _FoldersPageState extends State<FoldersPage> {
               ),
             ],
           ],
+          ],
         ],
       ],
+    );
+  }
+
+  Widget _modeBtn(String label, bool active, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? VelaColors.fg : null,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: active ? VelaColors.bg : VelaColors.muted,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
     );
   }
 
@@ -559,8 +623,6 @@ class _FolderFileCard extends StatelessWidget {
               api: api,
               workId: file.workId,
               title: file.displayTitle,
-              autoplay: true,
-              initialFileId: file.fileId,
             ),
           ),
         );
@@ -990,6 +1052,297 @@ class _FolderCoverDialogState extends State<_FolderCoverDialog> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 内容 · 影片模式：平铺所选媒体库的影片，支持排序（含带种子的随机：刷新换
+/// 一批）与标签筛选（无码破解固定在最左第一个）。
+class _ContentWorks extends StatefulWidget {
+  const _ContentWorks({
+    super.key,
+    required this.api,
+    required this.libId,
+    required this.libKind,
+  });
+
+  final ApiClient api;
+  final int libId;
+  final String libKind;
+
+  @override
+  State<_ContentWorks> createState() => _ContentWorksState();
+}
+
+class _ContentWorksState extends State<_ContentWorks> {
+  static const _allSorts = <(String, String)>[
+    ('recent', '最近更新'),
+    ('added', '入库时间'),
+    ('release', '发行时间'),
+    ('title', '标题'),
+    ('year', '年份'),
+    ('rating', '评分'),
+    ('duration', '时长'),
+    ('watched', '观看时长'),
+    ('climax', '高潮次数'),
+    ('random', '随机'),
+  ];
+
+  String _sort = 'recent';
+  int _seed = Random().nextInt(99999) + 1;
+  int _tagId = 0;
+  final List<WorkCard> _items = [];
+  List<Tag> _tags = const [];
+  int _total = 0;
+  int _page = 1;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  String? _error;
+
+  List<(String, String)> get _sorts => _allSorts
+      .where((s) => !(s.$1 == 'climax' && widget.libKind == 'mixed'))
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTags();
+    _load(reset: true);
+  }
+
+  Future<void> _loadTags() async {
+    try {
+      final list = await widget.api.tags(libraryId: widget.libId);
+      if (!mounted) return;
+      list.sort((a, b) {
+        final pa = a.name == '无码破解' ? 0 : 1;
+        final pb = b.name == '无码破解' ? 0 : 1;
+        if (pa != pb) return pa - pb;
+        return b.workCount.compareTo(a.workCount);
+      });
+      setState(() => _tags = list);
+    } catch (_) {
+      // 标签列表取不到不影响影片列表
+    }
+  }
+
+  Future<void> _load({bool reset = false}) async {
+    if (widget.libId == 0) return;
+    if (reset) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _page = 1;
+      });
+    } else {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    }
+    try {
+      final page = reset ? 1 : _page + 1;
+      final data = await widget.api.works(
+        libraryIds: {widget.libId},
+        sort: _sort,
+        seed: _sort == 'random' ? _seed : null,
+        tagId: _tagId > 0 ? _tagId : null,
+        page: page,
+        limit: 120,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (reset) {
+          _items
+            ..clear()
+            ..addAll(data.items);
+        } else {
+          _items.addAll(data.items);
+        }
+        _page = page;
+        _total = data.total;
+        _hasMore = _items.length < data.total;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+        _loadingMore = false;
+      });
+    }
+  }
+
+  void _refresh() {
+    if (_sort == 'random') {
+      _seed = Random().nextInt(99999) + 1;
+    }
+    _load(reset: true);
+  }
+
+  void _openWork(WorkCard w) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WorkDetailPage(
+          api: widget.api,
+          workId: w.id,
+          title: w.title,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: VelaColors.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: VelaColors.line),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _sort,
+                  isDense: true,
+                  dropdownColor: VelaColors.surface,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                  iconSize: 16,
+                  items: [
+                    for (final s in _sorts)
+                      DropdownMenuItem(value: s.$1, child: Text(s.$2)),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() => _sort = v);
+                    _load(reset: true);
+                  },
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _refresh,
+              icon: const Icon(Icons.refresh, size: 15),
+              label: const Text('刷新'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+            Text(
+              '共 $_total 部',
+              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+            ),
+          ],
+        ),
+        if (_tags.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _tagChip('全部标签', _tagId == 0, () {
+                setState(() => _tagId = 0);
+                _load(reset: true);
+              }),
+              for (final t in _tags)
+                _tagChip(
+                  t.workCount > 0 ? '${t.name} ${t.workCount}' : t.name,
+                  _tagId == t.id,
+                  () {
+                    setState(() => _tagId = _tagId == t.id ? 0 : t.id);
+                    _load(reset: true);
+                  },
+                  accent: t.name == '无码破解' && _tagId != t.id,
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_error != null)
+          ErrorRetry(message: _error!, onRetry: () => _load(reset: true))
+        else if (_items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(40),
+            child: Center(
+              child: Text(
+                '这里还没有内容',
+                style: TextStyle(color: VelaColors.muted),
+              ),
+            ),
+          )
+        else ...[
+          PosterGrid(
+            api: widget.api,
+            items: _items,
+            onTap: _openWork,
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+          ),
+          if (_hasMore)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 12),
+              child: Center(
+                child: OutlinedButton(
+                  onPressed: _loadingMore ? null : () => _load(),
+                  child: Text(_loadingMore ? '加载中…' : '加载更多'),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _tagChip(
+    String label,
+    bool active,
+    VoidCallback onTap, {
+    bool accent = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.fg : null,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active
+                ? VelaColors.fg
+                : accent
+                ? VelaColors.accent.withValues(alpha: 0.45)
+                : VelaColors.line,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: active
+                ? VelaColors.bg
+                : accent
+                ? VelaColors.accent
+                : VelaColors.muted,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ),

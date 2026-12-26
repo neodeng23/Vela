@@ -153,3 +153,43 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+func TestCloudEmbeddedSubtitlesAndThumbsDisabled(t *testing.T) {
+	s, db := newTestServer(t)
+	now := "2026-12-26T00:00:00Z"
+	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','root',?)`, now)
+	wid := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','X',?,?)`, now, now)
+	fid := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, duration_sec, created_at)
+VALUES (?, ?, 'video', 'x.mkv', 'a/x.mkv', 1000, 1, 60, ?)`, libID, wid, now)
+	if _, err := db.Exec(`INSERT INTO media_stream (media_file_id, "index", kind, codec, language, is_default) VALUES (?, 0, 'subtitle', 'subrip', 'chi', 0)`, fid); err != nil {
+		t.Fatal(err)
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/tracks", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tracks = %d %s", rec.Code, rec.Body.String())
+	}
+	var tr tracksJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Subtitles) != 1 || tr.Subtitles[0].Convertible || tr.Subtitles[0].URL != "" {
+		t.Fatalf("115 embedded subtitle should not be convertible: %+v", tr.Subtitles)
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/subtitles/emb-0.vtt", ""); rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("embedded subtitle on 115 = %d", rec.Code)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/thumbs?generate=1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("thumbs = %d %s", rec.Code, rec.Body.String())
+	}
+	var tj struct {
+		Generating bool `json:"generating"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &tj); err != nil {
+		t.Fatal(err)
+	}
+	if tj.Generating {
+		t.Fatal("115 thumbs generation must not start")
+	}
+}

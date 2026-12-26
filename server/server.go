@@ -53,11 +53,12 @@ type server struct {
 	q  *model.Queries
 	db *sql.DB
 
-	mu        sync.RWMutex
-	cli       client115    // nil = no 115 cookie configured
-	fs        files115     // file operations client (same cookie)
-	play      *c115.Client // playback client: same cookie, no scan pacing
-	relayGate *keyedSemaphore
+	mu            sync.RWMutex
+	cli           client115    // nil = no 115 cookie configured
+	fs            files115     // file operations client (same cookie)
+	play          *c115.Client // playback client: same cookie, no scan pacing
+	relayGate     *keyedSemaphore
+	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 
 	newQR func() qrProvider
 
@@ -86,11 +87,12 @@ type server struct {
 
 func newServer(q *model.Queries, db *sql.DB) *server {
 	return &server{
-		q:          q,
-		db:         db,
-		newQR:      func() qrProvider { return c115.NewQRLogin() },
-		qrSessions: map[string]*qrSession{},
-		relayGate:  newKeyedSemaphore(2),
+		q:             q,
+		db:            db,
+		newQR:         func() qrProvider { return c115.NewQRLogin() },
+		qrSessions:    map[string]*qrSession{},
+		relayGate:     newKeyedSemaphore(2),
+		hlsSourceGate: newKeyedSemaphore(1),
 	}
 }
 

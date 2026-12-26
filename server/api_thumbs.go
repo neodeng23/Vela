@@ -141,6 +141,14 @@ func (s *server) handleFileThumbs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("generate") == "1" {
+		// Thumbnail sprite generation reads the entire video with ffmpeg. On
+		// 115 that downloads the whole movie and would contend with HLS
+		// segment transcoding for the same c=2 link, so cloud libraries only
+		// serve an already-cached sprite.
+		if lib.Source == "115" {
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
 		if s.dataDir == "" {
 			writeError(w, http.StatusInternalServerError, "data dir unavailable")
 			return

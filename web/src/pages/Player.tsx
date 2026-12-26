@@ -242,7 +242,22 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
           setError('浏览器不支持 HLS 播放')
           return
         }
-        const hls = new Hls({ maxBufferLength: 30 })
+        const hls = new Hls({
+          maxBufferLength: 30,
+          maxBufferSize: 60_000_000,
+          // On-demand segment transcoding can sit behind a short per-source
+          // queue; hls.js 1.7's default 10s TTFB aborts a segment that the
+          // server is still encoding (fragLoadTimeOut). Keep a generous
+          // first-byte window while retries still recover transient errors.
+          fragLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 30_000,
+              maxLoadTimeMs: 120_000,
+              timeoutRetry: { maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0 },
+              errorRetry: { maxNumRetry: 6, retryDelayMs: 1_000, maxRetryDelayMs: 8_000 },
+            },
+          },
+        })
         hlsRef.current = hls
         hls.loadSource(p.src!)
         hls.attachMedia(v)

@@ -542,12 +542,19 @@ type folderDirJSON struct {
 }
 
 type folderFileJSON struct {
-	FileID       int64  `json:"file_id"`
-	WorkID       int64  `json:"work_id"`
-	FileName     string `json:"file_name"`
-	Title        string `json:"title"`
-	Kind         string `json:"kind"`
-	RelativePath string `json:"relative_path"`
+	FileID        int64  `json:"file_id"`
+	WorkID        int64  `json:"work_id"`
+	FileName      string `json:"file_name"`
+	Title         string `json:"title"`
+	Kind          string `json:"kind"`
+	RelativePath  string `json:"relative_path"`
+	PosterID      int64  `json:"poster_id,omitempty"`
+	Poster        string `json:"poster,omitempty"`
+	CoverShape    string `json:"cover_shape,omitempty"`
+	Year          int64  `json:"year,omitempty"`
+	DurationSec   int64  `json:"duration_sec,omitempty"`
+	SeriesTitle   string `json:"series_title,omitempty"`
+	EpisodeNumber int64  `json:"episode_number,omitempty"`
 }
 
 type folderSegmentJSON struct {
@@ -580,7 +587,15 @@ func (s *server) handleLibraryFolders(w http.ResponseWriter, r *http.Request) {
 		prefix = path + "/"
 	}
 	rows, err := s.db.QueryContext(r.Context(), `
-SELECT mf.id, mf.work_id, mf.relative_path, mf.file_name, w.title, w.kind
+SELECT mf.id, mf.work_id, mf.relative_path, mf.file_name, w.title, w.kind,
+       COALESCE(w.year, 0),
+       COALESCE(w.duration_sec, COALESCE((SELECT mf2.duration_sec FROM media_file mf2 WHERE mf2.work_id = w.id AND mf2.valid = 1 ORDER BY mf2.id LIMIT 1), 0), 0),
+       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
+                (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE w.kind = 'episode' AND ew.series_id = w.series_id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
+       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
+       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
+       COALESCE((SELECT sw.title FROM work sw WHERE sw.id = w.series_id), ''),
+       COALESCE(w.episode_number, 0)
 FROM media_file mf JOIN work w ON w.id = mf.work_id
 WHERE mf.library_id = ? AND mf.valid = 1
 ORDER BY mf.relative_path ASC`, libID)
@@ -600,7 +615,10 @@ ORDER BY mf.relative_path ASC`, libID)
 	for rows.Next() {
 		var fileID, workID int64
 		var relPath, fileName, title, kind string
-		if err := rows.Scan(&fileID, &workID, &relPath, &fileName, &title, &kind); err != nil {
+		var year, dur, posterID, posterW, posterH, epNum int64
+		var seriesTitle string
+		if err := rows.Scan(&fileID, &workID, &relPath, &fileName, &title, &kind,
+			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -627,6 +645,8 @@ ORDER BY mf.relative_path ASC`, libID)
 		} else {
 			files = append(files, folderFileJSON{
 				FileID: fileID, WorkID: workID, FileName: fileName, Title: title, Kind: kind, RelativePath: relPath,
+				PosterID: posterID, Poster: posterURL(posterID), CoverShape: coverShapeForImage(posterW, posterH, kind),
+				Year: year, DurationSec: dur, SeriesTitle: seriesTitle, EpisodeNumber: epNum,
 			})
 		}
 	}

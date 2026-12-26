@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, FileVideo, Folder, FolderOpen, Play, RefreshCw } from 'lucide-react'
-import { api, type FolderBrowse } from '../api'
+import { ChevronRight, Folder, FolderOpen, Play, RefreshCw } from 'lucide-react'
+import { api, fmtDuration, type FolderBrowse } from '../api'
 import { EmptyState, SectionTitle } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
 
@@ -51,7 +51,7 @@ export default function FoldersPage() {
         <div className="mr-auto min-w-0">
           <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-dim">媒体库</div>
           <h1 className="mt-1 flex items-center gap-2 text-2xl font-bold tracking-tight md:text-[28px]">
-            <FolderOpen className="h-6 w-6 text-accent" /> 文件夹结构
+            <FolderOpen className="h-6 w-6 text-accent" /> 目录
           </h1>
           <p className="mt-1 text-xs text-muted">仓库内部实际目录结构（按扫描到的媒体文件生成）</p>
         </div>
@@ -145,28 +145,52 @@ export default function FoldersPage() {
 
               {data.files.length > 0 ? (
                 <>
-                  <SectionTitle hint={`${data.files.length} 个文件`}>文件</SectionTitle>
-                  <div className="overflow-hidden rounded-xl border border-white/[0.06] bg-surface">
-                    {data.files.map((f) => (
-                      <div key={f.file_id} className="flex items-center gap-3 border-b border-white/[0.05] px-3 py-2.5 last:border-0">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-muted">
-                          <FileVideo className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm text-fg" title={f.file_name}>{f.file_name}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-dim">
-                            {f.title}
-                            {f.kind === 'episode' ? ' · 剧集' : ''}
-                          </div>
-                        </div>
+                  <SectionTitle hint={`${data.files.length} 部影片`}>影片</SectionTitle>
+                  <div className="poster-grid">
+                    {data.files.map((f) => {
+                      const shape = f.cover_shape === 'landscape' ? 'landscape' : 'portrait'
+                      const displayTitle = f.series_title ? `${f.series_title} · ${f.title}` : f.title
+                      return (
                         <a
+                          key={f.file_id}
                           href={`/work/${f.work_id}?play=1&file=${f.file_id}`}
-                          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-xs font-medium text-white transition-colors hover:bg-accent/85"
+                          className="group block min-w-0 content-vis"
                         >
-                          <Play className="h-3 w-3 fill-current" /> 播放
+                          <div className="relative overflow-hidden rounded-[4px] bg-surface2">
+                            {f.poster ? (
+                              <img
+                                src={f.poster + '?w=300'}
+                                alt={displayTitle}
+                                loading="lazy"
+                                decoding="async"
+                                data-shape={shape}
+                                className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                              />
+                            ) : (
+                              <div data-shape={shape} className="poster-cover flex items-center justify-center bg-surface2 p-2 text-center text-xs text-dim">
+                                {displayTitle.slice(0, 18)}
+                              </div>
+                            )}
+                            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/20 group-hover:opacity-100">
+                              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white">
+                                <Play className="ml-0.5 h-4.5 w-4.5 fill-current" />
+                              </span>
+                            </span>
+                            {f.duration_sec ? (
+                              <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] text-fg">
+                                {fmtDuration(f.duration_sec)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-2 truncate text-[13px] font-medium leading-5 text-fg" title={displayTitle}>
+                            {displayTitle}
+                          </div>
+                          <div className="truncate text-xs text-muted" title={f.file_name}>
+                            {f.file_name}
+                          </div>
                         </a>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </>
               ) : null}

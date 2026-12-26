@@ -125,7 +125,7 @@ export function CategoryPage() {
             href={`/folders?library=${libraryId}&path=${encodeURIComponent(categoryPath)}`}
             className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
           >
-            <FolderOpen className="h-3.5 w-3.5" /> 文件夹结构
+            <FolderOpen className="h-3.5 w-3.5" /> 目录结构
           </a>
         ) : null}
       </div>

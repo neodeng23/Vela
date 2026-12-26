@@ -14,8 +14,11 @@ import (
 	"time"
 )
 
-// Manager owns the ffmpeg path, single-flight jobs (so a work is only
-// remuxed/transcoded once at a time) and a process gate.
+// Manager owns the ffmpeg path, single-flight jobs (so one target segment is
+// generated once at a time) and a process gate. Jobs are tied to their
+// callers: when every waiting request cancels, the job's context is cancelled
+// and the ffmpeg process is killed (Peach does the same on client disconnect);
+// finished jobs are removed from the map so long playback doesn't leak entries.
 type Manager struct {
 	FFmpegPath string
 
@@ -25,8 +28,11 @@ type Manager struct {
 }
 
 type jobState struct {
-	done chan struct{}
-	err  error
+	done     chan struct{}
+	cancel   context.CancelFunc
+	users    int
+	finished bool
+	err      error
 }
 
 // NewManager builds a Manager; ffmpeg falls back to PATH lookup / "ffmpeg".
@@ -41,48 +47,54 @@ func NewManager(ffmpeg string) *Manager {
 	return &Manager{FFmpegPath: ffmpeg, jobs: map[string]*jobState{}, gate: make(chan struct{}, 2)}
 }
 
-func (m *Manager) start(key string, fn func() error) *jobState {
-	m.mu.Lock()
-	if j, ok := m.jobs[key]; ok {
-		m.mu.Unlock()
-		return j
-	}
-	j := &jobState{done: make(chan struct{})}
-	m.jobs[key] = j
-	m.mu.Unlock()
-	go func() {
-		m.gate <- struct{}{}
-		j.err = fn()
+func (m *Manager) runJob(jobCtx context.Context, key string, j *jobState, fn func(context.Context) error) {
+	var err error
+	select {
+	case m.gate <- struct{}{}:
+		err = fn(jobCtx)
 		<-m.gate
-		close(j.done)
-	}()
-	return j
+	case <-jobCtx.Done():
+		err = jobCtx.Err()
+	}
+	m.mu.Lock()
+	j.err = err
+	j.finished = true
+	if m.jobs[key] == j {
+		delete(m.jobs, key)
+	}
+	close(j.done)
+	m.mu.Unlock()
+	j.cancel()
 }
 
-// Start begins the job for key (or joins the running/finished one) and
-// returns whether it already finished.
-func (m *Manager) Start(key string, fn func() error) (done bool, err error) {
-	j := m.start(key, fn)
+// Run executes fn for key once at a time and waits for it. Concurrent callers
+// for the same key join the running job. If ctx is cancelled while waiting (or
+// while this is the only caller), the job is cancelled and Run returns
+// ctx.Err(); ffmpeg child processes use the job context and are killed too.
+func (m *Manager) Run(ctx context.Context, key string, fn func(context.Context) error) error {
+	m.mu.Lock()
+	j := m.jobs[key]
+	if j == nil {
+		jobCtx, cancel := context.WithCancel(context.Background())
+		j = &jobState{done: make(chan struct{}), cancel: cancel}
+		m.jobs[key] = j
+		go m.runJob(jobCtx, key, j, fn)
+	}
+	j.users++
+	m.mu.Unlock()
+
 	select {
 	case <-j.done:
-		return true, j.err
-	default:
-		return false, nil
+		return j.err
+	case <-ctx.Done():
+		m.mu.Lock()
+		j.users--
+		if j.users == 0 && !j.finished {
+			j.cancel()
+		}
+		m.mu.Unlock()
+		return ctx.Err()
 	}
-}
-
-// Run blocks until the job for key finishes.
-func (m *Manager) Run(key string, fn func() error) error {
-	j := m.start(key, fn)
-	<-j.done
-	return j.err
-}
-
-// Reset forgets a job so a following Start/Run retries it.
-func (m *Manager) Reset(key string) {
-	m.mu.Lock()
-	delete(m.jobs, key)
-	m.mu.Unlock()
 }
 
 // Exec runs ffmpeg with args; stderr is captured (bounded) into the error.
@@ -137,34 +149,124 @@ func RemuxArgs(input, output, videoCodec, audioCodec string) []string {
 	return append(args, "-movflags", "+faststart", "-f", "mp4", output)
 }
 
-// SegmentArgs is one HLS segment encoded to MPEG-TS. encoder is
-// "h264_videotoolbox" (with -allow_sw 0: never silently fall back to software)
-// or "libx264". hwDecode adds VideoToolbox hardware decode before -i (macOS
-// only; callers fall back to software decode when it fails). Output is always
-// 8-bit yuv420p H.264 High + stereo 48k AAC, which every Android/Safari
-// MSE/H.264 decoder can play; 10-bit sources would otherwise stay High 10
-// when libx264 falls back, and 7.1 DTS would become 8-channel AAC.
-func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, encoder string, hwDecode bool) []string {
+// SegmentAttempt describes one ffmpeg video pipeline attempt. The server tries
+// these in order and falls back to the next when ffmpeg exits non-zero.
+type SegmentAttempt struct {
+	Name    string
+	Encoder string // h264_videotoolbox, h264_nvenc, h264_qsv, h264_amf, libx264
+	HWAccel string // optional input hardware decoder: videotoolbox, cuda
+	HWOut   bool   // keep decoded frames on the GPU (CUDA output format)
+}
+
+// SegmentAttempts returns the encoder fallback chain for the host OS. Hardware
+// decode is only used for codecs known to decode cleanly on that API (like
+// Peach's CUDA/VideoToolbox lists); everything eventually falls back to libx264.
+// Windows uses NVENC/QSV/AMF like Peach; a Windows host with an NVIDIA GPU
+// would otherwise decode 4K HEVC on the CPU and transcode to 4K H.264 with
+// libx264, which cannot keep up with realtime playback.
+func SegmentAttempts(goos, videoCodec string, needScale bool) []SegmentAttempt {
+	codec := strings.ToLower(strings.TrimSpace(videoCodec))
+	if goos == "darwin" {
+		vtDecode := codec == "h264" || codec == "hevc" || codec == "av1" || codec == "prores"
+		attempts := []SegmentAttempt{{Name: "videotoolbox-encode", Encoder: "h264_videotoolbox"}}
+		if vtDecode {
+			attempts = append([]SegmentAttempt{{Name: "videotoolbox", Encoder: "h264_videotoolbox", HWAccel: "videotoolbox"}}, attempts...)
+		}
+		return append(attempts, SegmentAttempt{Name: "libx264", Encoder: "libx264"})
+	}
+	if goos == "windows" {
+		var attempts []SegmentAttempt
+		cudaDecode := codec == "h264" || codec == "hevc" || codec == "vp9" || codec == "av1"
+		if cudaDecode && !needScale {
+			attempts = append(attempts, SegmentAttempt{Name: "cuda-nvenc", Encoder: "h264_nvenc", HWAccel: "cuda", HWOut: true})
+		}
+		attempts = append(attempts,
+			SegmentAttempt{Name: "nvenc", Encoder: "h264_nvenc"},
+			SegmentAttempt{Name: "qsv", Encoder: "h264_qsv"},
+			SegmentAttempt{Name: "amf", Encoder: "h264_amf"},
+			SegmentAttempt{Name: "libx264", Encoder: "libx264"},
+		)
+		return attempts
+	}
+	return []SegmentAttempt{{Name: "libx264", Encoder: "libx264"}}
+}
+
+// SegmentArgs is one HLS segment encoded to MPEG-TS using the given attempt.
+// Output is always 8-bit H.264 + stereo 48k AAC, which Android/Safari MSE
+// decoders can play; 10-bit HEVC would otherwise become High 10 and 7.1 DTS
+// would become 8-channel AAC.
+func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, attempt SegmentAttempt) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
-	if hwDecode {
-		args = append(args, "-hwaccel", "videotoolbox")
+	if attempt.HWAccel != "" {
+		args = append(args, "-hwaccel", attempt.HWAccel)
+		if attempt.HWOut {
+			args = append(args, "-hwaccel_output_format", "cuda")
+		}
 	}
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
 	args = append(args, "-i", input, "-t", strconv.FormatFloat(dur, 'f', 3, 64),
 		"-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", audioOrdinal), "-sn", "-dn")
-	switch encoder {
+
+	needScale := maxWidth > 0 && srcWidth > maxWidth
+	scaleFilter := ""
+	if needScale {
+		scaleFilter = fmt.Sprintf("scale=%d:-2", maxWidth)
+	}
+	switch attempt.Encoder {
 	case "h264_videotoolbox":
+		if scaleFilter != "" {
+			args = append(args, "-vf", scaleFilter)
+		}
 		args = append(args, "-c:v", "h264_videotoolbox", "-allow_sw", "0", "-pix_fmt", "yuv420p")
+		if maxBitrate > 0 {
+			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
+		}
+	case "h264_nvenc":
+		if attempt.HWOut {
+			// Frames stay in CUDA memory: convert 10-bit to 8-bit NV12 in the GPU.
+			args = append(args, "-vf", "scale_cuda=format=nv12", "-c:v", "h264_nvenc",
+				"-preset", "p1", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0")
+		} else {
+			if scaleFilter != "" {
+				args = append(args, "-vf", scaleFilter)
+			}
+			args = append(args, "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "hq",
+				"-rc", "vbr", "-cq", "21", "-b:v", "0", "-pix_fmt", "yuv420p")
+		}
+		if maxBitrate > 0 {
+			args = append(args, "-maxrate", strconv.FormatInt(maxBitrate, 10),
+				"-bufsize", strconv.FormatInt(maxBitrate*2, 10))
+		}
+	case "h264_qsv":
+		if scaleFilter != "" {
+			scaleFilter += ",format=nv12"
+		} else {
+			scaleFilter = "format=nv12"
+		}
+		args = append(args, "-vf", scaleFilter, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-pix_fmt", "nv12")
+		if maxBitrate > 0 {
+			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
+		}
+	case "h264_amf":
+		if scaleFilter != "" {
+			scaleFilter += ",format=nv12"
+		} else {
+			scaleFilter = "format=nv12"
+		}
+		args = append(args, "-vf", scaleFilter, "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-pix_fmt", "nv12")
+		if maxBitrate > 0 {
+			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
+		}
 	default:
+		if scaleFilter != "" {
+			args = append(args, "-vf", scaleFilter)
+		}
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high")
-	}
-	if maxWidth > 0 && srcWidth > maxWidth {
-		args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", maxWidth))
-	}
-	if maxBitrate > 0 {
-		args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
+		if maxBitrate > 0 {
+			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
+		}
 	}
 	// Keep every segment on the absolute movie timeline (segment N starts at
 	// N*6s). Without -output_ts_offset each TS restarts at ~0s, so hls.js

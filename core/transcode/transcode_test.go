@@ -2,7 +2,6 @@ package transcode
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,52 +22,107 @@ func TestRemuxArgs(t *testing.T) {
 }
 
 func TestSegmentArgs(t *testing.T) {
-	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, "h264_videotoolbox", true), " ")
+	vt := SegmentAttempts("darwin", "hevc", true)
+	if len(vt) != 3 || vt[0].HWAccel != "videotoolbox" || vt[1].Name != "videotoolbox-encode" || vt[2].Encoder != "libx264" {
+		t.Fatalf("darwin attempts = %+v", vt)
+	}
+	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, vt[0]), " ")
 	for _, want := range []string{"-hwaccel videotoolbox -ss 12.000 -i in.mkv", "-t 6.000", "-c:v h264_videotoolbox -allow_sw 0 -pix_fmt yuv420p", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k -ac 2 -ar 48000 -output_ts_offset 12.000 -muxdelay 0 -muxpreload 0 -f mpegts seg.ts"} {
 		if !strings.Contains(hw, want) {
 			t.Fatalf("hw args missing %q: %s", want, hw)
 		}
 	}
-	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, "libx264", false), " ")
+	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, SegmentAttempt{Encoder: "libx264"}), " ")
 	if !strings.Contains(sw, "-c:v libx264") || !strings.Contains(sw, "-pix_fmt yuv420p -profile:v high") ||
 		strings.Contains(sw, "-ss") || strings.Contains(sw, "scale=") || strings.Contains(sw, "-b:v") || strings.Contains(sw, "-hwaccel") {
 		t.Fatalf("sw args = %s", sw)
 	}
+	win := SegmentAttempts("windows", "hevc", false)
+	if len(win) < 3 || win[0].Name != "cuda-nvenc" || win[1].Name != "nvenc" || win[len(win)-1].Encoder != "libx264" {
+		t.Fatalf("windows attempts = %+v", win)
+	}
+	cuda := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 0, 0, 0, win[0]), " ")
+	for _, want := range []string{"-hwaccel cuda -hwaccel_output_format cuda", "-vf scale_cuda=format=nv12", "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -cq 21 -b:v 0", "-f mpegts seg.ts"} {
+		if !strings.Contains(cuda, want) {
+			t.Fatalf("cuda args missing %q: %s", want, cuda)
+		}
+	}
+	winScaled := SegmentAttempts("windows", "hevc", true)
+	if winScaled[0].HWAccel != "" || winScaled[0].Encoder != "h264_nvenc" {
+		t.Fatalf("windows scaled attempts = %+v", winScaled)
+	}
+	nv := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 1920, 10_000_000, 0, winScaled[0]), " ")
+	for _, want := range []string{"-vf scale=1920:-2", "-c:v h264_nvenc", "-pix_fmt yuv420p", "-maxrate 10000000 -bufsize 20000000"} {
+		if !strings.Contains(nv, want) {
+			t.Fatalf("nvenc scaled args missing %q: %s", want, nv)
+		}
+	}
+	vc1 := SegmentAttempts("windows", "vc1", false)
+	if len(vc1) == 0 || vc1[0].HWAccel != "" {
+		t.Fatalf("windows vc1 must not use cuda decode: %+v", vc1)
+	}
 }
 
-func TestManagerSingleFlightAndReset(t *testing.T) {
+func TestManagerSingleFlightAndCancel(t *testing.T) {
 	m := NewManager("ffmpeg")
 	var calls int32
-	fn := func() error {
+	release := make(chan struct{})
+	fn := func(ctx context.Context) error {
 		atomic.AddInt32(&calls, 1)
-		time.Sleep(20 * time.Millisecond)
-		return nil
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	done, err := m.Start("k", fn)
-	if err != nil || done {
-		t.Fatalf("first start = %v %v", done, err)
-	}
-	if err := m.Run("k", fn); err != nil {
-		t.Fatalf("run join = %v", err)
+	errc := make(chan error, 2)
+	go func() { errc <- m.Run(context.Background(), "k", fn) }()
+	time.Sleep(10 * time.Millisecond)
+	go func() { errc <- m.Run(context.Background(), "k", fn) }()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	for i := 0; i < 2; i++ {
+		if err := <-errc; err != nil {
+			t.Fatalf("run join = %v", err)
+		}
 	}
 	if n := atomic.LoadInt32(&calls); n != 1 {
 		t.Fatalf("fn called %d times", n)
 	}
-	done, err = m.Start("k", fn)
-	if !done || err != nil {
-		t.Fatalf("second start = %v %v", done, err)
+
+	// Every caller cancelling kills the job and releases the key for a retry.
+	started := make(chan struct{})
+	var second int32
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		_ = m.Run(ctx, "cancel", func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+	}()
+	<-started
+	cancel()
+	// Give the cancelled job a moment to clean up, then the same key must run again.
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		_, running := m.jobs["cancel"]
+		m.mu.Unlock()
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancelled job was not released")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	// failing job: error kept until Reset, then retried
-	fail := func() error { return errors.New("boom") }
-	if err := m.Run("bad", fail); err == nil {
-		t.Fatal("expected error")
-	}
-	if done, err := m.Start("bad", fail); !done || err == nil {
-		t.Fatalf("failed job state = %v %v", done, err)
-	}
-	m.Reset("bad")
-	if err := m.Run("bad", func() error { return nil }); err != nil {
-		t.Fatalf("after reset = %v", err)
+	if err := m.Run(context.Background(), "cancel", func(context.Context) error {
+		atomic.AddInt32(&second, 1)
+		return nil
+	}); err != nil || second != 1 {
+		t.Fatalf("retry after cancel = %v, calls=%d", err, second)
 	}
 }
 
@@ -82,7 +136,7 @@ func TestExecCapturesStderr(t *testing.T) {
 }
 
 func TestSegmentArgsAudioTrack(t *testing.T) {
-	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 2, "libx264", false), " ")
+	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 2, SegmentAttempt{Encoder: "libx264"}), " ")
 	if !strings.Contains(args, "-map 0:a:2?") {
 		t.Fatalf("audio map missing: %s", args)
 	}

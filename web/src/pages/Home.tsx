@@ -75,7 +75,7 @@ export default function HomePage() {
             to="/folders"
             className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
           >
-            查看文件夹结构
+            查看目录结构
           </Link>
         </div>
         {categories.isLoading ? (

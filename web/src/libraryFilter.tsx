@@ -15,6 +15,7 @@ type LibraryFilterValue = {
   selectOnly: (id: number) => void
   toggle: (id: number) => void
   clear: () => void
+  selectNone: () => void
 }
 
 const STORAGE_KEY = 'vela.librarySelection'
@@ -115,6 +116,7 @@ export function LibraryFilterProvider({ children }: { children: ReactNode }) {
       selectOnly: (id) => mutate(() => libraries.filter((l) => l.id !== id).map((l) => l.id)),
       toggle: (id) => mutate((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])),
       clear: () => mutate(() => []),
+      selectNone: () => mutate(() => libraries.map((l) => l.id)),
     }
   }, [libraries, libs.isLoading, disabled])
 

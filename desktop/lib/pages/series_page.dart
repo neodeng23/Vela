@@ -28,6 +28,7 @@ class _SeriesPageState extends State<SeriesPage> {
   bool _loading = true;
   String? _error;
   SeriesDetail? _detail;
+  int _seasonIdx = 0;
 
   @override
   void initState() {
@@ -102,6 +103,11 @@ class _SeriesPageState extends State<SeriesPage> {
         .expand((s) => s.episodes)
         .where((e) => e.id > 0)
         .firstOrNull;
+    final seasons = d.seasons;
+    final activeIdx = seasons.isEmpty
+        ? 0
+        : _seasonIdx.clamp(0, seasons.length - 1);
+    final active = seasons.isEmpty ? null : seasons[activeIdx];
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
@@ -280,13 +286,30 @@ class _SeriesPageState extends State<SeriesPage> {
           ),
         ),
         const SizedBox(height: 14),
-        for (final season in d.seasons) ...[
-          SectionTitle(
-            season.name.isNotEmpty
-                ? season.name
-                : '第 ${season.seasonNumber} 季',
-            hint: '${season.episodes.length} 集',
-          ),
+        if (seasons.isNotEmpty) ...[
+          if (seasons.length > 1) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < seasons.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    _SeasonTab(
+                      label: _seasonLabel(seasons[i]),
+                      count: seasons[i].episodes.length,
+                      active: i == activeIdx,
+                      onTap: () => setState(() => _seasonIdx = i),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ] else
+            SectionTitle(
+              _seasonLabel(active!),
+              hint: '${active.episodes.length} 集',
+            ),
           Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
@@ -295,7 +318,7 @@ class _SeriesPageState extends State<SeriesPage> {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
-                for (final ep in season.episodes)
+                for (final ep in active!.episodes)
                   _EpisodeRow(
                     api: widget.api,
                     libraryName: d.libraryName,
@@ -307,6 +330,72 @@ class _SeriesPageState extends State<SeriesPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+String _seasonLabel(SeriesSeason season) {
+  final base = season.seasonNumber > 0 ? '第 ${season.seasonNumber} 季' : '特别篇';
+  final name = season.name.trim();
+  if (name.isEmpty) return base;
+  final norm = name.replaceAll(RegExp(r'\s+'), '');
+  if (norm == base.replaceAll(' ', '') ||
+      norm == '第${season.seasonNumber}季') {
+    return base;
+  }
+  return '$base · $name';
+}
+
+class _SeasonTab extends StatelessWidget {
+  const _SeasonTab({
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.fg : VelaColors.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: active ? VelaColors.fg : VelaColors.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? VelaColors.bg : VelaColors.muted,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$count 集',
+              style: TextStyle(
+                fontSize: 11,
+                color: active
+                    ? VelaColors.bg.withValues(alpha: 0.7)
+                    : VelaColors.dim,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

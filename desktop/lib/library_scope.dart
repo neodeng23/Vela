@@ -79,4 +79,13 @@ class LibraryScope extends ChangeNotifier {
     notifyListeners();
     _persist();
   }
+
+  void selectNone() {
+    if (isNone) return;
+    disabled
+      ..clear()
+      ..addAll(libraries.map((l) => l.id));
+    notifyListeners();
+    _persist();
+  }
 }

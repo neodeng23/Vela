@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  SquareX,
   Play,
   PlayCircle,
   Search,
@@ -62,7 +63,7 @@ function LibrarySideRail({
   expanded: boolean
   onToggleExpand: () => void
 }) {
-  const { libraries, loading, selected, filtered, toggle, clear } = useLibraryFilter()
+  const { libraries, loading, selected, filtered, toggle, clear, selectNone } = useLibraryFilter()
   const glyphClass = (glyph: string) =>
     glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'
   return (
@@ -104,6 +105,20 @@ function LibrarySideRail({
         >
           <RotateCcw className="h-3.5 w-3.5" />
           {expanded ? <span>全部显示</span> : null}
+        </button>
+      ) : null}
+      {selected.length > 0 ? (
+        <button
+          type="button"
+          onClick={selectNone}
+          title="全不选（隐藏全部媒体库）"
+          aria-label="全不选"
+          className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
+            expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
+          }`}
+        >
+          <SquareX className="h-3.5 w-3.5" />
+          {expanded ? <span>全不选</span> : null}
         </button>
       ) : null}
       <div className={`flex flex-col gap-1.5 ${expanded ? 'w-full items-stretch' : 'w-full items-center'}`} role="group" aria-label="媒体库显示开关">

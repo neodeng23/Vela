@@ -158,12 +158,22 @@ export function CategoryPage() {
   )
 }
 
+function seasonLabel(season: { season_number: number; name?: string }): string {
+  const base = season.season_number > 0 ? `第 ${season.season_number} 季` : '特别篇'
+  const name = (season.name || '').trim()
+  if (!name) return base
+  const norm = name.replace(/\s+/g, '')
+  if (norm === base.replace(/\s+/g, '') || norm === `第${season.season_number}季`) return base
+  return `${base} · ${name}`
+}
+
 export function SeriesPage() {
   const params = useParams({ strict: false }) as { seriesId?: string }
   const seriesId = Number(params.seriesId || 0)
   const qc = useQueryClient()
   const [scrapeMsg, setScrapeMsg] = useState('')
   const [scraping, setScraping] = useState(false)
+  const [seasonIdx, setSeasonIdx] = useState(0)
   const q = useQuery({
     queryKey: ['series', seriesId],
     enabled: seriesId > 0,
@@ -190,6 +200,9 @@ export function SeriesPage() {
   if (q.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (q.error || !s) return <div className="py-8 text-sm text-red-400">加载失败：{String(q.error)}</div>
   const heroImg = s.backdrop || s.poster
+  const seasons = s.seasons
+  const activeIdx = seasons.length === 0 ? 0 : Math.min(seasonIdx, seasons.length - 1)
+  const activeSeason = seasons[activeIdx]
   return (
     <div>
       <BackRow
@@ -261,63 +274,91 @@ export function SeriesPage() {
         </div>
       </div>
 
-      {s.seasons.length === 0 ? (
+      {seasons.length === 0 ? (
         <EmptyState title="还没有剧集" hint="扫描后会自动按季/集归组" />
       ) : (
-        s.seasons.map((season) => (
-          <section key={season.id || season.season_number} className="mt-6">
-            <SectionTitle hint={`${season.episodes.length} 集`}>
-              {season.season_number > 0 ? `第 ${season.season_number} 季` : '特别篇'}
-              {season.name ? ` · ${season.name}` : ''}
-            </SectionTitle>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {season.episodes.map((ep) => {
-                const pct =
-                  ep.position_sec && ep.progress_duration && ep.progress_duration > 0
-                    ? Math.min(100, Math.round((ep.position_sec / ep.progress_duration) * 100))
-                    : 0
-                const playHref = `/work/${ep.id}?play=1${ep.file_id ? `&file=${ep.file_id}` : ''}`
+        <>
+          {seasons.length > 1 ? (
+            <div
+              role="tablist"
+              aria-label="切换季"
+              className="no-scrollbar mt-6 flex items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] pb-2"
+            >
+              {seasons.map((season, i) => {
+                const active = i === activeIdx
                 return (
-                  <div
-                    key={ep.id}
-                    className="relative flex items-center gap-3 rounded-xl border border-white/[0.06] bg-surface px-3 py-2.5 transition-colors hover:border-white/15"
+                  <button
+                    key={season.id || season.season_number}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSeasonIdx(i)}
+                    className={`flex h-9 shrink-0 items-center gap-2 rounded-full border px-4 text-sm transition-colors ${
+                      active
+                        ? 'border-transparent bg-fg font-medium text-bg'
+                        : 'border-white/10 bg-surface text-muted hover:border-white/25 hover:text-fg'
+                    }`}
                   >
-                    <span className="flex h-9 w-12 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-xs font-semibold tabular-nums text-muted">
-                      {ep.episode_number > 0 ? `E${String(ep.episode_number).padStart(2, '0')}` : '—'}
+                    <span>{seasonLabel(season)}</span>
+                    <span className={`text-[11px] tabular-nums ${active ? 'text-bg/70' : 'text-dim'}`}>
+                      {season.episodes.length} 集
                     </span>
-                    <a href={playHref} className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-fg">{ep.title || `第 ${ep.episode_number} 集`}</div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-dim">
-                        {ep.duration_sec ? <span>{fmtDuration(ep.duration_sec)}</span> : null}
-                        {ep.finished ? <span>已看完</span> : ep.position_sec ? <span>看到 {fmtDuration(ep.position_sec)}</span> : null}
-                      </div>
-                      {ep.relative_path ? (
-                        <div
-                          className="mt-0.5 truncate text-[11px] text-dim"
-                          title={`${s.library_name || ''} / ${ep.relative_path}`}
-                        >
-                          实际路径：{s.library_name ? `${s.library_name} / ` : ''}{ep.relative_path}
-                        </div>
-                      ) : null}
-                      {pct > 0 ? (
-                        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
-                          <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-                        </div>
-                      ) : null}
-                    </a>
-                    <a
-                      href={playHref}
-                      aria-label={`播放第 ${ep.episode_number} 集`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent/85"
-                    >
-                      <Play className="ml-0.5 h-4 w-4 fill-current" />
-                    </a>
-                  </div>
+                  </button>
                 )
               })}
             </div>
-          </section>
-        ))
+          ) : (
+            <section className="mt-6">
+              <SectionTitle hint={`${activeSeason.episodes.length} 集`}>{seasonLabel(activeSeason)}</SectionTitle>
+            </section>
+          )}
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {activeSeason.episodes.map((ep) => {
+              const pct =
+                ep.position_sec && ep.progress_duration && ep.progress_duration > 0
+                  ? Math.min(100, Math.round((ep.position_sec / ep.progress_duration) * 100))
+                  : 0
+              const playHref = `/work/${ep.id}?play=1${ep.file_id ? `&file=${ep.file_id}` : ''}`
+              return (
+                <div
+                  key={ep.id}
+                  className="relative flex items-center gap-3 rounded-xl border border-white/[0.06] bg-surface px-3 py-2.5 transition-colors hover:border-white/15"
+                >
+                  <span className="flex h-9 w-12 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-xs font-semibold tabular-nums text-muted">
+                    {ep.episode_number > 0 ? `E${String(ep.episode_number).padStart(2, '0')}` : '—'}
+                  </span>
+                  <a href={playHref} className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-fg">{ep.title || `第 ${ep.episode_number} 集`}</div>
+                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-dim">
+                      {ep.duration_sec ? <span>{fmtDuration(ep.duration_sec)}</span> : null}
+                      {ep.finished ? <span>已看完</span> : ep.position_sec ? <span>看到 {fmtDuration(ep.position_sec)}</span> : null}
+                    </div>
+                    {ep.relative_path ? (
+                      <div
+                        className="mt-0.5 truncate text-[11px] text-dim"
+                        title={`${s.library_name || ''} / ${ep.relative_path}`}
+                      >
+                        实际路径：{s.library_name ? `${s.library_name} / ` : ''}{ep.relative_path}
+                      </div>
+                    ) : null}
+                    {pct > 0 ? (
+                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
+                        <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                      </div>
+                    ) : null}
+                  </a>
+                  <a
+                    href={playHref}
+                    aria-label={`播放第 ${ep.episode_number} 集`}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent/85"
+                  >
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </a>
+                </div>
+              )
+            })}
+          </div>
+        </>
       )}
     </div>
   )

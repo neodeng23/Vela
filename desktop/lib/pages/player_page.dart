@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -43,6 +44,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
   late final Player _player;
   late final VideoController _controller;
   final _videoKey = GlobalKey<VideoState>();
+  final _fsController = OverlayPortalController();
+  bool _windowFullscreen = false;
   Timer? _progressTimer;
   Timer? _retryTimer;
   Timer? _shareTimer;
@@ -608,6 +611,17 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
+  /// Toggles the in-app window fullscreen (player fills the app window).
+  void _toggleWindowFullscreen() {
+    if (_windowFullscreen) {
+      _fsController.hide();
+      setState(() => _windowFullscreen = false);
+    } else {
+      _fsController.show();
+      setState(() => _windowFullscreen = true);
+    }
+  }
+
   Color _parseColor(String value) {
     final v = value.trim();
     if (v == 'transparent') return Colors.transparent;
@@ -628,15 +642,159 @@ class _PlayerPanelState extends State<PlayerPanel> {
     return Colors.white;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final audioMenu = _audioMenu();
-    final subtitleStyle = TextStyle(
-      fontSize: PlayerPrefs.subtitleSize.toDouble(),
-      color: _parseColor(PlayerPrefs.subtitleColor),
-      backgroundColor: _parseColor(PlayerPrefs.subtitleBackground),
-      height: 1.35,
+  TextStyle _subtitleStyle() => TextStyle(
+    fontSize: PlayerPrefs.subtitleSize.toDouble(),
+    color: _parseColor(PlayerPrefs.subtitleColor),
+    backgroundColor: _parseColor(PlayerPrefs.subtitleBackground),
+    height: 1.35,
+  );
+
+  /// Video + our overlays (chunk subtitles, resume prompt, error/loading).
+  /// Built twice while the window-fullscreen overlay is open: the inline
+  /// player stays mounted underneath (same controller, like media_kit's own
+  /// fullscreen route does), the overlay one is what the user sees.
+  Widget _videoStack({Key? videoKey}) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Video(
+          key: videoKey,
+          controller: _controller,
+          fit: BoxFit.contain,
+          fill: Colors.black,
+          subtitleViewConfiguration: SubtitleViewConfiguration(
+            style: _subtitleStyle(),
+          ),
+        ),
+        if (_chunkSub != null && _activeCue.isNotEmpty)
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 28,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _parseColor(PlayerPrefs.subtitleBackground),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(
+                    _activeCue,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: PlayerPrefs.subtitleSize.toDouble(),
+                      color: _parseColor(PlayerPrefs.subtitleColor),
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (_resumePromptPos != null)
+          Positioned(
+            left: 12,
+            bottom: 64,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.history, size: 16, color: Colors.white70),
+                  const SizedBox(width: 6),
+                  Text(
+                    '上次看到 ${formatDuration(_resumePromptPos!)}',
+                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => _resolveResumePrompt(seekToSaved: true),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      minimumSize: const Size(0, 30),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('继续播放', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton(
+                    onPressed: () => _resolveResumePrompt(seekToSaved: false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      minimumSize: const Size(0, 30),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('从头播放', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (_error != null)
+          Container(
+            color: Colors.black.withValues(alpha: 0.85),
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  size: 40,
+                  color: VelaColors.muted,
+                ),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 40),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: VelaColors.fg, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: _loadPlan, child: const Text('重试')),
+              ],
+            ),
+          )
+        else if (!_opened)
+          Container(
+            color: Colors.black.withValues(alpha: 0.6),
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 14),
+                Text(
+                  _status,
+                  style: const TextStyle(color: VelaColors.muted, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
+  }
+
+  Widget _buildPanel(BuildContext context) {
+    final audioMenu = _audioMenu();
     return Container(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -666,6 +824,19 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 ),
                 _subtitleMenu(),
                 if (audioMenu != null) audioMenu,
+                Tooltip(
+                  message: '窗口全屏（铺满程序窗口，不切显示器全屏）',
+                  child: TextButton.icon(
+                    onPressed: _toggleWindowFullscreen,
+                    style: TextButton.styleFrom(
+                      foregroundColor: VelaColors.fg,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: const Icon(Icons.open_in_full, size: 17),
+                    label: const Text('窗口全屏', style: TextStyle(fontSize: 12)),
+                  ),
+                ),
                 TextButton.icon(
                   onPressed: _toggleFullscreen,
                   style: TextButton.styleFrom(
@@ -679,175 +850,80 @@ class _PlayerPanelState extends State<PlayerPanel> {
               ],
             ),
           ),
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Video(
-                  key: _videoKey,
-                  controller: _controller,
-                  fit: BoxFit.contain,
-                  fill: Colors.black,
-                  subtitleViewConfiguration: SubtitleViewConfiguration(
-                    style: subtitleStyle,
-                  ),
-                ),
-                if (_chunkSub != null && _activeCue.isNotEmpty)
-                  Positioned(
-                    left: 24,
-                    right: 24,
-                    bottom: 28,
-                    child: IgnorePointer(
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _parseColor(PlayerPrefs.subtitleBackground),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: Text(
-                            _activeCue,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: PlayerPrefs.subtitleSize.toDouble(),
-                              color: _parseColor(PlayerPrefs.subtitleColor),
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (_resumePromptPos != null)
-                  Positioned(
-                    left: 12,
-                    bottom: 64,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
+          AspectRatio(aspectRatio: 16 / 9, child: _videoStack(videoKey: _videoKey)),
+        ],
+      ),
+    );
+  }
+
+  /// 程序框内全屏: the player covers the whole app window (top bar + sidebar
+  /// included) without touching the OS window state. Esc or the corner button
+  /// exits. Mirrors the web player's 网页全屏 mode.
+  Widget _buildWindowFullscreen(BuildContext context) {
+    return Positioned.fill(
+      child: Material(
+        color: Colors.black,
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape) {
+              _toggleWindowFullscreen();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _videoStack(),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _toggleWindowFullscreen,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white12),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.history,
-                            size: 16,
-                            color: Colors.white70,
+                          Icon(
+                            Icons.close_fullscreen,
+                            size: 18,
+                            color: Colors.white,
                           ),
-                          const SizedBox(width: 6),
+                          SizedBox(width: 6),
                           Text(
-                            '上次看到 ${formatDuration(_resumePromptPos!)}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: () =>
-                                _resolveResumePrompt(seekToSaved: true),
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              minimumSize: const Size(0, 30),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: const Text(
-                              '继续播放',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
-                            onPressed: () =>
-                                _resolveResumePrompt(seekToSaved: false),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white70,
-                              side: const BorderSide(color: Colors.white24),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              minimumSize: const Size(0, 30),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: const Text(
-                              '从头播放',
-                              style: TextStyle(fontSize: 12),
-                            ),
+                            '退出窗口全屏 (Esc)',
+                            style: TextStyle(fontSize: 12, color: Colors.white),
                           ),
                         ],
                       ),
                     ),
                   ),
-                if (_error != null)
-                  Container(
-                    color: Colors.black.withValues(alpha: 0.85),
-                    alignment: Alignment.center,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          size: 40,
-                          color: VelaColors.muted,
-                        ),
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 40),
-                          child: Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: VelaColors.fg,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: _loadPlan,
-                          child: const Text('重试'),
-                        ),
-                      ],
-                    ),
-                  )
-                else if (!_opened)
-                  Container(
-                    color: Colors.black.withValues(alpha: 0.6),
-                    alignment: Alignment.center,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const CircularProgressIndicator(),
-                        const SizedBox(height: 14),
-                        Text(
-                          _status,
-                          style: const TextStyle(
-                            color: VelaColors.muted,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OverlayPortal(
+      controller: _fsController,
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      overlayChildBuilder: _buildWindowFullscreen,
+      child: _buildPanel(context),
     );
   }
 }

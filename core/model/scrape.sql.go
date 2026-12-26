@@ -69,12 +69,17 @@ func (q *Queries) DeleteWorkPersons(ctx context.Context, workID int64) error {
 	return err
 }
 
-const deleteWorkPosters = `-- name: DeleteWorkPosters :exec
-DELETE FROM image WHERE work_id = ? AND kind = 'poster' AND source LIKE 'scrape:%'
+const deleteWorkScrapeImages = `-- name: DeleteWorkScrapeImages :exec
+DELETE FROM image WHERE work_id = ? AND kind = ? AND source LIKE 'scrape:%'
 `
 
-func (q *Queries) DeleteWorkPosters(ctx context.Context, workID sql.NullInt64) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkPosters, workID)
+type DeleteWorkScrapeImagesParams struct {
+	WorkID sql.NullInt64 `json:"work_id"`
+	Kind   string        `json:"kind"`
+}
+
+func (q *Queries) DeleteWorkScrapeImages(ctx context.Context, arg DeleteWorkScrapeImagesParams) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkScrapeImages, arg.WorkID, arg.Kind)
 	return err
 }
 

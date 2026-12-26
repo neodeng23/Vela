@@ -34,3 +34,7 @@ INSERT INTO season (series_id, season_number) VALUES (?, ?);
 -- name: UpdateSeasonMeta :exec
 UPDATE season SET name = ?, overview = ?, air_date = ?, episode_count = ?
 WHERE series_id = ? AND season_number = ?;
+
+-- name: UpdateEpisodeScrape :exec
+UPDATE work SET title = ?, air_date = ?, synopsis = ?, duration_sec = ?, field_owners = ?, updated_at = ?
+WHERE id = ? AND kind = 'episode';

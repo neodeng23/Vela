@@ -35,6 +35,9 @@ class _LibraryPageState extends State<LibraryPage> {
   bool _selecting = false;
   final Set<int> _selected = {};
   bool _deleting = false;
+  bool _moving = false;
+  List<Library> _allLibs = const [];
+  int _targetLib = 0;
 
   bool get _hasMore => _page == 0 || _items.length < _total;
 
@@ -43,6 +46,14 @@ class _LibraryPageState extends State<LibraryPage> {
     super.initState();
     _scroll.addListener(_onScroll);
     _reload();
+    _loadLibs();
+  }
+
+  Future<void> _loadLibs() async {
+    try {
+      final libs = await widget.api.libraries();
+      if (mounted) setState(() => _allLibs = libs);
+    } catch (_) {}
   }
 
   @override
@@ -149,6 +160,52 @@ class _LibraryPageState extends State<LibraryPage> {
       context,
       failed == 0 ? '已删除' : '删除完成，$failed 部失败',
     );
+    _reload();
+  }
+
+  Future<void> _moveSelected() async {
+    if (_selected.isEmpty) return;
+    if (_targetLib == 0) {
+      showSnack(context, '先选择目标媒体库');
+      return;
+    }
+    final target = _allLibs.where((l) => l.id == _targetLib).firstOrNull;
+    final ok = await confirmAction(
+      context,
+      title: '批量移动',
+      message:
+          '把选中的 ${_selected.length} 部作品的全部媒体文件移动到「${target?.name ?? _targetLib}」根目录？',
+      confirmLabel: '移动',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _moving = true);
+    var failed = 0;
+    final ids = _selected.toList();
+    try {
+      final res = await widget.api.batchWorks(
+        action: 'move',
+        workIds: ids,
+        targetLibraryId: _targetLib,
+      );
+      final map = asMap(res);
+      failed = asInt(map['failed']);
+      if (failed == 0 && map['results'] is List) {
+        for (final r in asMapList(map['results'])) {
+          if (!asBool(r['ok'])) failed++;
+        }
+      }
+    } catch (_) {
+      failed = ids.length;
+    }
+    if (!mounted) return;
+    setState(() {
+      _moving = false;
+      if (failed == 0) {
+        _selecting = false;
+        _selected.clear();
+      }
+    });
+    showSnack(context, failed == 0 ? '已移动' : '移动完成，$failed 部失败');
     _reload();
   }
 
@@ -264,8 +321,40 @@ class _LibraryPageState extends State<LibraryPage> {
                           child: const Text('清空'),
                         ),
                         const Spacer(),
+                        DropdownButton<int>(
+                          value: _targetLib == 0 ? null : _targetLib,
+                          hint: const Text(
+                            '目标库…',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          dropdownColor: VelaColors.surface2,
+                          underline: const SizedBox.shrink(),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: VelaColors.fg,
+                          ),
+                          items: [
+                            for (final l in _allLibs)
+                              DropdownMenuItem(
+                                value: l.id,
+                                child: Text('${l.name}（${l.source}）'),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() => _targetLib = v ?? 0),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton(
+                          onPressed: _moving || _selected.isEmpty
+                              ? null
+                              : _moveSelected,
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(_moving ? '移动中…' : '批量移动'),
+                        ),
+                        const SizedBox(width: 6),
                         FilledButton.icon(
-                          onPressed: _deleting || _selected.isEmpty
+                          onPressed: _deleting || _moving || _selected.isEmpty
                               ? null
                               : _deleteSelected,
                           style: FilledButton.styleFrom(

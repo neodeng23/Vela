@@ -373,6 +373,15 @@ export type ScrapePreview = {
   fields: PreviewField[]
 }
 
+export type ScrapeCandidate = {
+  source: string
+  id: string
+  title: string
+  year?: number
+  overview?: string
+  poster_url?: string
+}
+
 export type MergeCandidate = {
   person: Person
   score: number

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
-import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkFile, type WorkList } from '../api'
+import { api, fmtDuration, type Library, type ScrapeCandidate, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkFile, type WorkList } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
 import { Modal } from '../Modal'
@@ -391,7 +391,7 @@ export function WorkPage() {
         ))}
       </div>
 
-      <ScrapeBox workId={w.id} records={w.scrape_records ?? []} />
+      <ScrapeBox workId={w.id} kind={w.kind} title={w.title} records={w.scrape_records ?? []} />
 
       {fileModal?.kind === 'rename' ? (
         <RenameFileDialog
@@ -551,13 +551,25 @@ function fmtPreviewValue(v: unknown): string {
   return String(v)
 }
 
-function ScrapeBox({ workId, records }: { workId: number; records: { source: string; status: string; scraped_at: string }[] }) {
+function ScrapeBox({
+  workId,
+  kind,
+  title,
+  records,
+}: {
+  workId: number
+  kind: string
+  title: string
+  records: { source: string; status: string; scraped_at: string }[]
+}) {
   const [url, setUrl] = useState('')
   const [source, setSource] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState('')
   const [preview, setPreview] = useState<ScrapePreview | null>(null)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const [manualOpen, setManualOpen] = useState(false)
+  const isFilm = kind === 'movie' || kind === 'series'
   const sources = useQuery({
     queryKey: ['scrape-sources'],
     queryFn: () => api<{ items: ScrapeSource[] }>('/api/scrape/sources'),
@@ -632,6 +644,15 @@ function ScrapeBox({ workId, records }: { workId: number; records: { source: str
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {isFilm ? (
+          <button
+            onClick={() => setManualOpen(true)}
+            disabled={busy !== ''}
+            className="rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
+          >
+            按名称手动刮削…
+          </button>
+        ) : null}
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
@@ -722,7 +743,143 @@ function ScrapeBox({ workId, records }: { workId: number; records: { source: str
           )}
         </div>
       ) : null}
+      {manualOpen ? (
+        <ManualScrapeDialog
+          workId={workId}
+          kind={kind}
+          initialQuery={title}
+          onClose={() => setManualOpen(false)}
+          onDone={() => window.location.reload()}
+        />
+      ) : null}
     </div>
+  )
+}
+
+function ManualScrapeDialog({
+  workId,
+  kind,
+  initialQuery,
+  onClose,
+  onDone,
+}: {
+  workId: number
+  kind: string
+  initialQuery: string
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [query, setQuery] = useState(initialQuery.trim())
+  const [items, setItems] = useState<ScrapeCandidate[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [picking, setPicking] = useState('')
+  const [msg, setMsg] = useState('')
+  const search = async () => {
+    const q = query.trim()
+    if (!q) {
+      setMsg('请输入片名或剧名')
+      return
+    }
+    setBusy(true)
+    setMsg('搜索中…')
+    setItems(null)
+    try {
+      const res = await api<{ items: ScrapeCandidate[]; sources: { source: string; status: string; error?: string }[] }>(
+        `/api/works/${workId}/scrape/search`,
+        { method: 'POST', body: JSON.stringify({ query: q }) },
+      )
+      const list = res.items ?? []
+      setItems(list)
+      if (list.length > 0) {
+        setMsg(`找到 ${list.length} 个候选，点击选择`)
+      } else {
+        const failed = (res.sources ?? []).filter((s) => s.status !== 'ok')
+        setMsg(
+          failed.length > 0
+            ? `没有结果（${failed.map((s) => `${s.source}: ${s.status}${s.error ? ` · ${s.error}` : ''}`).join('；')}）`
+            : '没有找到匹配的结果',
+        )
+      }
+    } catch (e) {
+      setMsg('搜索失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const pick = async (c: ScrapeCandidate) => {
+    const key = c.source + ':' + c.id
+    setPicking(key)
+    setMsg('刮削中…')
+    try {
+      await api(`/api/works/${workId}/scrape/candidate`, {
+        method: 'POST',
+        body: JSON.stringify({ source: c.source, id: c.id }),
+      })
+      onDone()
+    } catch (e) {
+      setMsg('刮削失败：' + (e as Error).message)
+      setPicking('')
+    }
+  }
+  return (
+    <Modal
+      open
+      title={kind === 'series' ? '手动刮削剧集' : '手动刮削电影'}
+      subtitle="输入剧名 / 片名搜索，选一个匹配的条目"
+      onClose={onClose}
+      widthClass="max-w-xl"
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          search()
+        }}
+        className="flex items-center gap-2"
+      >
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="片名 / 剧名"
+          className="h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-bg px-3 text-sm outline-none focus:border-white/30"
+        />
+        <button type="submit" disabled={busy} className="h-10 shrink-0 rounded-full bg-accent px-5 text-sm font-medium text-white disabled:opacity-40">
+          {busy ? '搜索中…' : '搜索'}
+        </button>
+      </form>
+      {msg ? <div className="mt-2 text-xs text-muted">{msg}</div> : null}
+      {items && items.length > 0 ? (
+        <div className="mt-3 space-y-1.5">
+          {items.map((c) => {
+            const key = c.source + ':' + c.id
+            return (
+              <button
+                key={key}
+                type="button"
+                disabled={picking !== ''}
+                onClick={() => pick(c)}
+                className="flex w-full items-start gap-3 rounded-lg border border-white/[0.06] bg-bg/60 p-2 text-left transition-colors hover:border-white/20 hover:bg-surface2 disabled:opacity-50"
+              >
+                {c.poster_url ? (
+                  <img src={c.poster_url} alt="" loading="lazy" className="h-[68px] w-12 shrink-0 rounded object-cover" />
+                ) : (
+                  <div className="h-[68px] w-12 shrink-0 rounded bg-surface2" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium">{c.title}</span>
+                    {c.year ? <span className="shrink-0 text-xs text-muted">{c.year}</span> : null}
+                    <span className="ml-auto shrink-0 rounded bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">{c.source}</span>
+                  </div>
+                  {c.overview ? <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted">{c.overview}</div> : null}
+                </div>
+                {picking === key ? <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin" /> : null}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+    </Modal>
   )
 }
 

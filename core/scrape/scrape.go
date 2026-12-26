@@ -151,12 +151,15 @@ type Draft struct {
 	Seasons  []Season
 }
 
-// Candidate is a search hit; Fetch resolves it into a Draft.
+// Candidate is a search hit; Fetch resolves it into a Draft. Overview and
+// PosterURL are optional display fields for the manual scrape dialog.
 type Candidate struct {
-	Source string
-	ID     string
-	Title  string
-	Year   int
+	Source    string
+	ID        string
+	Title     string
+	Year      int
+	Overview  string
+	PosterURL string
 }
 
 // Source is one metadata source. Each source governs its own transport:

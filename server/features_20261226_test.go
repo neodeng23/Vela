@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scrape"
 )
 
 func TestDuplicateMediaListAndResolve(t *testing.T) {
@@ -269,5 +270,89 @@ func TestScrapeLibraryWorkIDsIncludesSeries(t *testing.T) {
 	ids, err = scrapeLibraryWorkIDs(context.Background(), db, lib, "", false, 1)
 	if err != nil || len(ids) != 1 || ids[0] != movie {
 		t.Fatalf("limited ids = %v err=%v", ids, err)
+	}
+}
+
+type manualFakeTMDB struct{ lastQuery scrape.Query }
+
+func (f *manualFakeTMDB) Name() string          { return "tmdb" }
+func (f *manualFakeTMDB) Policy() scrape.Policy { return scrape.Policy{MaxRequests: 8} }
+func (f *manualFakeTMDB) Search(_ context.Context, q scrape.Query) ([]scrape.Candidate, error) {
+	f.lastQuery = q
+	return []scrape.Candidate{{
+		Source: "tmdb", ID: "tv:70523", Title: "暗黑", Year: 2017,
+		Overview: "剧集简介", PosterURL: "https://image.tmdb.org/t/p/w342/x.jpg",
+	}}, nil
+}
+func (f *manualFakeTMDB) Fetch(_ context.Context, c scrape.Candidate) (*scrape.Draft, error) {
+	return &scrape.Draft{Source: "tmdb", SourceID: c.ID, TMDBID: c.ID, Title: "暗黑", ReleaseDate: "2017-12-01"}, nil
+}
+
+func TestScrapeManualSearchAndCandidate(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','E',?,?)`, now, now)
+	src := &manualFakeTMDB{}
+	s.scrapeService().SetSource(src)
+	h := s.routes()
+
+	rec := doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/search", `{"query":" 暗黑 "}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search http = %d %s", rec.Code, rec.Body.String())
+	}
+	if src.lastQuery.Title != "暗黑" || src.lastQuery.Year != 0 || src.lastQuery.Kind != scrape.KindSeries {
+		t.Fatalf("search query = %+v", src.lastQuery)
+	}
+	var out struct {
+		Items []struct {
+			Source    string `json:"source"`
+			ID        string `json:"id"`
+			Title     string `json:"title"`
+			Year      int    `json:"year"`
+			Overview  string `json:"overview"`
+			PosterURL string `json:"poster_url"`
+		} `json:"items"`
+		Sources []struct {
+			Source string `json:"source"`
+			Status string `json:"status"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 1 || out.Items[0].Source != "tmdb" || out.Items[0].ID != "tv:70523" ||
+		out.Items[0].Title != "暗黑" || out.Items[0].Year != 2017 || out.Items[0].PosterURL == "" {
+		t.Fatalf("search items = %+v", out.Items)
+	}
+	if len(out.Sources) != 1 || out.Sources[0].Source != "tmdb" || out.Sources[0].Status != "ok" {
+		t.Fatalf("search sources = %+v", out.Sources)
+	}
+
+	rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/candidate", `{"source":"tmdb","id":"tv:70523"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Fatalf("candidate http = %d %s", rec.Code, rec.Body.String())
+	}
+	var title, tmdbID string
+	_ = db.QueryRow(`SELECT title, COALESCE(tmdb_id,'') FROM work WHERE id=?`, workID).Scan(&title, &tmdbID)
+	if title != "暗黑" || tmdbID != "tv:70523" {
+		t.Fatalf("work after candidate = title %q tmdb %q", title, tmdbID)
+	}
+
+	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/search", `{"query":" "}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty query = %d", rec.Code)
+	}
+	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/candidate", `{"source":"nope","id":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown source = %d", rec.Code)
+	}
+	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/candidate", `{"source":"tmdb","id":""}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty candidate = %d", rec.Code)
+	}
+	javID := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','X','ABC-001',?,?)`, now, now)
+	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(javID)+"/scrape/search", `{"query":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("jav search = %d", rec.Code)
+	}
+	if rec = doRequest(h, http.MethodPost, "/api/works/999999/scrape/search", `{"query":"x"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown work = %d", rec.Code)
 	}
 }

@@ -379,6 +379,13 @@ func (s *Service) scrapeWith(ctx context.Context, w model.Work, kind Kind, route
 		drafts = append(drafts, d)
 	}
 
+	return s.finishScrape(ctx, w, kind, route, res, drafts)
+}
+
+// finishScrape settles the collected drafts into field values and persists
+// them on the work; shared by every scrape entry point (route scrape, link
+// scrape, manual candidate pick).
+func (s *Service) finishScrape(ctx context.Context, w model.Work, kind Kind, route []string, res *Result, drafts []*Draft) (*Result, error) {
 	if len(drafts) == 0 {
 		res.Status = "not_found"
 		return res, nil

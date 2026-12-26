@@ -146,6 +146,8 @@ func (t *TMDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
 			OriginalName  string `json:"original_name"`
 			ReleaseDate   string `json:"release_date"`
 			FirstAirDate  string `json:"first_air_date"`
+			PosterPath    string `json:"poster_path"`
+			Overview      string `json:"overview"`
 		} `json:"results"`
 	}
 	if err := t.get(ctx, "/search/"+typ, params, &doc); err != nil {
@@ -166,13 +168,23 @@ func (t *TMDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
 			year, _ = strconv.Atoi(date[:4])
 		}
 		out = append(out, Candidate{
-			Source: "tmdb",
-			ID:     fmt.Sprintf("%s:%d", typ, r.ID),
-			Title:  title,
-			Year:   year,
+			Source:    "tmdb",
+			ID:        fmt.Sprintf("%s:%d", typ, r.ID),
+			Title:     title,
+			Year:      year,
+			Overview:  r.Overview,
+			PosterURL: t.thumbURL(r.PosterPath),
 		})
 	}
 	return out, nil
+}
+
+// thumbURL builds a small poster URL (w342) for candidate lists.
+func (t *TMDB) thumbURL(path string) string {
+	if path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(t.images(), "/original") + "/w342" + path
 }
 
 type tmdbCredits struct {

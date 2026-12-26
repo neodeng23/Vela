@@ -165,7 +165,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   void _restoreTrackPrefs() {
     if (!_tracksLoaded || !_prefsReady) return;
-    if (_prefsReady && !_promptShown) {
+    if (_prefsReady) {
       final pr = widget.detail?.progress;
       if (PlayerPrefs.rememberTracks && pr != null) {
         if (pr.audioStreamIndex != null &&

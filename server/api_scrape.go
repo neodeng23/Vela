@@ -58,7 +58,16 @@ type scrapeSourceJSON struct {
 func (s *server) handleScrapeSources(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	svc := s.scrapeService()
-	names := append(svc.SourceNames(), svc.PersonSourceNames()...)
+	seen := map[string]bool{}
+	var names []string
+	for _, name := range append(svc.SourceNames(), svc.PersonSourceNames()...) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	cooldowns := map[string]model.SourceCooldown{}
 	if rows, err := s.q.ListSourceCooldowns(ctx); err == nil {
 		for _, cd := range rows {

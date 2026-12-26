@@ -72,10 +72,18 @@ type PersonResult struct {
 
 // personRoutesByCategory decides which performer-profile sources a person
 // category uses. Western performers use Babepedia (Peach's western source);
-// other categories have no performer-profile source yet (skipped).
+// Japanese adult performers use JavBus's star directory; the remaining
+// categories have no performer-profile source yet (skipped).
 var personRoutesByCategory = map[string][]string{
-	personcat.Western:      {"babepedia"},
-	personcat.WesternAdult: {"babepedia"},
+	personcat.Western:       {"babepedia"},
+	personcat.WesternAdult:  {"babepedia"},
+	personcat.JapaneseAdult: {"javbus"},
+}
+
+// PersonProfileAvailable reports whether a person category has a registered
+// performer-profile route (the UI shows the 「抓取资料」 action only then).
+func PersonProfileAvailable(category string) bool {
+	return len(personRoutesByCategory[category]) > 0
 }
 
 // SetPersonSource registers a performer-profile source (tests inject fakes).

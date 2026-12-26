@@ -205,7 +205,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         {person ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setEditOpen(true)} className="h-8 rounded-full border border-white/10 px-3 text-xs text-muted hover:text-fg">编辑资料</button>
-            {person.category === 'western' || person.category === 'western_adult' ? (
+            {person.scrape_profile ? (
               <button
                 type="button"
                 onClick={() => void scrapeProfile()}
@@ -275,7 +275,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
             </div>
           ) : null}
           {facts.length === 0 && aliases.length === 0 ? (
-            <div className="mt-2 text-[11px] text-dim">暂无更多资料（可点「编辑资料」补充，或对欧美演员用「抓取资料」）。</div>
+            <div className="mt-2 text-[11px] text-dim">暂无更多资料（可点「编辑资料」补充{person.scrape_profile ? '，或点「抓取资料」自动获取' : ''}）。</div>
           ) : null}
         </div>
       ) : null}

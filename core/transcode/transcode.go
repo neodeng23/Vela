@@ -166,7 +166,12 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 	if maxBitrate > 0 {
 		args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 	}
+	// Keep every segment on the absolute movie timeline (segment N starts at
+	// N*6s). Without -output_ts_offset each TS restarts at ~0s, so hls.js
+	// appends segment 0 and then stalls forever at the 6s boundary waiting
+	// for a contiguous timestamp (the Xiaomi tablet symptom: plays 6s, freezes).
 	args = append(args, "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+		"-output_ts_offset", strconv.FormatFloat(start, 'f', 3, 64),
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", output)
 	return args
 }

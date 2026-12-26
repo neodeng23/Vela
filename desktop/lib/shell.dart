@@ -210,24 +210,17 @@ class _ShellPageState extends State<ShellPage> {
                 if (constraints.maxWidth >= 900) {
                   return Row(
                     children: [
-                      if (_sidebarCollapsed)
-                        SizedBox(
-                          width: 52,
-                          child: _CollapsedLibraryRail(
-                            scope: scope,
-                            onExpand: () =>
-                                setState(() => _sidebarCollapsed = false),
-                          ),
-                        )
-                      else
-                        SizedBox(
-                          width: 210,
-                          child: _LibrarySidebar(
-                            scope: scope,
-                            onCollapse: () =>
-                                setState(() => _sidebarCollapsed = true),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: _sidebarCollapsed ? 48 : 160,
+                        child: _SideLibraryRail(
+                          scope: scope,
+                          expanded: !_sidebarCollapsed,
+                          onToggleExpand: () => setState(
+                            () => _sidebarCollapsed = !_sidebarCollapsed,
                           ),
                         ),
+                      ),
                       const VerticalDivider(
                         width: 1,
                         thickness: 1,
@@ -364,11 +357,56 @@ String _libraryGlyph(String name) {
   return t.runes.length <= 3 ? t : String.fromCharCode(t.runes.first);
 }
 
-class _CollapsedLibraryRail extends StatelessWidget {
-  const _CollapsedLibraryRail({required this.scope, required this.onExpand});
+class _RailButton extends StatelessWidget {
+  const _RailButton({
+    required this.expanded,
+    required this.height,
+    required this.onTap,
+    required this.child,
+    this.tooltip,
+    this.background,
+    this.borderColor,
+  });
+
+  final bool expanded;
+  final double height;
+  final VoidCallback onTap;
+  final Widget child;
+  final String? tooltip;
+  final Color? background;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        width: expanded ? double.infinity : 40,
+        height: height,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: borderColor ?? VelaColors.line),
+        ),
+        child: child,
+      ),
+    );
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip!, child: button);
+  }
+}
+
+class _SideLibraryRail extends StatelessWidget {
+  const _SideLibraryRail({
+    required this.scope,
+    required this.expanded,
+    required this.onToggleExpand,
+  });
 
   final LibraryScope scope;
-  final VoidCallback onExpand;
+  final bool expanded;
+  final VoidCallback onToggleExpand;
 
   @override
   Widget build(BuildContext context) {
@@ -376,36 +414,85 @@ class _CollapsedLibraryRail extends StatelessWidget {
       animation: scope,
       builder: (context, _) {
         return ListView(
-          padding: const EdgeInsets.only(top: 12, bottom: 16),
+          padding: expanded
+              ? const EdgeInsets.only(top: 12, bottom: 16)
+              : const EdgeInsets.fromLTRB(4, 12, 4, 16),
           children: [
-            Center(
-              child: Tooltip(
-                message: '展开媒体库栏',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: onExpand,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: VelaColors.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: VelaColors.line),
-                    ),
-                    child: const Icon(
-                      Icons.keyboard_double_arrow_right,
-                      size: 18,
+            _RailButton(
+              expanded: expanded,
+              height: 40,
+              onTap: onToggleExpand,
+              tooltip: expanded ? '收起媒体库栏' : '展开媒体库栏',
+              background: VelaColors.surface,
+              borderColor: VelaColors.line,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 0),
+                child: Row(
+                  mainAxisAlignment: expanded
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      expanded
+                          ? Icons.keyboard_double_arrow_left
+                          : Icons.keyboard_double_arrow_right,
+                      size: expanded ? 16 : 18,
                       color: VelaColors.muted,
                     ),
-                  ),
+                    if (expanded) ...[
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          '收起媒体库',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: VelaColors.muted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            Center(
-              child: Container(width: 28, height: 1, color: VelaColors.line),
+            Container(
+              height: 1,
+              margin: EdgeInsets.symmetric(horizontal: expanded ? 0 : 6),
+              color: VelaColors.line,
             ),
             const SizedBox(height: 8),
+            if (scope.filtered) ...[
+              _RailButton(
+                expanded: expanded,
+                height: 32,
+                onTap: scope.clear,
+                tooltip: '显示全部媒体库',
+                background: VelaColors.surface.withValues(alpha: 0.5),
+                borderColor: VelaColors.line,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.restart_alt,
+                      size: 15,
+                      color: VelaColors.dim,
+                    ),
+                    if (expanded) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        '全部显示',
+                        style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
             if (scope.loading)
               const Padding(
                 padding: EdgeInsets.all(12),
@@ -421,47 +508,94 @@ class _CollapsedLibraryRail extends StatelessWidget {
               for (final l in scope.libraries)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Center(
-                    child: Tooltip(
-                      message:
-                          '${l.name} · ${l.videoCount} 个视频（'
-                          '${scope.contains(l.id) ? '已显示，点击隐藏' : '已隐藏，点击显示'}）',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => scope.toggle(l.id),
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: scope.contains(l.id)
-                                ? VelaColors.accent.withValues(alpha: 0.16)
-                                : VelaColors.surface.withValues(alpha: 0.5),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: scope.contains(l.id)
-                                  ? VelaColors.accent.withValues(alpha: 0.6)
-                                  : VelaColors.line,
-                            ),
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Text(
-                                _libraryGlyph(l.name),
+                  child: AnimatedBuilder(
+                    animation: scope,
+                    builder: (context, _) {
+                      final enabled = scope.contains(l.id);
+                      final glyph = _libraryGlyph(l.name);
+                      final fontSize = glyph.runes.length >= 3
+                          ? 9.0
+                          : glyph.runes.length == 2
+                          ? 11.0
+                          : 13.0;
+                      final fg = enabled ? VelaColors.fg : VelaColors.dim;
+                      final row = Row(
+                        children: [
+                          SizedBox(
+                            width: expanded ? 24 : null,
+                            child: Align(
+                              alignment: expanded
+                                  ? Alignment.centerLeft
+                                  : Alignment.center,
+                              child: Text(
+                                glyph,
+                                maxLines: 1,
+                                softWrap: false,
                                 style: TextStyle(
-                                  fontSize:
-                                      _libraryGlyph(l.name).runes.length >= 3
-                                      ? 9
-                                      : _libraryGlyph(l.name).runes.length == 2
-                                      ? 11
-                                      : 13,
+                                  fontSize: fontSize,
                                   fontWeight: FontWeight.w600,
-                                  color: scope.contains(l.id)
-                                      ? VelaColors.fg
-                                      : VelaColors.dim,
+                                  color: fg,
                                 ),
                               ),
-                              if (scope.contains(l.id))
+                            ),
+                          ),
+                          if (expanded) ...[
+                            if (glyph != l.name.trim())
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Text(
+                                    l.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: fg,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              const Spacer(),
+                            Text(
+                              '${l.videoCount}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: VelaColors.dim,
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                      return Opacity(
+                        opacity: enabled ? 1 : 0.55,
+                        child: _RailButton(
+                          expanded: expanded,
+                          height: 40,
+                          onTap: () => scope.toggle(l.id),
+                          tooltip:
+                              '${l.name} · ${l.videoCount} 个视频（'
+                              '${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）',
+                          background: enabled
+                              ? VelaColors.accent.withValues(alpha: 0.16)
+                              : VelaColors.surface.withValues(alpha: 0.5),
+                          borderColor: enabled
+                              ? VelaColors.accent.withValues(alpha: 0.6)
+                              : VelaColors.line,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: expanded
+                                ? Alignment.centerLeft
+                                : Alignment.center,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: expanded ? 12 : 0,
+                                ),
+                                child: row,
+                              ),
+                              if (enabled)
                                 Positioned(
                                   right: 4,
                                   top: 4,
@@ -477,228 +611,13 @@ class _CollapsedLibraryRail extends StatelessWidget {
                             ],
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
           ],
         );
       },
-    );
-  }
-}
-
-class _LibrarySidebar extends StatelessWidget {
-  const _LibrarySidebar({required this.scope, this.onCollapse});
-
-  final LibraryScope scope;
-  final VoidCallback? onCollapse;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: scope,
-      builder: (context, _) {
-        final total = scope.libraries.fold<int>(0, (n, l) => n + l.videoCount);
-        return Container(
-          color: VelaColors.bg,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(10, 12, 10, 16),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
-                child: Row(
-                  children: [
-                    const Text(
-                      '媒体库',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                        color: VelaColors.dim,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (!scope.isAll)
-                      InkWell(
-                        onTap: scope.clear,
-                        borderRadius: BorderRadius.circular(4),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          child: Text(
-                            '全部',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: VelaColors.muted,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (onCollapse != null)
-                      Tooltip(
-                        message: '收起媒体库栏',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(4),
-                          onTap: onCollapse,
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.keyboard_double_arrow_left,
-                              size: 15,
-                              color: VelaColors.muted,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              _SidebarAllRow(scope: scope),
-              const SizedBox(height: 4),
-              if (scope.loading)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Center(
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                )
-              else
-                for (final l in scope.libraries)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: scope.contains(l.id)
-                            ? VelaColors.surface2
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 28,
-                            height: 30,
-                            child: Checkbox(
-                              value: scope.contains(l.id),
-                              onChanged: (_) => scope.toggle(l.id),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              activeColor: VelaColors.accent,
-                              side: const BorderSide(color: VelaColors.dim),
-                            ),
-                          ),
-                          Expanded(
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(4),
-                              onTap: () => scope.selectOnly(l.id),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 7,
-                                ),
-                                child: Text(
-                                  l.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: scope.contains(l.id)
-                                        ? VelaColors.fg
-                                        : VelaColors.muted,
-                                    fontWeight: scope.contains(l.id)
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: Text(
-                              '${l.videoCount}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: VelaColors.dim,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
-                  scope.libraries.isEmpty
-                      ? ''
-                      : '点名称单库切换 · 勾选框逐个开关 · 共 $total 个视频',
-                  style: const TextStyle(
-                    fontSize: 10,
-                    height: 1.45,
-                    color: VelaColors.dim,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SidebarAllRow extends StatelessWidget {
-  const _SidebarAllRow({required this.scope});
-
-  final LibraryScope scope;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = scope.isAll;
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: scope.clear,
-      child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: active ? VelaColors.surface2 : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.video_library_outlined,
-              size: 15,
-              color: active ? VelaColors.accent : VelaColors.muted,
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                '全部媒体库',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: active ? VelaColors.fg : VelaColors.muted,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-            Text(
-              '${scope.libraries.length}',
-              style: const TextStyle(fontSize: 11, color: VelaColors.dim),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

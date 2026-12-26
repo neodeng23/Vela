@@ -144,6 +144,32 @@ func (s *server) registerJobCancel(jobID int64) (context.Context, func()) {
 	}
 }
 
+// finishJob is the single place that writes a job's terminal state. err != nil
+// finishes the job as failed — or canceled when the job context was canceled.
+// detail is JSON-encoded into job.detail (nil -> "{}"); it always writes with
+// context.Background() because the job ctx may already be canceled.
+func (s *server) finishJob(jobID int64, ctx context.Context, detail any, err error) {
+	status := "done"
+	errStr := ""
+	if err != nil {
+		status = "failed"
+		errStr = err.Error()
+		if ctx != nil && ctx.Err() != nil {
+			status = "canceled"
+		}
+	}
+	detailJSON := "{}"
+	if detail != nil {
+		if b, merr := json.Marshal(detail); merr == nil {
+			detailJSON = string(b)
+		}
+	}
+	_ = s.q.FinishJob(context.Background(), model.FinishJobParams{
+		Status: status, Progress: 1, Detail: nsStr(detailJSON), Error: nsStr(errStr),
+		FinishedAt: nsStr(model.Now()), ID: jobID,
+	})
+}
+
 // handleCancelJob cancels a running scan/scrape job started by this server
 // process. Jobs run by another process (or already finished) answer 409.
 func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
@@ -197,28 +223,16 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: prog, Detail: nsStr(string(detail)), ID: jobID})
 	}
 	stat, err := sc.Scan(ctx, lib, progress)
-	now := model.Now()
-	bg := context.Background()
 	if err != nil {
-		status := "failed"
-		if ctx.Err() != nil {
-			status = "canceled"
-		}
-		slog.Warn("scan job ended", "library", lib.Name, "job", jobID, "status", status, "err", err)
-		_ = s.q.FinishJob(bg, model.FinishJobParams{
-			Status: status, Progress: 1, Detail: nsStr("{}"), Error: nsStr(err.Error()),
-			FinishedAt: nsStr(now), ID: jobID,
-		})
+		slog.Warn("scan job ended", "library", lib.Name, "job", jobID, "err", err)
+		s.finishJob(jobID, ctx, nil, err)
 		return
 	}
-	detail, _ := json.Marshal(stat)
 	slog.Info("scan done", "library", lib.Name, "job", jobID,
 		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished, "moved", stat.Moved,
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
 		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk)
-	_ = s.q.FinishJob(bg, model.FinishJobParams{
-		Status: "done", Progress: 1, Detail: nsStr(string(detail)), FinishedAt: nsStr(now), ID: jobID,
-	})
+	s.finishJob(jobID, ctx, stat, nil)
 }
 
 func (s *server) handleListJobs(w http.ResponseWriter, r *http.Request) {

@@ -139,18 +139,9 @@ func (s *server) runEmptyFolderCheck(jobID int64, lib model.Library) {
 	default:
 		err = errors.New("unsupported library source")
 	}
-	now := model.Now()
-	bg := context.Background()
 	if err != nil {
-		status := "failed"
-		if ctx.Err() != nil {
-			status = "canceled"
-		}
 		writeProgress("failed", scanned, empties, true, 1)
-		_ = s.q.FinishJob(bg, model.FinishJobParams{
-			Status: status, Progress: 1, Detail: nsStr("{}"), Error: nsStr(err.Error()),
-			FinishedAt: nsStr(now), ID: jobID,
-		})
+		s.finishJob(jobID, ctx, nil, err)
 		return
 	}
 	if empties == nil {
@@ -158,12 +149,10 @@ func (s *server) runEmptyFolderCheck(jobID int64, lib model.Library) {
 	}
 	sortEmptyFolders(empties)
 	writeProgress("done", scanned, empties, true, 1)
-	_ = s.q.FinishJob(bg, model.FinishJobParams{
-		Status: "done", Progress: 1, Detail: nsStr(mustJSON(emptyFolderJobDetail{
-			Phase: "done", LibraryID: lib.ID, LibraryName: lib.Name,
-			DirsScanned: scanned, EmptyFolders: empties, Done: true,
-		})), FinishedAt: nsStr(now), ID: jobID,
-	})
+	s.finishJob(jobID, ctx, emptyFolderJobDetail{
+		Phase: "done", LibraryID: lib.ID, LibraryName: lib.Name,
+		DirsScanned: scanned, EmptyFolders: empties, Done: true,
+	}, nil)
 	slog.Info("empty folder check done", "library", lib.Name, "job", jobID, "dirs", scanned, "empty", len(empties))
 }
 

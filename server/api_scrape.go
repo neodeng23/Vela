@@ -334,7 +334,8 @@ func scrapeLibraryWorkIDs(ctx context.Context, db *sql.DB, libID int64, kind str
 }
 
 func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) {
-	ctx := context.Background()
+	ctx, done := s.registerJobCancel(jobID)
+	defer done()
 	ids, err := scrapeLibraryWorkIDs(ctx, s.db, libID, req.Kind, !req.All, req.Limit)
 	if err != nil {
 		s.finishJobFailed(jobID, err)
@@ -344,6 +345,17 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 	svc := s.scrapeService()
 	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids)}
 	for i, id := range ids {
+		if ctx.Err() != nil {
+			prog.Phase = "canceled"
+			prog.CurrentID = 0
+			detail, _ := json.Marshal(prog)
+			_ = s.q.FinishJob(context.Background(), model.FinishJobParams{
+				Status: "canceled", Progress: float64(prog.Done) / float64(max(prog.Total, 1)),
+				Detail: nsStr(string(detail)), Error: nsStr("canceled"),
+				FinishedAt: nsStr(model.Now()), ID: jobID,
+			})
+			return
+		}
 		res, err := svc.Scrape(ctx, id)
 		switch {
 		case err != nil:
@@ -370,7 +382,7 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 	slog.Info("scrape job done", "library", libID, "job", jobID,
 		"total", prog.Total, "ok", prog.OK, "not_found", prog.NotFound,
 		"skipped", prog.Skipped, "errors", prog.Errors)
-	_ = s.q.FinishJob(ctx, model.FinishJobParams{
+	_ = s.q.FinishJob(context.Background(), model.FinishJobParams{
 		Status: "done", Progress: 1, Detail: nsStr(string(detail)), FinishedAt: nsStr(model.Now()), ID: jobID,
 	})
 }

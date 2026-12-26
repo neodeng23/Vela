@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const attachMediaFileToWork = `-- name: AttachMediaFileToWork :exec
+UPDATE media_file SET work_id = ?, match_status = 'matched' WHERE id = ?
+`
+
+type AttachMediaFileToWorkParams struct {
+	WorkID sql.NullInt64 `json:"work_id"`
+	ID     int64         `json:"id"`
+}
+
+func (q *Queries) AttachMediaFileToWork(ctx context.Context, arg AttachMediaFileToWorkParams) error {
+	_, err := q.db.ExecContext(ctx, attachMediaFileToWork, arg.WorkID, arg.ID)
+	return err
+}
+
 const deleteFileEpisodes = `-- name: DeleteFileEpisodes :exec
 DELETE FROM file_episode WHERE media_file_id = ?
 `
@@ -72,6 +86,15 @@ func (q *Queries) GetMediaFile(ctx context.Context, id int64) (MediaFile, error)
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const ignoreMediaFile = `-- name: IgnoreMediaFile :exec
+UPDATE media_file SET match_status = 'ignored' WHERE id = ?
+`
+
+func (q *Queries) IgnoreMediaFile(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, ignoreMediaFile, id)
+	return err
 }
 
 const insertFileEpisode = `-- name: InsertFileEpisode :exec

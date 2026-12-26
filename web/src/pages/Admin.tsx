@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { fmtBytes } from '../format'
+import { Modal } from '../Modal'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Database, Download, ExternalLink, FileX2, Film, HardDrive, KeyRound, LayoutDashboard, Library as LibraryIcon, ListTodo, Loader2, Plus, QrCode, RefreshCw, Save, ScanLine, Search, Settings, ShieldCheck, Tag as TagIcon, Tags as TagsIcon, Trash2, UserCircle, Users, XCircle } from 'lucide-react'
@@ -653,6 +654,7 @@ function JobsTab() {
   const [filter, setFilter] = useState<'all' | 'running' | 'failed' | 'done'>('all')
   const [expanded, setExpanded] = useState<number | null>(null)
   const [retrying, setRetrying] = useState<number | null>(null)
+  const [canceling, setCanceling] = useState<number | null>(null)
   const [msg, setMsg] = useState('')
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 2500 })
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
@@ -669,6 +671,20 @@ function JobsTab() {
     if (filter === 'failed') return j.status === 'failed' || j.status === 'interrupted'
     return j.status === filter
   })
+  const cancelJob = async (j: Job) => {
+    if (!confirm(`取消任务 #${j.id}？运行中的扫描/刮削会立即停止。`)) return
+    setCanceling(j.id)
+    setMsg('')
+    try {
+      await api(`/api/jobs/${j.id}/cancel`, { method: 'POST' })
+      setMsg(`已请求取消任务 #${j.id}`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('取消失败：' + (e as Error).message)
+    } finally {
+      setCanceling(null)
+    }
+  }
   const retry = async (j: Job) => {
     if (!j.library_id) return
     setRetrying(j.id)
@@ -730,6 +746,11 @@ function JobsTab() {
                   <button type="button" onClick={() => setExpanded(open ? null : j.id)} className="ml-auto flex items-center gap-1 text-muted hover:text-fg">
                     详情 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
                   </button>
+                  {j.status === 'running' ? (
+                    <button type="button" onClick={() => cancelJob(j)} disabled={canceling === j.id} className={btn + ' h-7 px-2.5'}>
+                      {canceling === j.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <XCircle className="h-3 w-3" />} 取消
+                    </button>
+                  ) : null}
                   {(j.status === 'failed' || j.status === 'interrupted') && j.type === 'scan' && j.library_id ? (
                     <button type="button" onClick={() => retry(j)} disabled={retrying === j.id} className={btn + ' h-7 px-2.5'}>
                       {retrying === j.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} 重试
@@ -760,6 +781,8 @@ function UnmatchedTab() {
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
   const [rescanning, setRescanning] = useState<number | null>(null)
+  const [createFor, setCreateFor] = useState<UnmatchedItem | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
   const q = useQuery({ queryKey: ['unmatched'], queryFn: () => api<{ items: UnmatchedItem[] }>('/api/unmatched?limit=300') })
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
   const libraries = libs.data?.items ?? []
@@ -769,6 +792,42 @@ function UnmatchedTab() {
     if (!needle) return true
     return it.relative_path.toLowerCase().includes(needle) || it.file_name.toLowerCase().includes(needle) || (it.parse_error ?? '').toLowerCase().includes(needle)
   })
+  const refreshAfterAction = () => {
+    qc.invalidateQueries({ queryKey: ['unmatched'] })
+    qc.invalidateQueries({ queryKey: ['libraries'] })
+    qc.invalidateQueries({ queryKey: ['works'] })
+  }
+  const attach = async (it: UnmatchedItem) => {
+    const ans = window.prompt(`把「${it.file_name}」挂到已有作品：输入作品 ID`, '')
+    if (!ans) return
+    const workId = Number(ans.trim())
+    if (!Number.isFinite(workId) || workId <= 0) return setMsg('作品 ID 必须是数字')
+    setBusyId(it.id)
+    setMsg('')
+    try {
+      const res = await api<{ work_id: number }>(`/api/unmatched/${it.id}/attach`, { method: 'POST', body: JSON.stringify({ work_id: workId }) })
+      setMsg(`已把「${it.file_name}」挂到作品 #${res.work_id}`)
+      refreshAfterAction()
+    } catch (e) {
+      setMsg('挂载失败：' + (e as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+  const ignore = async (it: UnmatchedItem) => {
+    if (!confirm(`忽略「${it.file_name}」？之后不再出现在未匹配列表（文件本身不动）。`)) return
+    setBusyId(it.id)
+    setMsg('')
+    try {
+      await api(`/api/unmatched/${it.id}/ignore`, { method: 'POST' })
+      setMsg(`已忽略「${it.file_name}」`)
+      refreshAfterAction()
+    } catch (e) {
+      setMsg('忽略失败：' + (e as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
   const rescan = async (it: UnmatchedItem) => {
     if (!confirm(`重新扫描「${it.library_name}」？只触发扫描，不会删除文件。`)) return
     setRescanning(it.library_id)
@@ -813,11 +872,94 @@ function UnmatchedTab() {
               <button type="button" onClick={() => rescan(it)} disabled={rescanning === it.library_id} className={`${btn} h-7 px-2.5`}>
                 {rescanning === it.library_id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ScanLine className="h-3 w-3" />} 重扫该库
               </button>
+              <button type="button" onClick={() => attach(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>挂到已有</button>
+              <button type="button" onClick={() => setCreateFor(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>新建作品</button>
+              <button type="button" onClick={() => ignore(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>忽略</button>
             </div>
           ))}
         </div>
       )}
+      {createFor ? (
+        <UnmatchedCreateModal
+          item={createFor}
+          onClose={() => setCreateFor(null)}
+          onDone={(msg) => {
+            setCreateFor(null)
+            setMsg(msg)
+            refreshAfterAction()
+          }}
+        />
+      ) : null}
     </div>
+  )
+}
+
+function UnmatchedCreateModal({ item, onClose, onDone }: { item: UnmatchedItem; onClose: () => void; onDone: (msg: string) => void }) {
+  const [kind, setKind] = useState('movie')
+  const [title, setTitle] = useState(item.file_name.replace(/\.[^.]+$/, ''))
+  const [year, setYear] = useState('')
+  const [javNumber, setJavNumber] = useState(item.parsed_number ?? '')
+  const [family, setFamily] = useState('censored')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const save = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const res = await api<{ work_id: number }>(`/api/unmatched/${item.id}/create`, {
+        method: 'POST',
+        body: JSON.stringify({
+          kind, title: title.trim(), year: Number(year) || 0,
+          jav_number: kind === 'jav' ? javNumber.trim() : '',
+          release_family: kind === 'jav' ? family : '',
+        }),
+      })
+      onDone(`已新建作品 #${res.work_id} 并挂上「${item.file_name}」`)
+    } catch (e) {
+      setErr('新建失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal open title="新建作品并挂上文件" subtitle={item.file_name} onClose={onClose}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs text-muted">类型
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} mt-1 w-full`}>
+            <option value="movie">电影</option>
+            <option value="series">剧集</option>
+            <option value="jav">JAV</option>
+          </select>
+        </label>
+        <label className="block text-xs text-muted">年份
+          <input value={year} onChange={(e) => setYear(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} />
+        </label>
+        <label className="block text-xs text-muted sm:col-span-2">标题
+          <input value={title} onChange={(e) => setTitle(e.target.value)} className={`${input} mt-1 w-full`} />
+        </label>
+        {kind === 'jav' ? (
+          <>
+            <label className="block text-xs text-muted">番号
+              <input value={javNumber} onChange={(e) => setJavNumber(e.target.value)} className={`${input} mt-1 w-full font-mono`} />
+            </label>
+            <label className="block text-xs text-muted">片源家族
+              <select value={family} onChange={(e) => setFamily(e.target.value)} className={`${input} mt-1 w-full`}>
+                <option value="censored">有码</option>
+                <option value="amateur">素人</option>
+                <option value="uncensored">无码</option>
+                <option value="fc2">FC2</option>
+                <option value="western">欧美</option>
+              </select>
+            </label>
+          </>
+        ) : null}
+      </div>
+      {err ? <div className="mt-2 text-xs text-red-400">{err}</div> : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" onClick={onClose} className={`${btn} h-9`}>取消</button>
+        <button type="button" onClick={save} disabled={busy || !title.trim()} className={`${btnPrimary} h-9`}>{busy ? '保存中…' : '创建并挂上'}</button>
+      </div>
+    </Modal>
   )
 }
 

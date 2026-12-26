@@ -38,6 +38,12 @@ SET container = ?, video_codec = ?, audio_codec = ?, pixel_format = ?, width = ?
     bitrate = ?, fps = ?, duration_sec = ?, probe_error = ?, probed_at = ?
 WHERE id = ?;
 
+-- name: AttachMediaFileToWork :exec
+UPDATE media_file SET work_id = ?, match_status = 'matched' WHERE id = ?;
+
+-- name: IgnoreMediaFile :exec
+UPDATE media_file SET match_status = 'ignored' WHERE id = ?;
+
 -- name: MarkMediaFileInvalid :exec
 UPDATE media_file SET valid = 0 WHERE id = ?;
 

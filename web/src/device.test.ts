@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getDeviceProfile, resetDeviceProfileForTest } from './device'
+import { getDeviceProfile, probeBrowserDecode, resetDeviceProfileForTest } from './device'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -57,5 +57,21 @@ describe('getDeviceProfile', () => {
     expect(p.headset).toBe(true)
     expect(p.maxBitrate).toBe(8_000_000)
     expect(p.posterWidth).toBe(200)
+  })
+})
+
+describe('probeBrowserDecode', () => {
+  it('confirms canPlayType with mediaCapabilities (rejects unsupported HEVC 10-bit)', async () => {
+    const canPlay = vi.fn((type: string) => (type.includes('hvc1') || type.includes('hev1') ? 'probably' : ''))
+    vi.stubGlobal('document', { createElement: () => ({ canPlayType: canPlay }) })
+    const decodingInfo = vi.fn(async (config: { video: { contentType: string } }) => ({
+      supported: !config.video.contentType.includes('hvc1.2.4'),
+    }))
+    vi.stubGlobal('navigator', { mediaCapabilities: { decodingInfo } })
+    expect(await probeBrowserDecode()).toBe('hevc,hev1')
+    expect(decodingInfo).toHaveBeenCalledWith({
+      type: 'file',
+      video: { contentType: expect.stringContaining('hvc1.1.6'), width: 1920, height: 1080, bitrate: 8_000_000, framerate: 30 },
+    })
   })
 })

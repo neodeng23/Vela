@@ -79,3 +79,21 @@
   max-height: none;
   object-fit: contain;
 }
+
+
+/* Touch gestures: horizontal drags must be delivered to the player, vertical
+   swipes can scroll the page outside fullscreen; fullscreen owns both axes. */
+.vela-stage {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.vela-player:fullscreen .vela-stage,
+.vela-player:-webkit-full-screen .vela-stage,
+.vela-player[data-web-fullscreen='true'] .vela-stage {
+  touch-action: none;
+}
+.vela-video {
+  -webkit-touch-callout: none;
+}

@@ -51,8 +51,10 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	s.sources = map[string]Source{}
 	s.personSources = map[string]PersonSource{}
+	javbus := NewJavBus(dataDir, javbusCookie)
 	for _, ps := range []PersonSource{
 		NewBabepedia(dataDir),
+		javbus,
 	} {
 		s.personSources[ps.Name()] = ps
 	}
@@ -62,7 +64,7 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		NewOnePondo(dataDir),
 		NewCaribbeancom(dataDir),
 		NewJavDB(dataDir),
-		NewJavBus(dataDir, javbusCookie),
+		javbus,
 		NewDMM(dataDir),
 		NewFC2CMADB(dataDir),
 	} {

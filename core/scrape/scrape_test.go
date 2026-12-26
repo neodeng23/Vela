@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -1651,8 +1652,8 @@ func TestServiceScrapePersonPersistsProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, _ := res.LastInsertId()
-	// A JAV performer has no performer-profile source yet.
-	res2, _ := db.Exec(`INSERT INTO person (name, normalized_name, kind, category, created_at, updated_at) VALUES ('三上悠亜', '三上悠亜', 'jav_performer', 'japanese_adult', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`)
+	// A category without a performer-profile route is skipped, source not called.
+	res2, _ := db.Exec(`INSERT INTO person (name, normalized_name, kind, category, created_at, updated_at) VALUES ('张国荣', '张国荣', 'person', 'domestic', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`)
 	javPid, _ := res2.LastInsertId()
 
 	svc := NewService(q, db, dir)
@@ -1743,6 +1744,103 @@ func TestBabepediaSearchRedirectIsNotFound(t *testing.T) {
 	_, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Milan Ponjevic"})
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("search redirect err = %v (want ErrNotFound)", err)
+	}
+}
+
+func TestJavBusFetchPerson(t *testing.T) {
+	var sawCookie, sawLang string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/searchstar/"):
+			io.WriteString(w, `<html><body><div id="waterfall">
+<div class="item"><a class="avatar-box text-center" href="https://www.javbus.com/star/sl1">
+  <div class="photo-frame"><img src="/pics/actress/sl1_a.jpg" title="河北彩花"></div>
+  <div class="photo-info"><span class="mleft">河北彩花<button>有碼</button></span></div>
+</a></div>
+<div class="item"><a class="avatar-box text-center" href="https://www.javbus.com/star/other">
+  <div class="photo-frame"><img src="/pics/actress/other_a.jpg" title="其他人"></div>
+</a></div>
+</div></body></html>`)
+		case r.URL.Path == "/star/sl1":
+			sawCookie = r.Header.Get("Cookie")
+			sawLang = r.Header.Get("Accept-Language")
+			io.WriteString(w, `<html><body><div class="avatar-box">
+  <div class="photo-frame"><img src="/pics/actress/sl1_a.jpg" title="河北彩花"></div>
+  <div class="photo-info">
+    <span class="pb10">河北彩花</span>
+    <p>生日: 1999-04-24</p>
+    <p>年齡: 27</p>
+    <p>身高: 169cm</p>
+    <p>罩杯: E</p>
+    <p>胸圍: 88cm</p>
+    <p>腰圍: 59cm</p>
+    <p>臀圍: 89cm</p>
+    <p>出生地: 千葉県</p>
+    <p>愛好: 映画鑑賞</p>
+  </div></div>
+  <div id="waterfall"></div></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	b := NewJavBus(t.TempDir(), nil)
+	b.HTTP = srv.Client()
+	b.Base = srv.URL
+	b.slot = NewSlot("", "jb-test", 0)
+	d, err := b.FetchPerson(context.Background(), PersonQuery{Name: "河北彩花（河北彩伽）"})
+	if err != nil {
+		t.Fatalf("fetch person: %v", err)
+	}
+	if d.Source != "javbus" || d.SourceID != "sl1" || d.MatchedName != "河北彩花" {
+		t.Fatalf("identity = %+v", d)
+	}
+	if d.BirthDate != "1999-04-24" || d.HeightCm != 169 || d.BustCm != 88 || d.WaistCm != 59 ||
+		d.HipCm != 89 || d.Cup != "E" || d.Birthplace != "千葉県" {
+		t.Fatalf("profile = %+v", d)
+	}
+	if !strings.Contains(sawCookie, "age=verified") || !strings.Contains(sawLang, "zh") {
+		t.Fatalf("star request headers cookie=%q lang=%q", sawCookie, sawLang)
+	}
+
+	// A name whose search result does not fold to the requested name is not found.
+	if _, err := b.FetchPerson(context.Background(), PersonQuery{Name: "不存在的人"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown name err = %v (want ErrNotFound)", err)
+	}
+}
+
+func TestServiceScrapePersonJapaneseRoute(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	res, err := db.Exec(`INSERT INTO person (name, normalized_name, kind, category, created_at, updated_at) VALUES ('三上悠亜', '三上悠亜', 'jav_performer', 'japanese_adult', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := res.LastInsertId()
+	svc := NewService(q, db, dir)
+	fake := &fakePersonSource{name: "javbus", policy: javbusPolicy, search: func(ctx context.Context, pq PersonQuery) (*PersonDraft, error) {
+		if pq.Name != "三上悠亜" {
+			t.Errorf("query name = %q", pq.Name)
+		}
+		return &PersonDraft{Source: "javbus", URL: "https://www.javbus.com/star/x", MatchedName: "三上悠亜",
+			BirthDate: "1993-03-16", HeightCm: 159, BustCm: 88, WaistCm: 57, HipCm: 90, Cup: "G", Birthplace: "愛知県"}, nil
+	}}
+	svc.SetPersonSource(fake)
+	out, err := svc.ScrapePerson(ctx, pid)
+	if err != nil || out.Status != "ok" || out.Source != "javbus" {
+		t.Fatalf("scrape person = %+v %v", out, err)
+	}
+	p, _ := q.GetPersonRaw(ctx, pid)
+	if p.Birthday.String != "1993-03-16" || p.HeightCm.Int64 != 159 || p.Cup.String != "G" || p.Birthplace.String != "愛知県" {
+		t.Fatalf("person = %+v", p)
+	}
+	if !PersonProfileAvailable("japanese_adult") || PersonProfileAvailable("domestic") {
+		t.Fatalf("PersonProfileAvailable(japanese_adult/domestic) wrong")
 	}
 }
 

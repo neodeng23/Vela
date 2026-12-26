@@ -416,8 +416,7 @@ class _EntityPageState extends State<EntityPage> {
               ),
             ),
             if (person != null) ...[
-              if (person.category == 'western' ||
-                  person.category == 'western_adult') ...[
+              if (person.scrapeProfile) ...[
                 OutlinedButton.icon(
                   onPressed: _profileBusy ? null : _scrapeProfile,
                   icon: _profileBusy

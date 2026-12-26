@@ -896,6 +896,7 @@ class Person {
     this.romaji = '',
     this.bloodType = '',
     this.aliases = const [],
+    this.scrapeProfile = false,
   });
 
   final int id;
@@ -916,6 +917,7 @@ class Person {
   final String romaji;
   final String bloodType;
   final List<String> aliases;
+  final bool scrapeProfile;
 
   /// Profile facts line (web Entity page parity): 生日 · 身高 · 三围 · 罩杯 · 出生地 · 出道年.
   List<String> get profileFacts => [
@@ -951,6 +953,7 @@ class Person {
     aliases: (j['aliases'] is List)
         ? (j['aliases'] as List).map((e) => '$e').toList()
         : const [],
+    scrapeProfile: j['scrape_profile'] == true,
   );
 }
 

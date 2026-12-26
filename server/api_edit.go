@@ -36,6 +36,9 @@ type personJSON struct {
 	Romaji     string   `json:"romaji,omitempty"`
 	BloodType  string   `json:"blood_type,omitempty"`
 	Aliases    []string `json:"aliases,omitempty"`
+	// ScrapeProfile tells the UI whether this person's category has a
+	// performer-profile source (the 「抓取资料」 action).
+	ScrapeProfile bool `json:"scrape_profile,omitempty"`
 }
 
 type tagJSON struct {
@@ -191,7 +194,8 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 		WaistCm: row.WaistCm.Int64, HipsCm: row.HipsCm.Int64, Cup: row.Cup.String,
 		Birthplace: row.Birthplace.String, DebutYear: row.DebutYear.Int64,
 		Kana: row.Kana.String, Romaji: row.Romaji.String, BloodType: row.BloodType.String,
-		Aliases: aliases,
+		Aliases:       aliases,
+		ScrapeProfile: scrape.PersonProfileAvailable(row.Category),
 	})
 }
 

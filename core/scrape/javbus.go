@@ -15,14 +15,15 @@ import (
 
 // javbusPolicy is javbus.com's own pacing (Peach: default 2s host interval;
 // JavBus does not count per exit IP, the age gate is passed by the saved
-// cookie): refusal 15m doubling to 24h, 429 15m (or Retry-After), 4 requests
-// per work.
+// cookie): refusal 15m doubling to 24h, 429 15m (or Retry-After). The budget
+// of 8 covers a work lookup and a performer lookup that may try several
+// alias spellings (name + aliases + search + star page).
 var javbusPolicy = Policy{
 	HostInterval:   2 * time.Second,
 	RefusePause:    15 * time.Minute,
 	RefuseCap:      24 * time.Hour,
 	RateLimitPause: 15 * time.Minute,
-	MaxRequests:    4,
+	MaxRequests:    8,
 }
 
 // JavBus scrapes javbus.com work pages (URL is /<code>). The work page sits
@@ -100,6 +101,7 @@ func (b *JavBus) Fetch(ctx context.Context, cand Candidate) (*Draft, error) {
 	}
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 	if b.Cookie != nil {
 		if ck := strings.TrimSpace(b.Cookie(ctx)); ck != "" {
 			req.Header.Set("Cookie", ck)

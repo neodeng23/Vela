@@ -51,11 +51,54 @@ class _EntityPageState extends State<EntityPage> {
   int? _dismissBusy;
   bool _profileBusy = false;
   bool _catBusy = false;
+  final ScrollController _scrollCtrl = ScrollController();
+  bool _loadingMore = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  // 滑到底自动加载下一页作品
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 600) _loadMoreWorks();
+  }
+
+  Future<void> _loadMoreWorks() async {
+    final w = _works;
+    if (w == null || _loadingMore || w.items.length >= w.total) return;
+    setState(() => _loadingMore = true);
+    try {
+      final next = await widget.api.works(
+        personId: widget.kind == 'person' ? widget.id : null,
+        tagIds: widget.kind == 'tag' ? {widget.id} : const {},
+        page: w.page + 1,
+        limit: 120,
+      );
+      if (!mounted) return;
+      setState(() {
+        _works = WorkPage(
+          items: [...w.items, ...next.items],
+          total: next.total,
+          page: next.page,
+          limit: next.limit,
+        );
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
   }
 
   Future<void> _load() async {
@@ -246,6 +289,7 @@ class _EntityPageState extends State<EntityPage> {
         ? (person?.name ?? '演员')
         : (_tag?.name ?? '标签');
     return ListView(
+      controller: _scrollCtrl,
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
         Padding(

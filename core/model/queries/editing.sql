@@ -169,3 +169,31 @@ INSERT OR IGNORE INTO person_merge_dismissal (person_a, person_b, created_at) VA
 
 -- name: DeletePersonDismissals :exec
 DELETE FROM person_merge_dismissal WHERE person_a = ? OR person_b = ?;
+
+-- name: SearchPersons :many
+SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+FROM person p
+LEFT JOIN work_person wp ON wp.person_id = p.id
+WHERE p.merged_into IS NULL AND (
+  p.name LIKE ?1
+  OR p.normalized_name LIKE ?1
+  OR EXISTS (SELECT 1 FROM person_alias pa WHERE pa.person_id = p.id AND (pa.alias LIKE ?1 OR pa.normalized_alias LIKE ?1))
+)
+GROUP BY p.id
+ORDER BY work_count DESC, p.name
+LIMIT ?2;
+
+-- name: DeleteWorkCast :exec
+DELETE FROM work_person WHERE work_id = ? AND role IN ('actor', 'actress');
+
+-- name: ListDuplicateDismissals :many
+SELECT group_key FROM duplicate_dismissal WHERE kind = ?;
+
+-- name: InsertDuplicateDismissal :exec
+INSERT OR IGNORE INTO duplicate_dismissal (kind, group_key, created_at) VALUES (?, ?, ?);
+
+-- name: DeleteDuplicateDismissal :exec
+DELETE FROM duplicate_dismissal WHERE kind = ? AND group_key = ?;
+
+-- name: DeleteDuplicateDismissalsByKind :exec
+DELETE FROM duplicate_dismissal WHERE kind = ?;

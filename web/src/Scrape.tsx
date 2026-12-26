@@ -268,6 +268,7 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
       if (res.status === 'ok') {
         setMessage(`完成：已应用 ${res.fields?.length ?? 0} 个字段${res.sources?.length ? ' · ' + sourceSummary(res.sources) : ''}`, 'ok')
         onDone()
+        onClose()
       } else {
         const detail = sourceSummary(res.sources) || res.message || ''
         setMessage(`未生效：${res.status}${detail ? ' · ' + detail : ''}`, 'warn')
@@ -320,6 +321,7 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
       setMessage(`已应用 ${res.fields?.length ?? fields.length} 个字段`, 'ok')
       setPreview(null)
       onDone()
+      onClose()
     } catch (e) {
       setMessage('应用失败：' + (e as Error).message, 'err')
     } finally {
@@ -355,7 +357,10 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
               workId={workId}
               kind={kind}
               initialQuery={title}
-              onDone={onDone}
+              onDone={() => {
+                onDone()
+                onClose()
+              }}
             />
           </section>
         ) : null}

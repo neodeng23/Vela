@@ -682,6 +682,37 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		_ = json.Unmarshal([]byte(w.FieldOwners), &owners)
 	}
 	userOwned := func(field string) bool { return owners[field] == "user" }
+	// TMDB id is unique across works. If another work already owns the scraped
+	// TMDB entry: two series works for the same show (e.g. a season folder that
+	// was once parsed as its own series) are folded into the existing series
+	// and the scrape continues on it; any other collision is a clear error
+	// instead of a raw UNIQUE constraint failure.
+	if v, ok := sel.values["tmdb_id"]; ok && !userOwned("tmdb_id") {
+		if tmdb, ok := v.(string); ok && tmdb != "" && tmdb != w.TmdbID.String {
+			other, err := s.Q.GetWorkByTmdbID(ctx, sql.NullString{String: tmdb, Valid: true})
+			switch {
+			case err == nil && other.ID != w.ID:
+				if w.Kind == "series" && other.Kind == "series" {
+					if merr := s.mergeSeriesWork(ctx, w.ID, other.ID); merr != nil {
+						return merr
+					}
+					reloaded, rerr := s.Q.GetWork(ctx, other.ID)
+					if rerr != nil {
+						return rerr
+					}
+					w = reloaded
+					owners = map[string]string{}
+					if w.FieldOwners != "" {
+						_ = json.Unmarshal([]byte(w.FieldOwners), &owners)
+					}
+				} else {
+					return fmt.Errorf("tmdb_id %s 已被作品 #%d 占用，无法重复绑定", tmdb, other.ID)
+				}
+			case err != nil && !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+		}
+	}
 	val := func(field string) (any, bool) {
 		if userOwned(field) {
 			return nil, false
@@ -834,8 +865,8 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		}
 	}
 
-	// persons
-	if v, ok := val("actors"); ok {
+	// persons (user-edited cast is protected from scrape overwrite)
+	if v, ok := val("actors"); ok && !userOwned("persons") {
 		actors := v.([]Actor)
 		if err := s.Q.DeleteWorkPersons(ctx, w.ID); err != nil {
 			return err
@@ -917,6 +948,67 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		}
 	}
 	return nil
+}
+
+// mergeSeriesWork folds the source series work into the target series work of
+// the same show: seasons and episode works move over (a target season with
+// the same number is reused), then the now-empty source series is removed.
+func (s *Service) mergeSeriesWork(ctx context.Context, sourceID, targetID int64) error {
+	if sourceID == targetID {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	type seasonRow struct {
+		id     int64
+		number int64
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, season_number FROM season WHERE series_id = ? ORDER BY season_number`, sourceID)
+	if err != nil {
+		return err
+	}
+	var seasons []seasonRow
+	for rows.Next() {
+		var r seasonRow
+		if err := rows.Scan(&r.id, &r.number); err != nil {
+			rows.Close()
+			return err
+		}
+		seasons = append(seasons, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, sr := range seasons {
+		var dstID int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM season WHERE series_id = ? AND season_number = ?`, targetID, sr.number).Scan(&dstID)
+		if errors.Is(err, sql.ErrNoRows) {
+			res, ierr := tx.ExecContext(ctx, `INSERT INTO season (series_id, season_number, name, overview, air_date, episode_count)
+SELECT ?, season_number, name, overview, air_date, episode_count FROM season WHERE id = ?`, targetID, sr.id)
+			if ierr != nil {
+				return ierr
+			}
+			dstID, _ = res.LastInsertId()
+		} else if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE work SET series_id = ?, season_id = ? WHERE series_id = ? AND season_id = ?`, targetID, dstID, sourceID, sr.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE work SET series_id = ? WHERE series_id = ?`, targetID, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM season WHERE series_id = ?`, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM work WHERE id = ? AND kind = 'series'`, sourceID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // persistSeriesEpisodes fills the local episode works of one season from the

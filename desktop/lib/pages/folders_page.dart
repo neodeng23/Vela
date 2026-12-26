@@ -304,6 +304,7 @@ class _FoldersPageState extends State<FoldersPage> {
               api: widget.api,
               libId: _libId,
               libKind: lib?.kind ?? '',
+              singleLibrary: active.length == 1,
             )
           else ...[
           Container(
@@ -1220,11 +1221,13 @@ class _ContentWorks extends StatefulWidget {
     required this.api,
     required this.libId,
     required this.libKind,
+    this.singleLibrary = false,
   });
 
   final ApiClient api;
   final int libId;
   final String libKind;
+  final bool singleLibrary;
 
   @override
   State<_ContentWorks> createState() => _ContentWorksState();
@@ -1248,6 +1251,8 @@ class _ContentWorksState extends State<_ContentWorks> {
   String _order = 'desc';
   int _seed = Random().nextInt(99999) + 1;
   final Set<int> _tagIds = <int>{};
+  String _category = '';
+  List<LibraryCategory> _categories = const [];
   final List<WorkCard> _items = [];
   List<Tag> _tags = const [];
   int _total = 0;
@@ -1261,21 +1266,44 @@ class _ContentWorksState extends State<_ContentWorks> {
       .where((s) => !(s.$1 == 'climax' && widget.libKind == 'mixed'))
       .toList();
 
+  bool get _showCategories =>
+      widget.libKind == 'mixed' && widget.singleLibrary;
+
   @override
   void initState() {
     super.initState();
     _loadTags();
+    _loadCategories();
     _load(reset: true);
+  }
+
+  Future<void> _loadCategories() async {
+    if (!_showCategories) {
+      if (_categories.isNotEmpty && mounted) setState(() => _categories = const []);
+      return;
+    }
+    try {
+      final list = await widget.api.categories(widget.libId);
+      if (!mounted) return;
+      setState(() => _categories = list);
+    } catch (_) {
+      // 分类取不到不影响影片列表
+    }
   }
 
   @override
   void didUpdateWidget(covariant _ContentWorks oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.libId != widget.libId || oldWidget.libKind != widget.libKind) {
+    if (oldWidget.libId != widget.libId ||
+        oldWidget.libKind != widget.libKind ||
+        oldWidget.singleLibrary != widget.singleLibrary) {
       _tagIds.clear();
+      _category = '';
+      _categories = const [];
       _items.clear();
       _total = 0;
       _loadTags();
+      _loadCategories();
       _load(reset: true);
     }
   }
@@ -1321,6 +1349,7 @@ class _ContentWorksState extends State<_ContentWorks> {
         sort: _sort,
         seed: _sort == 'random' ? _seed : null,
         tagIds: _tagIds,
+        category: _category.isEmpty ? null : _category,
         page: page,
         limit: 120,
         order: _sort == 'random' ? '' : _order,
@@ -1435,6 +1464,30 @@ class _ContentWorksState extends State<_ContentWorks> {
             ),
           ],
         ),
+        if (_showCategories && _categories.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _tagChip('全部', _category.isEmpty, () {
+                if (_category.isEmpty) return;
+                setState(() => _category = '');
+                _load(reset: true);
+              }),
+              for (final c in _categories)
+                _tagChip(
+                  c.workCount > 0 ? '${c.label} ${c.workCount}' : c.label,
+                  _category == c.path,
+                  () {
+                    if (_category == c.path) return;
+                    setState(() => _category = c.path);
+                    _load(reset: true);
+                  },
+                ),
+            ],
+          ),
+        ],
         if (_tags.isNotEmpty) ...[
           const SizedBox(height: 10),
           _CollapsibleTagWrap(

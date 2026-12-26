@@ -360,6 +360,92 @@ func (s *server) streamLocal(w http.ResponseWriter, r *http.Request, lib model.L
 	http.ServeContent(w, r, f.FileName, modTime, file)
 }
 
+// relaySpeedSample records bytes read from 115 for one file so the player can
+// display the live upstream read speed.
+type relaySpeedSample struct {
+	at    time.Time
+	bytes int
+}
+
+func (s *server) noteRelayBytes(fileID int64, n int) {
+	if n <= 0 {
+		return
+	}
+	now := time.Now()
+	s.speedMu.Lock()
+	if s.relaySpeeds == nil {
+		s.relaySpeeds = map[int64][]relaySpeedSample{}
+	}
+	samples := append(s.relaySpeeds[fileID], relaySpeedSample{at: now, bytes: n})
+	cutoff := now.Add(-2 * time.Second)
+	keep := samples[:0]
+	for _, sm := range samples {
+		if sm.at.After(cutoff) {
+			keep = append(keep, sm)
+		}
+	}
+	if len(s.relaySpeeds) > 256 {
+		for id, list := range s.relaySpeeds {
+			if id != fileID && (len(list) == 0 || now.Sub(list[len(list)-1].at) > 30*time.Second) {
+				delete(s.relaySpeeds, id)
+			}
+		}
+	}
+	s.relaySpeeds[fileID] = keep
+	s.speedMu.Unlock()
+}
+
+func (s *server) relaySpeedOf(fileID int64) float64 {
+	now := time.Now()
+	s.speedMu.Lock()
+	defer s.speedMu.Unlock()
+	samples := s.relaySpeeds[fileID]
+	if len(samples) == 0 {
+		return 0
+	}
+	last := samples[len(samples)-1].at
+	if now.Sub(last) > 3*time.Second {
+		return 0
+	}
+	total := 0
+	for _, sm := range samples {
+		if now.Sub(sm.at) <= 2*time.Second {
+			total += sm.bytes
+		}
+	}
+	span := now.Sub(samples[0].at).Seconds()
+	if span < 1 {
+		span = 1
+	}
+	if span > 2 {
+		span = 2
+	}
+	return float64(total) / span
+}
+
+// handleStreamStats reports the live 115 read speed for a media file (0 for
+// local files or when nothing is streaming right now).
+func (s *server) handleStreamStats(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid file id")
+		return
+	}
+	f, err := s.q.GetMediaFile(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "file not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"file_id": id, "is_115": f.Pickcode.Valid && f.Pickcode.String != "",
+		"bytes_per_sec": s.relaySpeedOf(id),
+	})
+}
+
 func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
 	pli := s.playback115()
 	if pli == nil {
@@ -437,6 +523,7 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			s.noteRelayBytes(f.ID, n)
 			if _, err := w.Write(buf[:n]); err != nil {
 				return
 			}

@@ -296,9 +296,16 @@ CREATE TABLE IF NOT EXISTS folder_cover (
   PRIMARY KEY (library_id, folder_path)
 );
 
+CREATE TABLE IF NOT EXISTS duplicate_dismissal (
+  kind       TEXT NOT NULL CHECK (kind IN ('media', 'works')),
+  group_key  TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (kind, group_key)
+);
+
 CREATE TABLE IF NOT EXISTS play_progress (
   work_id               INTEGER PRIMARY KEY REFERENCES work(id) ON DELETE CASCADE,
-  media_file_id         INTEGER REFERENCES media_file(id),
+  media_file_id         INTEGER REFERENCES media_file(id) ON DELETE SET NULL,
   position_sec          INTEGER NOT NULL,
   duration_sec          INTEGER,
   finished              INTEGER NOT NULL DEFAULT 0,

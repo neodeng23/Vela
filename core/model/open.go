@@ -55,6 +55,9 @@ func migrate(db *sql.DB) error {
 	if err := ensureJobTypes(db); err != nil {
 		return err
 	}
+	if err := ensurePlayProgressFileFK(db); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "image", "mid_path", "TEXT"); err != nil {
 		return err
 	}
@@ -96,6 +99,49 @@ func ensureColumn(db *sql.DB, table, column, decl string) error {
 	}
 	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl)
 	return err
+}
+
+// ensurePlayProgressFileFK rebuilds an existing play_progress table whose
+// media_file_id lacks ON DELETE SET NULL, so purging invalid media_file rows
+// keeps the watch progress row instead of failing with a foreign key error.
+func ensurePlayProgressFileFK(db *sql.DB) error {
+	var ddl string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'play_progress'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "ON DELETE SET NULL") {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() { _, _ = db.Exec(`PRAGMA foreign_keys = ON`) }()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	stmts := []string{
+		`CREATE TABLE play_progress_new (
+  work_id               INTEGER PRIMARY KEY REFERENCES work(id) ON DELETE CASCADE,
+  media_file_id         INTEGER REFERENCES media_file(id) ON DELETE SET NULL,
+  position_sec          INTEGER NOT NULL,
+  duration_sec          INTEGER,
+  finished              INTEGER NOT NULL DEFAULT 0,
+  audio_stream_index    INTEGER,
+  subtitle_stream_index INTEGER,
+  updated_at            TEXT NOT NULL
+)`,
+		`INSERT INTO play_progress_new SELECT work_id, media_file_id, position_sec, duration_sec, finished, audio_stream_index, subtitle_stream_index, updated_at FROM play_progress`,
+		`DROP TABLE play_progress`,
+		`ALTER TABLE play_progress_new RENAME TO play_progress`,
+	}
+	for _, st := range stmts {
+		if _, err := tx.Exec(st); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ensureJobTypes rebuilds an existing job table whose CHECK constraint predates

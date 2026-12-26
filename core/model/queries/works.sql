@@ -1,6 +1,9 @@
 -- name: GetWorkByJAVNumber :one
 SELECT * FROM work WHERE jav_number = ?;
 
+-- name: GetWorkByTmdbID :one
+SELECT * FROM work WHERE tmdb_id = ? LIMIT 1;
+
 -- name: FindWorkByKindTitleYear :one
 SELECT * FROM work
 WHERE kind = ? AND title = ? AND COALESCE(year, 0) = ?

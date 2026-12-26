@@ -49,6 +49,15 @@ function persist(next: number[]) {
   }
 }
 
+function pushServer(next: number[]) {
+  void api('/api/ui/library-filter', {
+    method: 'PUT',
+    body: JSON.stringify({ disabled: next }),
+  }).catch(() => {
+    /* server unavailable: localStorage still keeps the state for this origin */
+  })
+}
+
 export function LibraryFilterProvider({ children }: { children: ReactNode }) {
   const libs = useQuery({
     queryKey: ['libraries'],
@@ -56,14 +65,43 @@ export function LibraryFilterProvider({ children }: { children: ReactNode }) {
   })
   const libraries = useMemo(() => libs.data?.items ?? [], [libs.data])
   const [disabled, setDisabled] = useState<number[]>(() => readDisabled())
+  const disabledRef = useRef(disabled)
+  disabledRef.current = disabled
+  const dirtyRef = useRef(false)
   const migratedRef = useRef(false)
   const libKey = libraries.map((l) => l.id).join(',')
+
+  // 服务端保存的侧栏选择（跨刷新/跨 origin/跨设备）；服务端没有记录时把本地值迁上去。
+  useEffect(() => {
+    let cancelled = false
+    api<{ disabled: number[]; configured: boolean }>('/api/ui/library-filter')
+      .then((res) => {
+        if (cancelled) return
+        if (dirtyRef.current) {
+          pushServer(disabledRef.current)
+          return
+        }
+        if (res.configured) {
+          const next = readIntArray(JSON.stringify(res.disabled ?? [])) ?? []
+          persist(next)
+          setDisabled(next)
+        } else {
+          pushServer(disabledRef.current)
+        }
+      })
+      .catch(() => {
+        /* offline: keep localStorage value */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!libs.data) return
     const ids = libraries.map((l) => l.id)
     const valid = new Set(ids)
-    let next = disabled.filter((id) => valid.has(id))
+    let next = disabledRef.current.filter((id) => valid.has(id))
     if (!migratedRef.current) {
       migratedRef.current = true
       try {
@@ -80,19 +118,22 @@ export function LibraryFilterProvider({ children }: { children: ReactNode }) {
         /* ignore storage failures */
       }
     }
-    const changed = next.length !== disabled.length || next.some((id, i) => id !== disabled[i])
+    const changed = next.length !== disabledRef.current.length || next.some((id, i) => id !== disabledRef.current[i])
     if (changed) {
       persist(next)
       setDisabled(next)
+      pushServer(next)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libKey])
 
   const value = useMemo<LibraryFilterValue>(() => {
     const mutate = (fn: (prev: number[]) => number[]) => {
+      dirtyRef.current = true
       setDisabled((prev) => {
         const next = [...new Set(fn(prev))].sort((a, b) => a - b)
         persist(next)
+        pushServer(next)
         return next
       })
     }
@@ -113,10 +154,22 @@ export function LibraryFilterProvider({ children }: { children: ReactNode }) {
       selected,
       filtered,
       selectedParam,
-      selectOnly: (id) => mutate(() => libraries.filter((l) => l.id !== id).map((l) => l.id)),
-      toggle: (id) => mutate((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])),
-      clear: () => mutate(() => []),
-      selectNone: () => mutate(() => libraries.map((l) => l.id)),
+      selectOnly: (id) => {
+        if (libraries.length === 0) return
+        mutate(() => libraries.filter((l) => l.id !== id).map((l) => l.id))
+      },
+      toggle: (id) => {
+        if (libraries.length === 0) return
+        mutate((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+      },
+      clear: () => {
+        if (libraries.length === 0) return
+        mutate(() => [])
+      },
+      selectNone: () => {
+        if (libraries.length === 0) return
+        mutate(() => libraries.map((l) => l.id))
+      },
     }
   }, [libraries, libs.isLoading, disabled])
 

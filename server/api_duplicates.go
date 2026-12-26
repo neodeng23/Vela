@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/neodeng23/Vela/core/model"
 )
@@ -75,13 +77,28 @@ func (s *server) handleListDuplicateMedia(w http.ResponseWriter, r *http.Request
 		return
 	}
 	groups := duplicateGroups(rows)
-	var wasted, files int64
+	dismissed, _ := s.q.ListDuplicateDismissals(r.Context(), "media")
+	skip := map[string]bool{}
+	for _, k := range dismissed {
+		skip[k] = true
+	}
+	visible := make([]duplicateGroupJSON, 0, len(groups))
+	ignored := 0
 	for _, g := range groups {
+		if skip[g.Sha1] {
+			ignored++
+			continue
+		}
+		visible = append(visible, g)
+	}
+	var wasted, files int64
+	for _, g := range visible {
 		wasted += g.WastedBytes
 		files += int64(g.Count)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": groups, "total_groups": len(groups), "total_files": files, "wasted_bytes": wasted,
+		"items": visible, "total_groups": len(visible), "total_files": files,
+		"wasted_bytes": wasted, "ignored_groups": ignored,
 	})
 }
 
@@ -194,6 +211,7 @@ type workDuplicateGroupJSON struct {
 type dupFileEntry struct {
 	file duplicateFileJSON
 	work int64
+	sha1 string
 	keys []string
 }
 
@@ -227,7 +245,7 @@ func (u *dupUnionFind) union(a, b int) {
 func (s *server) listWorkDuplicateGroups(ctx context.Context) ([]workDuplicateGroupJSON, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT mf.id, mf.library_id, l.name, l.source, COALESCE(mf.work_id, 0), COALESCE(w.title, ''), COALESCE(w.kind, ''),
-       COALESCE(w.jav_number, ''), COALESCE(w.tmdb_id, ''), COALESCE(w.imdb_id, ''),
+       COALESCE(w.jav_number, ''), COALESCE(w.tmdb_id, ''), COALESCE(w.imdb_id, ''), COALESCE(mf.sha1, ''),
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        mf.file_name, mf.relative_path, mf.size_bytes, COALESCE(mf.duration_sec, 0),
        COALESCE(mf.width, 0), COALESCE(mf.height, 0), mf.created_at
@@ -245,9 +263,9 @@ ORDER BY mf.work_id, mf.id`)
 		var e dupFileEntry
 		var f duplicateFileJSON
 		var workID, posterID, dur, w, h int64
-		var jav, tmdb, imdb string
+		var jav, tmdb, imdb, sha string
 		if err := rows.Scan(&f.ID, &f.LibraryID, &f.LibraryName, &f.LibrarySource, &workID, &f.WorkTitle, &f.WorkKind,
-			&jav, &tmdb, &imdb, &posterID, &f.FileName, &f.RelativePath, &f.SizeBytes, &dur, &w, &h, &f.CreatedAt); err != nil {
+			&jav, &tmdb, &imdb, &sha, &posterID, &f.FileName, &f.RelativePath, &f.SizeBytes, &dur, &w, &h, &f.CreatedAt); err != nil {
 			return nil, err
 		}
 		f.WorkID = workID
@@ -258,6 +276,7 @@ ORDER BY mf.work_id, mf.id`)
 		f.Height = h
 		e.file = f
 		e.work = workID
+		e.sha1 = sha
 		if workID > 0 {
 			e.keys = append(e.keys, "work:"+itoa64(workID))
 		}
@@ -337,8 +356,11 @@ ORDER BY mf.work_id, mf.id`)
 		g.Kind = g.Files[0].WorkKind
 		g.JavNumber = g.Files[0].JavNumber
 		if sameWork {
-			g.Reason = "same_work"
 			g.Key = "work:" + itoa64(firstWork)
+			g.Reason = classifySameWorkGroup(idxs, entries)
+			if g.Reason == "multi_disc" {
+				g.WastedBytes = 0
+			}
 		} else {
 			g.Reason = "same_film"
 			g.Key = entries[idxs[0]].keys[0]
@@ -363,14 +385,77 @@ func (s *server) handleListWorkDuplicateMedia(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	dismissed, _ := s.q.ListDuplicateDismissals(r.Context(), "works")
+	skip := map[string]bool{}
+	for _, k := range dismissed {
+		skip[k] = true
+	}
+	dups := make([]workDuplicateGroupJSON, 0, len(groups))
+	multi := make([]workDuplicateGroupJSON, 0)
 	var wasted, files int64
+	ignored := 0
 	for _, g := range groups {
+		if skip[g.Key] {
+			ignored++
+			continue
+		}
+		if g.Reason == "multi_disc" {
+			multi = append(multi, g)
+			continue
+		}
+		dups = append(dups, g)
 		wasted += g.WastedBytes
 		files += int64(g.Count)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": groups, "total_groups": len(groups), "total_files": files, "wasted_bytes": wasted,
+		"items": dups, "multi_disc_items": multi,
+		"total_groups": len(dups), "total_files": files, "wasted_bytes": wasted,
+		"multi_disc_groups": len(multi), "ignored_groups": ignored,
 	})
+}
+
+// handleDismissDuplicate records "not duplicates (keep all)" for one group so
+// it stops showing up in the duplicate list; restore clears dismissals.
+func (s *server) handleDismissDuplicate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Kind string `json:"kind"`
+		Key  string `json:"key"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if (req.Kind != "media" && req.Kind != "works") || strings.TrimSpace(req.Key) == "" {
+		writeError(w, http.StatusBadRequest, "kind (media|works) and key are required")
+		return
+	}
+	if err := s.q.InsertDuplicateDismissal(r.Context(), model.InsertDuplicateDismissalParams{
+		Kind: req.Kind, GroupKey: req.Key, CreatedAt: model.Now(),
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *server) handleRestoreDuplicates(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	if kind != "media" && kind != "works" {
+		writeError(w, http.StatusBadRequest, "kind (media|works) is required")
+		return
+	}
+	key := r.URL.Query().Get("key")
+	var err error
+	if key != "" {
+		err = s.q.DeleteDuplicateDismissal(r.Context(), model.DeleteDuplicateDismissalParams{Kind: kind, GroupKey: key})
+	} else {
+		err = s.q.DeleteDuplicateDismissalsByKind(r.Context(), kind)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *server) handleResolveWorkDuplicateMedia(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +484,10 @@ func (s *server) handleResolveWorkDuplicateMedia(w http.ResponseWriter, r *http.
 			}
 		}
 		if found {
+			if g.Reason == "multi_disc" {
+				writeError(w, http.StatusBadRequest, "multi-disc/multi-part files are not duplicates and cannot be deleted here")
+				return
+			}
 			groupFiles = map[int64]bool{}
 			for _, f := range g.Files {
 				groupFiles[f.ID] = true
@@ -417,6 +506,74 @@ func (s *server) handleResolveWorkDuplicateMedia(w http.ResponseWriter, r *http.
 		"ok": failed == 0, "keep_file_id": req.KeepFileID,
 		"deleted": deleted, "failed": failed, "results": results,
 	})
+}
+
+var multiPartNameRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:cd|disc|disk|part|pt)[\s._-]?0*\d+|(?:whole|hd|part|pt|cd|disc|disk)[-_ ]?\d+$|[-_ ]\d{1,2}(?:[-_. ]|$)|\d[a-d]$`)
+
+// looksMultiPartFile reports whether a file name looks like one part/disc of a
+// multi-part video (cd1, part2, -1-, _3, trailing A/B/C after digits).
+func looksMultiPartFile(name string) bool {
+	stem := name
+	if i := strings.LastIndex(stem, "."); i > 0 {
+		stem = stem[:i]
+	}
+	return multiPartNameRe.MatchString(stem)
+}
+
+// classifySameWorkGroup distinguishes a multi-disc/multi-part work (files are
+// different segments of one work) from a same-work duplicate (two copies of
+// the same video under one work): identical content hashes or near-identical
+// duration/size count as duplicates; part-like names or differing durations
+// are multi-disc.
+func classifySameWorkGroup(idxs []int, entries []dupFileEntry) string {
+	for i := 0; i < len(idxs); i++ {
+		for j := i + 1; j < len(idxs); j++ {
+			a, b := entries[idxs[i]], entries[idxs[j]]
+			if a.sha1 != "" && a.sha1 == b.sha1 {
+				return "same_work"
+			}
+		}
+	}
+	for _, i := range idxs {
+		if looksMultiPartFile(entries[i].file.FileName) {
+			return "multi_disc"
+		}
+	}
+	minDur, maxDur, durCount := int64(0), int64(0), 0
+	for _, i := range idxs {
+		d := entries[i].file.DurationSec
+		if d <= 0 {
+			continue
+		}
+		durCount++
+		if minDur == 0 || d < minDur {
+			minDur = d
+		}
+		if d > maxDur {
+			maxDur = d
+		}
+	}
+	if durCount == 0 {
+		// no probe durations to tell parts apart: keep it as a duplicate group
+		// so the user can decide (or dismiss it as "not duplicates").
+		return "same_work"
+	}
+	tolerance := int64(1)
+	if maxDur >= 120 {
+		tolerance = 5
+	}
+	if durCount >= 2 && maxDur-minDur <= tolerance {
+		// all copies have the same runtime: duplicate encodes/copies.
+		return "same_work"
+	}
+	return "multi_disc"
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func itoa64(v int64) string {

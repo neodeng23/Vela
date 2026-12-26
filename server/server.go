@@ -87,6 +87,9 @@ type server struct {
 
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
+
+	speedMu     sync.Mutex
+	relaySpeeds map[int64][]relaySpeedSample
 }
 
 func newServer(q *model.Queries, db *sql.DB) *server {
@@ -138,6 +141,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/works/{id}/scrape/search", s.handleScrapeSearch)
 	mux.HandleFunc("POST /api/works/{id}/scrape/candidate", s.handleScrapeCandidate)
 	mux.HandleFunc("GET /api/persons", s.handleListPersons)
+	mux.HandleFunc("POST /api/persons", s.handleCreatePerson)
 	mux.HandleFunc("POST /api/persons/merge", s.handlePersonMerge)
 	mux.HandleFunc("POST /api/persons/{id}/scrape-profile", s.handlePersonScrapeProfile)
 	mux.HandleFunc("GET /api/persons/{id}", s.handleGetPerson)
@@ -171,6 +175,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("OPTIONS /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
+	mux.HandleFunc("GET /api/files/{id}/stream-stats", s.handleStreamStats)
+	mux.HandleFunc("GET /api/ui/library-filter", s.handleGetUILibraryFilter)
+	mux.HandleFunc("PUT /api/ui/library-filter", s.handlePutUILibraryFilter)
+	mux.HandleFunc("POST /api/duplicates/dismiss", s.handleDismissDuplicate)
+	mux.HandleFunc("DELETE /api/duplicates/dismiss", s.handleRestoreDuplicates)
 	mux.HandleFunc("GET /api/media/invalid", s.handleListInvalidMedia)
 	mux.HandleFunc("POST /api/media/invalid/cleanup", s.handleCleanupInvalidMedia)
 	mux.HandleFunc("GET /api/duplicates/media", s.handleListDuplicateMedia)

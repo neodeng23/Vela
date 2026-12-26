@@ -175,6 +175,7 @@ class ApiClient {
     Set<int> tagIds = const {},
     int? seed,
     String order = '',
+    String? category,
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -191,6 +192,7 @@ class ApiClient {
     if (q != null && q.trim().isNotEmpty) query['q'] = q.trim();
     if (personId != null && personId > 0) query['person_id'] = '$personId';
     if (tagIds.isNotEmpty) query['tag_ids'] = tagIds.join(',');
+    if (category != null && category.isNotEmpty) query['category'] = category;
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -479,6 +481,39 @@ class ApiClient {
     );
   }
 
+  Future<({Person person, bool existing})> createPerson(
+    String name, {
+    String category = '',
+  }) async {
+    final j = await _request(
+      'POST',
+      '/api/persons',
+      body: {'name': name, 'category': category},
+    );
+    final map = asMap(j);
+    return (
+      person: Person.fromJson(asMap(map['person'])),
+      existing: map['existing'] == true,
+    );
+  }
+
+  Future<List<Person>> searchPersons(String q, {int limit = 20}) async {
+    final j = await _request(
+      'GET',
+      '/api/persons',
+      query: {'q': q, 'limit': '$limit'},
+    );
+    return asMapList(asMap(j)['items']).map(Person.fromJson).toList();
+  }
+
+  Future<({bool is115, double bytesPerSec})> streamStats(int fileId) async {
+    final j = asMap(await _request('GET', '/api/files/$fileId/stream-stats'));
+    return (
+      is115: j['is_115'] == true,
+      bytesPerSec: (j['bytes_per_sec'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
   Future<void> patchWork(int id, Map<String, dynamic> body) async {
     await _request('PATCH', '/api/works/$id', body: body);
   }
@@ -665,6 +700,22 @@ class ApiClient {
 
   Future<dynamic> duplicatesWorks() =>
       _request('GET', '/api/duplicates/works');
+
+  Future<void> dismissDuplicate(String kind, String key) async {
+    await _request(
+      'POST',
+      '/api/duplicates/dismiss',
+      body: {'kind': kind, 'key': key},
+    );
+  }
+
+  Future<void> restoreDuplicates(String kind) async {
+    await _request(
+      'DELETE',
+      '/api/duplicates/dismiss',
+      query: {'kind': kind},
+    );
+  }
 
   Future<dynamic> resolveDuplicatesWorks({
     required int keepFileId,

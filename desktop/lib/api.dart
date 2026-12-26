@@ -484,6 +484,26 @@ class ApiClient {
     );
   }
 
+  Future<dynamic> scrapeSearch(int id, String query) async {
+    return _request(
+      'POST',
+      '/api/works/$id/scrape/search',
+      body: {'query': query},
+    );
+  }
+
+  Future<dynamic> scrapeCandidate(
+    int id,
+    String source,
+    String candidateId,
+  ) async {
+    return _request(
+      'POST',
+      '/api/works/$id/scrape/candidate',
+      body: {'source': source, 'id': candidateId},
+    );
+  }
+
   Future<void> patchProjection(int fileId, String projection) async {
     await _request(
       'PATCH',

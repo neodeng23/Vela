@@ -124,6 +124,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/works/batch", s.handleBatchWorks)
 	mux.HandleFunc("POST /api/works/{id}/scrape/preview", s.handleScrapePreview)
 	mux.HandleFunc("POST /api/works/{id}/scrape/apply", s.handleScrapeApply)
+	mux.HandleFunc("POST /api/works/{id}/scrape/search", s.handleScrapeSearch)
+	mux.HandleFunc("POST /api/works/{id}/scrape/candidate", s.handleScrapeCandidate)
 	mux.HandleFunc("GET /api/persons", s.handleListPersons)
 	mux.HandleFunc("POST /api/persons/merge", s.handlePersonMerge)
 	mux.HandleFunc("GET /api/persons/{id}", s.handleGetPerson)

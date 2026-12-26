@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -601,7 +600,7 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 				defer os.Remove(tmp)
 				srcWidth := int(f.Width.Int64)
 				needScale := maxWidth > 0 && srcWidth > maxWidth
-				attempts := transcode.SegmentAttempts(runtime.GOOS, f.VideoCodec.String, needScale)
+				attempts := transcode.HostSegmentAttempts(f.VideoCodec.String, needScale)
 				var lastErr error
 				for _, a := range attempts {
 					if jobCtx.Err() != nil {

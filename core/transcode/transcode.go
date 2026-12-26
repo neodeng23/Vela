@@ -158,7 +158,13 @@ type SegmentAttempt struct {
 	HWOut   bool   // keep decoded frames on the GPU (CUDA output format)
 }
 
-// SegmentAttempts returns the encoder fallback chain for the host OS. Hardware
+// HostSegmentAttempts returns the fallback chain for the OS this binary was
+// built for. Platform selection lives in attempts_<os>.go build-tag files.
+func HostSegmentAttempts(videoCodec string, needScale bool) []SegmentAttempt {
+	return SegmentAttempts(hostGOOS, videoCodec, needScale)
+}
+
+// SegmentAttempts returns the encoder fallback chain for a given OS. Hardware
 // decode is only used for codecs known to decode cleanly on that API (like
 // Peach's CUDA/VideoToolbox lists); everything eventually falls back to libx264.
 // Windows uses NVENC/QSV/AMF like Peach; a Windows host with an NVIDIA GPU

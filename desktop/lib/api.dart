@@ -281,15 +281,6 @@ class ApiClient {
         .toList();
   }
 
-  Future<CategoryResult> category(int libraryId, String path) async {
-    final j = await _request(
-      'GET',
-      '/api/libraries/$libraryId/category',
-      query: {'path': path},
-    );
-    return CategoryResult.fromJson(asMap(j));
-  }
-
   Future<SeriesDetail> series(int id) async {
     final j = await _request('GET', '/api/series/$id');
     return SeriesDetail.fromJson(asMap(j));

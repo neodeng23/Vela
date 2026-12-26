@@ -19,6 +19,7 @@ class FoldersPage extends StatefulWidget {
     this.initialLibraryId = 0,
     this.initialPath = '',
     this.initialWorksMode = true,
+    this.initialCategory = '',
   });
 
   final ApiClient api;
@@ -26,6 +27,7 @@ class FoldersPage extends StatefulWidget {
   final int initialLibraryId;
   final String initialPath;
   final bool initialWorksMode;
+  final String initialCategory;
 
   @override
   State<FoldersPage> createState() => _FoldersPageState();
@@ -93,6 +95,9 @@ class _FoldersPageState extends State<FoldersPage> {
           : await widget.api.libraries();
       if (!mounted) return;
       _libraries = libs;
+      if (widget.initialCategory.isNotEmpty && widget.initialLibraryId > 0) {
+        widget.scope?.selectOnly(widget.initialLibraryId);
+      }
       _applyActiveLibraries();
     } catch (e) {
       if (!mounted) return;
@@ -305,6 +310,7 @@ class _FoldersPageState extends State<FoldersPage> {
               libId: _libId,
               libKind: lib?.kind ?? '',
               singleLibrary: active.length == 1,
+              initialCategory: widget.initialCategory,
             )
           else ...[
           Container(
@@ -1222,12 +1228,14 @@ class _ContentWorks extends StatefulWidget {
     required this.libId,
     required this.libKind,
     this.singleLibrary = false,
+    this.initialCategory = '',
   });
 
   final ApiClient api;
   final int libId;
   final String libKind;
   final bool singleLibrary;
+  final String initialCategory;
 
   @override
   State<_ContentWorks> createState() => _ContentWorksState();
@@ -1267,11 +1275,13 @@ class _ContentWorksState extends State<_ContentWorks> {
       .toList();
 
   bool get _showCategories =>
-      widget.libKind == 'mixed' && widget.singleLibrary;
+      widget.libKind == 'mixed' &&
+      (widget.singleLibrary || widget.initialCategory.isNotEmpty);
 
   @override
   void initState() {
     super.initState();
+    _category = widget.initialCategory;
     _loadTags();
     _loadCategories();
     _load(reset: true);

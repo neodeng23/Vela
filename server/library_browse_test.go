@@ -57,37 +57,6 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 		t.Fatalf("series category = %+v", c)
 	}
 
-	rec = doRequest(h, http.MethodGet, "/api/libraries/"+itoa(libID)+"/category?path="+url.QueryEscape("国剧"), "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("category items status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var catItems struct {
-		Category map[string]any    `json:"category"`
-		Items    []json.RawMessage `json:"items"`
-		Total    int               `json:"total"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &catItems); err != nil {
-		t.Fatalf("category items json: %v", err)
-	}
-	if catItems.Total != 1 || catItems.Category["label"] != "国产电视剧" {
-		t.Fatalf("category items = %+v", catItems)
-	}
-	var seriesCard seriesCardJSON
-	if err := json.Unmarshal(catItems.Items[0], &seriesCard); err != nil || seriesCard.ID != seriesID || seriesCard.Type != "series" {
-		t.Fatalf("series card = %s err=%v", catItems.Items[0], err)
-	}
-
-	rec = doRequest(h, http.MethodGet, "/api/libraries/"+itoa(libID)+"/category?path="+url.QueryEscape("国内电影"), "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("movie category status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &catItems); err != nil {
-		t.Fatalf("movie category json: %v", err)
-	}
-	if catItems.Total != 1 || catItems.Category["kind"] != "movie" {
-		t.Fatalf("movie category items = %+v", catItems)
-	}
-
 	rec = doRequest(h, http.MethodGet, "/api/series/"+itoa(seriesID), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("series status=%d body=%s", rec.Code, rec.Body.String())

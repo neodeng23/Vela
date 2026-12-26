@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, Clapperboard, Film, Library, Play, RefreshCw, Star, Tv } from 'lucide-react'
+import { Activity, Clapperboard, Film, Library, RefreshCw, Star, Tv } from 'lucide-react'
 import { api, fmtDuration, type LibraryCategory, type WorkDetail, type WorkList } from '../api'
 import { ratingScale, ratingSourceLabel } from '../format'
 import { ContinueCard, PosterGrid, PosterGridSkeleton, RowScroller, SectionTitle } from '../components'
@@ -99,8 +99,8 @@ export default function HomePage() {
             {cats.map((c) => (
               <Link
                 key={c.path}
-                to="/category/$libraryId/$categoryPath"
-                params={{ libraryId: String(singleLib.id), categoryPath: c.path }}
+                to="/folders"
+                search={{ library: singleLib.id, category: c.path }}
                 className="group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.06] bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2"
               >
                 {c.poster ? (
@@ -197,17 +197,10 @@ export default function HomePage() {
                   <p className="mt-3 line-clamp-2 max-w-2xl text-sm leading-relaxed text-fg/70">{hero.synopsis}</p>
                 ) : null}
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                  <a
-                    href={`/work/${featured.id}?play=1`}
-                    className="flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    立即播放
-                  </a>
                   <Link
                     to="/work/$workId"
                     params={{ workId: String(featured.id) }}
-                    className="flex h-11 items-center gap-2 rounded-full border border-white/15 bg-white/10 px-5 text-sm font-medium text-fg transition-colors hover:bg-white/15"
+                    className="flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
                   >
                     查看详情
                   </Link>

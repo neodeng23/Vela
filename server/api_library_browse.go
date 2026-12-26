@@ -5,19 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/neodeng23/Vela/core/naming"
-	"github.com/neodeng23/Vela/core/region"
 )
 
 // Library browsing hierarchy:
 //   - /api/libraries/{id}/categories       top-level folder categories (mixed 影视 library)
-//   - /api/libraries/{id}/category?path=   series cards or movie cards inside one category
 //   - /api/series/{id}                     series metadata + seasons/episodes
 //   - /api/libraries/{id}/folders?path=    actual folder tree built from scanned relative paths
 
@@ -226,167 +223,6 @@ GROUP BY folder`, libID)
 		return items[i].Path < items[j].Path
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-type seriesCardJSON struct {
-	ID           int64   `json:"id"`
-	Type         string  `json:"type"` // "series"
-	Kind         string  `json:"kind"`
-	Title        string  `json:"title"`
-	Year         int64   `json:"year,omitempty"`
-	Rating       float64 `json:"rating,omitempty"`
-	RatingSource string  `json:"rating_source,omitempty"`
-	PosterID     int64   `json:"poster_id,omitempty"`
-	Poster       string  `json:"poster,omitempty"`
-	CoverShape   string  `json:"cover_shape,omitempty"`
-	EpisodeCount int64   `json:"episode_count"`
-	SeasonCount  int64   `json:"season_count"`
-}
-
-func (s *server) queryMovieCards(ctx context.Context, libID int64, prefix string) ([]workCardJSON, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.field_owners, w.release_family, w.region, w.duration_sec,
-       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0)
-FROM work w LEFT JOIN play_progress p ON p.work_id = w.id
-WHERE w.kind = 'movie' AND EXISTS (
-  SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id = ?
-    AND substr(mf.relative_path, 1, length(?)) = ?
-)
-ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []workCardJSON{}
-	for rows.Next() {
-		var it workCardJSON
-		var year, dur, pos, pdur, finished, posterID, posterW, posterH sql.NullInt64
-		var rating sql.NullFloat64
-		var jav, fam, reg, owners sql.NullString
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &owners, &fam, &reg, &dur,
-			&posterID, &posterW, &posterH, &pos, &pdur, &finished); err != nil {
-			return nil, err
-		}
-		it.Year = year.Int64
-		it.JavNumber = jav.String
-		it.Rating = rating.Float64
-		it.RatingSource = ratingSourceFromOwners(owners.String)
-		it.ReleaseFamily = fam.String
-		it.Region = reg.String
-		it.RegionLabel = region.Label(reg.String)
-		it.DurationSec = dur.Int64
-		it.CoverShape = coverShapeForImage(posterW.Int64, posterH.Int64, it.Kind)
-		if posterW.Int64 > 0 && posterH.Int64 > 0 {
-			it.PosterAspect = math.Round(float64(posterW.Int64)/float64(posterH.Int64)*1000) / 1000
-		}
-		it.PosterID = posterID.Int64
-		it.Poster = posterURL(it.PosterID)
-		it.PositionSec = pos.Int64
-		it.ProgressDur = pdur.Int64
-		it.Finished = finished.Int64 != 0
-		out = append(out, it)
-	}
-	return out, rows.Err()
-}
-
-func (s *server) querySeriesCards(ctx context.Context, libID int64, prefix string) ([]seriesCardJSON, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT sw.id, sw.title, COALESCE(sw.year, 0), COALESCE(sw.critic_rating, 0), sw.field_owners,
-       COALESCE((SELECT i.id FROM image i WHERE i.work_id = sw.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COUNT(DISTINCT ew.id), COUNT(DISTINCT ew.season_id)
-FROM work ew
-JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 AND mf.library_id = ?
-JOIN work sw ON sw.id = ew.series_id
-WHERE ew.kind = 'episode' AND substr(mf.relative_path, 1, length(?)) = ?
-GROUP BY sw.id
-ORDER BY COALESCE(NULLIF(sw.sort_title, ''), sw.title) COLLATE NOCASE ASC, sw.id ASC`, libID, prefix, prefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []seriesCardJSON{}
-	for rows.Next() {
-		var it seriesCardJSON
-		var owners sql.NullString
-		if err := rows.Scan(&it.ID, &it.Title, &it.Year, &it.Rating, &owners, &it.PosterID, &it.EpisodeCount, &it.SeasonCount); err != nil {
-			return nil, err
-		}
-		it.Type = "series"
-		it.Kind = "series"
-		it.RatingSource = ratingSourceFromOwners(owners.String)
-		it.CoverShape = "portrait"
-		it.Poster = posterURL(it.PosterID)
-		out = append(out, it)
-	}
-	return out, rows.Err()
-}
-
-func (s *server) handleLibraryCategoryItems(w http.ResponseWriter, r *http.Request) {
-	libID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || libID <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid library id")
-		return
-	}
-	path, ok := normalizeFolderPath(r.URL.Query().Get("path"))
-	if !ok || path == "" {
-		writeError(w, http.StatusBadRequest, "invalid category path")
-		return
-	}
-	if _, err := s.q.GetLibrary(r.Context(), libID); errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "library not found")
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// Category paths are top-level folders; reject nested paths.
-	if strings.Contains(path, "/") {
-		writeError(w, http.StatusBadRequest, "category path must be a top-level folder")
-		return
-	}
-	st, err := s.categoryStatsFor(r.Context(), libID, path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if st.videoCount == 0 {
-		writeError(w, http.StatusNotFound, "category not found")
-		return
-	}
-	prefix := path + "/"
-	items := []any{}
-	if st.seriesCount > 0 {
-		cards, err := s.querySeriesCards(r.Context(), libID, prefix)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		for _, c := range cards {
-			items = append(items, c)
-		}
-	}
-	if st.movieCount > 0 {
-		cards, err := s.queryMovieCards(r.Context(), libID, prefix)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		for _, c := range cards {
-			items = append(items, c)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"category": map[string]any{
-			"path": path, "label": categoryLabel(path), "kind": st.kind,
-			"work_count": st.seriesCount + st.movieCount, "video_count": st.videoCount,
-			"episode_count": st.episodeCnt, "series_count": st.seriesCount, "movie_count": st.movieCount,
-		},
-		"items": items,
-		"total": len(items),
-	})
 }
 
 type seriesEpisodeJSON struct {

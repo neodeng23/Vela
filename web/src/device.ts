@@ -20,13 +20,25 @@ export function getDeviceProfile(): DeviceProfile {
     typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0
   const headset = /Pico|OculusBrowser|Quest|VR/i.test(ua)
   const iPadOS = /Macintosh/i.test(ua) && touchPoints > 1
-  const tablet = /iPad/i.test(ua) || iPadOS || (/Android/i.test(ua) && !/Mobile/i.test(ua))
-  const mobile = headset || tablet || /Android|iPhone|iPod|Mobile/i.test(ua)
+  const coarse =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  const screenLong =
+    typeof window !== 'undefined' && window.screen
+      ? Math.max(window.screen.width || 0, window.screen.height || 0)
+      : 0
+  // Android Chrome/小米平板 can request the desktop site by default: the UA
+  // then looks like desktop Linux, so also treat a large coarse-pointer touch
+  // screen as a tablet and apply the 1080p/10Mbps caps.
+  const touchTablet = coarse && touchPoints > 0 && screenLong >= 768
+  const tablet = /iPad/i.test(ua) || iPadOS || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || touchTablet
+  const mobile = headset || tablet || /Android|iPhone|iPod|Mobile/i.test(ua) || (coarse && touchPoints > 0)
   cached = {
     mobile,
     tablet,
     headset,
-    touch: touchPoints > 0 || mobile,
+    touch: touchPoints > 0 || coarse || mobile,
     maxBitrate: headset ? 8_000_000 : mobile ? 10_000_000 : 0,
     maxWidth: headset || mobile ? 1920 : 0,
     posterWidth: headset ? 200 : 300,

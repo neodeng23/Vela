@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, ChevronRight, Clapperboard, Library, Play, Star } from 'lucide-react'
+import { Activity, Clapperboard, Library, Play, Star } from 'lucide-react'
 import { api, fmtDuration, type Library as LibraryType, type WorkDetail, type WorkList } from '../api'
 import { ContinueCard, PosterGrid, PosterGridSkeleton, RowScroller, SectionTitle } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
@@ -157,67 +157,6 @@ export default function HomePage() {
           </RowScroller>
         </section>
       ) : null}
-
-      <section>
-        <SectionTitle
-          hint={filtered ? `已显示 ${selected.length} / ${libraries.length} 个媒体库` : undefined}
-          action={
-            <Link to="/admin" className="flex items-center gap-0.5 text-xs text-muted hover:text-fg">
-              管理媒体库 <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          }
-        >
-          媒体库
-        </SectionTitle>
-        {libsLoading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="h-28 animate-pulse rounded-xl bg-surface" />
-            ))}
-          </div>
-        ) : libraries.length ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            {libraries.map((lib) => {
-              const p = lib.video_count > 0 ? Math.round((lib.matched_count / lib.video_count) * 100) : 0
-              return (
-                <Link
-                  key={lib.id}
-                  to="/library/$libraryId"
-                  params={{ libraryId: String(lib.id) }}
-                  className={`group rounded-xl border bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2 ${filtered && selected.includes(lib.id) ? 'border-accent/50' : 'border-white/[0.06]'}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-[15px] font-semibold">{lib.name}</div>
-                      <div className="mt-0.5 truncate text-[11px] text-dim">
-                        {lib.source} · {lib.kind}
-                        {lib.root_path ? ` · ${lib.root_path}` : ''}
-                      </div>
-                    </div>
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/[0.05] text-muted">
-                      <Library className="h-3.5 w-3.5" />
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-baseline gap-1.5 text-sm">
-                    <span className="font-semibold">{fmtCount(lib.video_count)}</span>
-                    <span className="text-xs text-muted">视频</span>
-                    <span className="ml-auto text-xs text-muted">{p}% 匹配</span>
-                  </div>
-                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
-                    <div className="h-full rounded-full bg-accent" style={{ width: `${p}%` }} />
-                  </div>
-                  <div className="mt-1.5 flex justify-between text-[11px] text-dim">
-                    <span>{fmtCount(lib.matched_count)} 匹配</span>
-                    <span>{fmtCount(lib.unmatched_count)} 未匹配</span>
-                  </div>
-                </Link>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-white/10 p-6 text-sm text-muted">还没有媒体库，去管理区创建第一个。</div>
-        )}
-      </section>
 
       <section>
         <SectionTitle hint={recent.data ? `共 ${fmtCount(recent.data.total)} 部` : undefined}>最近添加</SectionTitle>

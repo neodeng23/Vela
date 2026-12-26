@@ -227,13 +227,13 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 		if attempt.HWOut {
 			// Frames stay in CUDA memory: convert 10-bit to 8-bit NV12 in the GPU.
 			args = append(args, "-vf", "scale_cuda=format=nv12", "-c:v", "h264_nvenc",
-				"-preset", "p1", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0")
+				"-preset", "p1", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high")
 		} else {
 			if scaleFilter != "" {
 				args = append(args, "-vf", scaleFilter)
 			}
 			args = append(args, "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "hq",
-				"-rc", "vbr", "-cq", "21", "-b:v", "0", "-pix_fmt", "yuv420p")
+				"-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high", "-pix_fmt", "yuv420p")
 		}
 		if maxBitrate > 0 {
 			args = append(args, "-maxrate", strconv.FormatInt(maxBitrate, 10),
@@ -245,7 +245,7 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 		} else {
 			scaleFilter = "format=nv12"
 		}
-		args = append(args, "-vf", scaleFilter, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-pix_fmt", "nv12")
+		args = append(args, "-vf", scaleFilter, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-profile:v", "high", "-pix_fmt", "nv12")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 		}
@@ -255,7 +255,7 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 		} else {
 			scaleFilter = "format=nv12"
 		}
-		args = append(args, "-vf", scaleFilter, "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-pix_fmt", "nv12")
+		args = append(args, "-vf", scaleFilter, "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-profile:v", "high", "-pix_fmt", "nv12")
 		if maxBitrate > 0 {
 			args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 		}

@@ -246,6 +246,10 @@ func newSourceHTTPClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+// NormalizeName exposes normalizeName for callers outside the scrape package
+// (e.g. manual alias editing in the server).
+func NormalizeName(s string) string { return normalizeName(s) }
+
 // normalizeName folds a person or tag name to its lookup key:
 // NFKC + lowercase + all whitespace removed.
 func normalizeName(s string) string {

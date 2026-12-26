@@ -318,7 +318,7 @@ export function fmtDuration(sec?: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
-export type Person = { id: number; name: string; kind?: string; category?: string; image_id?: number; work_count?: number; birthday?: string; height_cm?: number; bust_cm?: number; waist_cm?: number; hips_cm?: number; cup?: string; birthplace?: string; debut_year?: number; kana?: string; romaji?: string; blood_type?: string }
+export type Person = { id: number; name: string; kind?: string; category?: string; image_id?: number; work_count?: number; birthday?: string; height_cm?: number; bust_cm?: number; waist_cm?: number; hips_cm?: number; cup?: string; birthplace?: string; debut_year?: number; kana?: string; romaji?: string; blood_type?: string; aliases?: string[] }
 export type Tag = { id: number; name: string; work_count?: number }
 
 export type AudioTrack = {

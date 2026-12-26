@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import type { ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { api, type MergeCandidate, type Person, type Tag, type WorkList } from '../api'
 import { AvatarPicker } from '../AvatarPicker'
 import { PosterGrid } from '../components'
+import { Modal } from '../Modal'
 
 const REASON_LABELS: Record<string, string> = {
   gfriends_alias: 'Gfriends 别名库命中',
@@ -27,6 +29,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const [msg, setMsg] = useState('')
   const [mergeBusy, setMergeBusy] = useState<number | null>(null)
   const [catBusy, setCatBusy] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
 
   const meta = useQuery({
     queryKey: [kind, id],
@@ -120,6 +123,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         {facts.length ? <div className="w-full text-xs text-muted">{facts.join(' · ')}</div> : null}
         {person ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setEditOpen(true)} className="h-8 rounded-full border border-white/10 px-3 text-xs text-muted hover:text-fg">编辑资料</button>
             <AvatarPicker
               person={person}
               onPicked={() => {
@@ -177,6 +181,18 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
 
       {works.isLoading ? <div className="py-8 text-sm text-muted">加载中…</div> : null}
       {works.data ? <PosterGrid works={works.data.items} /> : null}
+      {person && editOpen ? (
+        <PersonEditModal
+          person={person}
+          onClose={() => setEditOpen(false)}
+          onSaved={() => {
+            setEditOpen(false)
+            setMsg('已保存演员资料')
+            qc.invalidateQueries({ queryKey: [kind, id] })
+            qc.invalidateQueries({ queryKey: ['persons'] })
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -187,4 +203,79 @@ export function PersonPage() {
 
 export function TagPage() {
   return <EntityPage kind="tag" />
+}
+
+
+function PersonEditModal({ person, onClose, onSaved }: { person: Person; onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState({
+    kana: person.kana ?? '',
+    romaji: person.romaji ?? '',
+    birthday: person.birthday ?? '',
+    height_cm: person.height_cm ? String(person.height_cm) : '',
+    bust_cm: person.bust_cm ? String(person.bust_cm) : '',
+    waist_cm: person.waist_cm ? String(person.waist_cm) : '',
+    hips_cm: person.hips_cm ? String(person.hips_cm) : '',
+    cup: person.cup ?? '',
+    birthplace: person.birthplace ?? '',
+    blood_type: person.blood_type ?? '',
+    debut_year: person.debut_year ? String(person.debut_year) : '',
+  })
+  const [aliases, setAliases] = useState((person.aliases ?? []).join('\n'))
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const set = (k: keyof typeof form) => (e: ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const save = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const num = (s: string) => {
+        const n = Number(s)
+        return Number.isFinite(n) && n > 0 ? Math.round(n) : 0
+      }
+      await api(`/api/persons/${person.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...form,
+          height_cm: num(form.height_cm), bust_cm: num(form.bust_cm), waist_cm: num(form.waist_cm),
+          hips_cm: num(form.hips_cm), debut_year: num(form.debut_year),
+          aliases: aliases.split('\n').map((s) => s.trim()).filter(Boolean),
+        }),
+      })
+      onSaved()
+    } catch (e) {
+      setErr('保存失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = (label: string, key: keyof typeof form, placeholder = '') => (
+    <label className="block text-xs text-muted">{label}
+      <input value={form[key]} onChange={set(key)} placeholder={placeholder} className="mt-1 h-8 w-full rounded-lg border border-white/10 bg-bg px-2 text-sm text-fg outline-none focus:border-white/25" />
+    </label>
+  )
+  return (
+    <Modal open title={`编辑演员资料 · ${person.name}`} onClose={onClose} widthClass="max-w-2xl">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {field('假名', 'kana')}
+        {field('罗马字', 'romaji')}
+        {field('生日 (YYYY-MM-DD)', 'birthday', '1991-06-29')}
+        {field('身高 cm', 'height_cm')}
+        {field('胸围 cm', 'bust_cm')}
+        {field('腰围 cm', 'waist_cm')}
+        {field('臀围 cm', 'hips_cm')}
+        {field('罩杯', 'cup')}
+        {field('出生地', 'birthplace')}
+        {field('血型', 'blood_type')}
+        {field('出道年', 'debut_year')}
+      </div>
+      <label className="mt-3 block text-xs text-muted">别名（一行一个）
+        <textarea value={aliases} onChange={(e) => setAliases(e.target.value)} rows={4} className="mt-1 w-full rounded-lg border border-white/10 bg-bg px-2 py-1.5 text-sm text-fg outline-none focus:border-white/25" />
+      </label>
+      {err ? <div className="mt-2 text-xs text-red-400">{err}</div> : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="h-9 rounded-lg border border-white/10 px-3 text-sm text-muted hover:text-fg">取消</button>
+        <button type="button" onClick={save} disabled={busy} className="h-9 rounded-lg bg-accent px-4 text-sm font-medium text-bg disabled:opacity-50">{busy ? '保存中…' : '保存'}</button>
+      </div>
+    </Modal>
+  )
 }

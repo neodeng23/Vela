@@ -1,0 +1,609 @@
+part of '../admin_page.dart';
+
+// ─────────────────────────── Libraries ───────────────────────────
+
+class _LibrariesTab extends StatefulWidget {
+  const _LibrariesTab({required this.api});
+  final ApiClient api;
+
+  @override
+  State<_LibrariesTab> createState() => _LibrariesTabState();
+}
+
+class _LibrariesTabState extends State<_LibrariesTab> {
+  List<Library> _libs = const [];
+  Set<int> _scanning = {};
+  bool _loading = true;
+  String? _err;
+  bool _showCreate = false;
+  String _msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final libs = await widget.api.libraries();
+      final jobsRes = await widget.api.jobs(limit: 50);
+      final jobs = asMapList(jobsRes is Map ? jobsRes['items'] : jobsRes);
+      if (!mounted) return;
+      setState(() {
+        _libs = libs;
+        _scanning = {
+          for (final j in jobs)
+            if (asStr(j['type']) == 'scan' &&
+                asStr(j['status']) == 'running' &&
+                asInt(j['library_id']) > 0)
+              asInt(j['library_id']),
+        };
+        _loading = false;
+        _err = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _scan(Library l) async {
+    try {
+      final jobId = await widget.api.scanLibrary(l.id);
+      if (!mounted) return;
+      setState(() {
+        _msg = '已启动「${l.name}」扫描任务 #$jobId（进度看任务中心）';
+        _scanning = {..._scanning, l.id};
+      });
+      _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '扫描失败：${friendlyError(e)}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '媒体库',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    '管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录。',
+                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () => setState(() => _showCreate = !_showCreate),
+              icon: Icon(_showCreate ? Icons.close : Icons.add, size: 16),
+              label: Text(_showCreate ? '取消新增' : '新增媒体库'),
+            ),
+          ],
+        ),
+        if (_msg.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _msg,
+              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+            ),
+          ),
+        if (_showCreate)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _CreateLibraryForm(
+              api: widget.api,
+              onCreated: (msg) {
+                setState(() {
+                  _msg = msg;
+                  _showCreate = false;
+                });
+                _load();
+              },
+            ),
+          ),
+        const SizedBox(height: 12),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_err != null)
+          ErrorRetry(message: _err!, onRetry: _load)
+        else if (_libs.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Text(
+                '还没有媒体库，点右上角「新增媒体库」。',
+                style: TextStyle(color: VelaColors.muted),
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 960 ? 2 : 1;
+              const spacing = 12.0;
+              final width =
+                  (constraints.maxWidth - spacing * (cols - 1)) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final l in _libs)
+                    SizedBox(
+                      width: width,
+                      child: _LibraryCard(
+                        api: widget.api,
+                        library: l,
+                        scanning: _scanning.contains(l.id),
+                        onScan: () => _scan(l),
+                        onChanged: _load,
+                        onMsg: (m) => setState(() => _msg = m),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+class _CreateLibraryForm extends StatefulWidget {
+  const _CreateLibraryForm({required this.api, required this.onCreated});
+  final ApiClient api;
+  final ValueChanged<String> onCreated;
+
+  @override
+  State<_CreateLibraryForm> createState() => _CreateLibraryFormState();
+}
+
+class _CreateLibraryFormState extends State<_CreateLibraryForm> {
+  final _name = TextEditingController();
+  final _rootCid = TextEditingController();
+  final _rootPath = TextEditingController();
+  final _interval = TextEditingController(text: '0');
+  String _kind = 'jav';
+  String _source = '115';
+  bool _busy = false;
+  String _err = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _rootCid.dispose();
+    _rootPath.dispose();
+    _interval.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _err = '填库名称');
+      return;
+    }
+    if (_source == '115' && _rootCid.text.trim().isEmpty) {
+      setState(() => _err = '115 库需要 root_cid');
+      return;
+    }
+    if (_source == 'local' && _rootPath.text.trim().isEmpty) {
+      setState(() => _err = '本地库需要 root_path（服务器上的绝对路径）');
+      return;
+    }
+    final minutes = int.tryParse(_interval.text.trim());
+    if (minutes == null || minutes < 0) {
+      setState(() => _err = '定时扫描间隔必须是非负整数（0 = 关闭）');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _err = '';
+    });
+    try {
+      final body = <String, dynamic>{
+        'name': name,
+        'kind': _kind,
+        'source': _source,
+        'scan_settings': {'scan_interval_minutes': minutes},
+        if (_source == '115')
+          'root_cid': _rootCid.text.trim()
+        else
+          'root_path': _rootPath.text.trim(),
+      };
+      final created = await widget.api.createLibrary(body);
+      widget.onCreated('已创建媒体库「${created.name}」#${created.id}；可点「扫描」开始入库');
+    } catch (e) {
+      if (mounted) setState(() => _err = '创建失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '新增媒体库',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  controller: _name,
+                  decoration: const InputDecoration(
+                    labelText: '名称',
+                    hintText: '例如 J 或 P/new',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 200,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _kind,
+                  decoration: const InputDecoration(labelText: '类型', isDense: true),
+                  dropdownColor: VelaColors.surface2,
+                  items: const [
+                    DropdownMenuItem(value: 'jav', child: Text('JAV 有码（jav）')),
+                    DropdownMenuItem(
+                      value: 'jav_western',
+                      child: Text('JAV 欧美（jav_western）'),
+                    ),
+                    DropdownMenuItem(value: 'jav_fc2', child: Text('FC2（jav_fc2）')),
+                    DropdownMenuItem(value: 'mixed', child: Text('混合（mixed）')),
+                    DropdownMenuItem(value: 'movie', child: Text('电影（movie）')),
+                    DropdownMenuItem(value: 'series', child: Text('剧集（series）')),
+                  ],
+                  onChanged: (v) => setState(() => _kind = v ?? 'jav'),
+                ),
+              ),
+              SizedBox(
+                width: 200,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _source,
+                  decoration: const InputDecoration(labelText: '来源', isDense: true),
+                  dropdownColor: VelaColors.surface2,
+                  items: const [
+                    DropdownMenuItem(value: '115', child: Text('115 网盘')),
+                    DropdownMenuItem(
+                      value: 'local',
+                      child: Text('本地目录（含 NAS/PVR 挂载）'),
+                    ),
+                  ],
+                  onChanged: (v) => setState(() => _source = v ?? '115'),
+                ),
+              ),
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: _interval,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '定时扫描（分钟，0=关）',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 380,
+                child: TextField(
+                  controller: _source == '115' ? _rootCid : _rootPath,
+                  decoration: InputDecoration(
+                    labelText: _source == '115'
+                        ? '115 根目录 CID'
+                        : '本地根目录（服务器路径）',
+                    hintText: _source == '115'
+                        ? '例如 3368614887171294840'
+                        : '/Volumes/Media/PVR 或 D:\\Media\\Movies',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: _busy ? null : _submit,
+                icon: const Icon(Icons.add, size: 16),
+                label: Text(_busy ? '创建中…' : '创建'),
+              ),
+            ],
+          ),
+          if (_err.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _err,
+                style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryCard extends StatefulWidget {
+  const _LibraryCard({
+    required this.api,
+    required this.library,
+    required this.scanning,
+    required this.onScan,
+    required this.onChanged,
+    required this.onMsg,
+  });
+  final ApiClient api;
+  final Library library;
+  final bool scanning;
+  final VoidCallback onScan;
+  final VoidCallback onChanged;
+  final ValueChanged<String> onMsg;
+
+  @override
+  State<_LibraryCard> createState() => _LibraryCardState();
+}
+
+class _LibraryCardState extends State<_LibraryCard> {
+  late final TextEditingController _interval;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _interval = TextEditingController(
+      text: '${widget.library.scanIntervalMinutes}',
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _LibraryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.library.scanIntervalMinutes !=
+        widget.library.scanIntervalMinutes) {
+      _interval.text = '${widget.library.scanIntervalMinutes}';
+    }
+  }
+
+  @override
+  void dispose() {
+    _interval.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final n = int.tryParse(_interval.text.trim());
+    if (n == null || n < 0) {
+      widget.onMsg('定时扫描间隔必须是非负整数（分钟）');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.api.patchLibrary(widget.library.id, {
+        'scan_settings': {'scan_interval_minutes': n},
+      });
+      widget.onMsg('已保存「${widget.library.name}」的扫描设置');
+      widget.onChanged();
+    } catch (e) {
+      widget.onMsg('保存失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.library;
+    final pct = l.videoCount > 0
+        ? (l.matchedCount * 100 / l.videoCount).round()
+        : 0;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.video_library_outlined,
+                size: 20,
+                color: VelaColors.muted,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 3,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          l.name,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '#${l.id}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: VelaColors.dim,
+                          ),
+                        ),
+                        VelaTag(l.source),
+                        VelaTag(l.kind),
+                      ],
+                    ),
+                    Text(
+                      l.rootPath.isNotEmpty
+                          ? l.rootPath
+                          : (l.rootCid.isNotEmpty
+                                ? 'cid ${l.rootCid}'
+                                : '—'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: VelaColors.dim,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        LibraryPage(api: widget.api, library: l),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('打开'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              color: VelaColors.bg.withValues(alpha: 0.6),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                _stat('${fmtCount(l.videoCount)}', '视频'),
+                _stat('${fmtCount(l.matchedCount)}', '已匹配'),
+                _stat(
+                  '${fmtCount(l.unmatchedCount)}',
+                  '未匹配',
+                  color: l.unmatchedCount > 0 ? Colors.amber.shade300 : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: LinearProgressIndicator(
+                  value: pct / 100,
+                  minHeight: 4,
+                  backgroundColor: VelaColors.surface2,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$pct%',
+                style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text(
+                '定时',
+                style: TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 60,
+                child: TextField(
+                  controller: _interval,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(isDense: true),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Text(
+                '分钟',
+                style: TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _saving ? null : _save,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(_saving ? '保存中…' : '保存'),
+              ),
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: widget.scanning ? null : widget.onScan,
+                icon: const Icon(Icons.radar, size: 15),
+                label: Text(widget.scanning ? '扫描中…' : '扫描'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String value, String label, {Color? color}) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: color ?? VelaColors.fg,
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 10, color: VelaColors.dim),
+          ),
+        ],
+      ),
+    );
+  }
+}

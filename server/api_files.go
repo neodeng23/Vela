@@ -351,7 +351,9 @@ func (s *server) handleFileMove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handle115Browse lists directories under a 115 cid (move / mkdir picker).
+// handle115Browse lists every subdirectory under a 115 cid (move / mkdir
+// picker). 115 pages its listing, so one call silently cuts large folders
+// (e.g. J has ~300 performer folders) — page through until the total is read.
 func (s *server) handle115Browse(w http.ResponseWriter, r *http.Request) {
 	cli := s.files115()
 	if cli == nil {
@@ -362,10 +364,19 @@ func (s *server) handle115Browse(w http.ResponseWriter, r *http.Request) {
 	if cid == "" {
 		cid = "0"
 	}
-	entries, _, err := cli.ListDir(r.Context(), cid, 0, 200)
-	if err != nil {
-		writeFileOpError(w, err)
-		return
+	var entries []c115.Entry
+	offset := 0
+	for {
+		page, total, err := cli.ListDir(r.Context(), cid, offset, 1150)
+		if err != nil {
+			writeFileOpError(w, err)
+			return
+		}
+		entries = append(entries, page...)
+		offset += len(page)
+		if len(page) == 0 || offset >= total {
+			break
+		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return naming.CompareFolderNames(entries[i].Name, entries[j].Name) < 0 })
 	dirs := []map[string]any{}

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -11,13 +10,6 @@ import '../player_prefs.dart';
 import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
-
-void _plog(String msg) {
-  try {
-    final f = File('${File(Platform.resolvedExecutable).parent.path}/vela-data/player_debug.log');
-    f.writeAsStringSync('${DateTime.now().toIso8601String()} $msg\n', mode: FileMode.append, flush: true);
-  } catch (_) {}
-}
 
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
 /// playback; resume prompt, server tracks (subtitle/audio) and PGS hints mirror
@@ -93,7 +85,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
           _resumePromptPos != null &&
           !_programmaticSeek) {
         if ((sec - _lastPositionSec).abs() > 5) {
-          _plog('pos jump $sec from $_lastPositionSec -> dismiss prompt');
           _resolveResumePrompt(seekToSaved: false);
         }
       }
@@ -292,9 +283,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
       });
       final wasOpened = _opened;
       _opened = true;
-      _plog('open start url=${plan.protocol} wasOpened=$wasOpened');
       await _player.open(Media(url), play: true);
-      _plog('open done');
       if (resumeAt != null && resumeAt.inSeconds > 2) {
         _programmaticSeek = true;
         await _player.seek(resumeAt);
@@ -319,19 +308,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   void _maybeShowResumePrompt(int durationSec) {
-    _plog('maybe prompt shown=$_promptShown disposed=$_disposed duration=$durationSec pr=${widget.detail?.progress?.positionSec}/${widget.detail?.progress?.durationSec}/${widget.detail?.progress?.finished}');
     if (_promptShown || _disposed) return;
     final pr = widget.detail?.progress;
     if (pr == null || pr.finished) return;
     final dur = pr.durationSec > 0 ? pr.durationSec : durationSec;
     final pos = resolvePlaybackResumePosition(pr.positionSec, dur);
-    _plog('maybe prompt pos=$pos');
     if (pos == null) return;
     _promptShown = true;
     _resumeResolved = false;
     _resumeTimer?.cancel();
     _resumeTimer = Timer(const Duration(milliseconds: 600), () {
-      _plog('prompt timer fire mounted=$mounted disposed=$_disposed pos=$pos');
       if (!mounted || _disposed) return;
       setState(() => _resumePromptPos = pos);
       _promptTimer?.cancel();
@@ -343,7 +329,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   Future<void> _resolveResumePrompt({required bool seekToSaved}) async {
-    _plog('resolve prompt seekToSaved=$seekToSaved resolved=$_resumeResolved pos=$_resumePromptPos');
     if (_resumeResolved && _resumePromptPos == null) return;
     _promptTimer?.cancel();
     _resumeResolved = true;

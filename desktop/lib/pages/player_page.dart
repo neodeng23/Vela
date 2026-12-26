@@ -11,6 +11,13 @@ import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
+class _SubtitleCue {
+  _SubtitleCue(this.start, this.end, this.text);
+  final double start;
+  final double end;
+  final String text;
+}
+
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
 /// playback; resume prompt, server tracks (subtitle/audio) and PGS hints mirror
 /// the web player.
@@ -58,6 +65,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
   int? _resumePromptPos;
   int _audioOrdinal = 0;
   String _subKey = 'off';
+  String _planProtocol = '';
+  SubtitleTrackInfo? _chunkSub;
+  final Map<int, List<_SubtitleCue>> _chunkCache = {};
+  final Set<int> _chunkLoading = {};
+  int _chunkIdx = -1;
+  String _activeCue = '';
   String _status = '正在准备播放…';
   String? _error;
   int _lastPositionSec = 0;
@@ -89,6 +102,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         }
       }
       _lastPositionSec = sec;
+      _onSubtitlePosition(sec);
     });
     _durationSub = _player.stream.duration.listen((d) {
       if (d.inSeconds > 0) _maybeShowResumePrompt(d.inSeconds);
@@ -191,26 +205,45 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   List<SubtitleTrackInfo> get _usableSubtitles =>
       (_serverTracks?.subtitles ?? const [])
-          .where((s) => s.convertible && s.url.isNotEmpty && !s.chunked)
+          .where(
+            (s) =>
+                s.convertible &&
+                s.url.isNotEmpty &&
+                (!s.chunked || _planProtocol != 'range'),
+          )
           .toList();
 
   List<SubtitleTrackInfo> get _unsupportedSubtitles =>
       (_serverTracks?.subtitles ?? const [])
-          .where((s) => !s.convertible || s.chunked)
+          .where((s) => !s.convertible)
           .toList();
 
   Future<void> _applySubtitle() async {
     if (_disposed) return;
     if (_subKey == 'off') {
+      _clearChunkedSubtitle();
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
     final found = _usableSubtitles.where((s) => s.key == _subKey).toList();
     if (found.isEmpty) {
+      _clearChunkedSubtitle();
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
     final s = found.first;
+    if (s.chunked) {
+      _chunkSub = s;
+      _chunkCache.clear();
+      _chunkLoading.clear();
+      _chunkIdx = -1;
+      _activeCue = '';
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+      _ensureChunk(_lastPositionSec ~/ 60);
+      _updateActiveCue(_lastPositionSec);
+      return;
+    }
+    _clearChunkedSubtitle();
     await _player.setSubtitleTrack(
       SubtitleTrack.uri(
         widget.api.resolveUrl(s.url),
@@ -218,6 +251,82 @@ class _PlayerPanelState extends State<PlayerPanel> {
         language: s.language,
       ),
     );
+  }
+
+  void _clearChunkedSubtitle() {
+    if (_chunkSub != null || _activeCue.isNotEmpty) {
+      _chunkSub = null;
+      _chunkCache.clear();
+      _chunkLoading.clear();
+      _chunkIdx = -1;
+      _activeCue = '';
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _onSubtitlePosition(int sec) {
+    final sub = _chunkSub;
+    if (sub == null) return;
+    final idx = sec ~/ 60;
+    if (idx != _chunkIdx) {
+      _chunkIdx = idx;
+      _ensureChunk(idx);
+    }
+    if (sec - idx * 60 >= 35) _ensureChunk(idx + 1);
+    _updateActiveCue(sec);
+  }
+
+  void _ensureChunk(int idx) {
+    final sub = _chunkSub;
+    if (_disposed || sub == null || idx < 0) return;
+    if (_chunkCache.containsKey(idx) || _chunkLoading.contains(idx)) return;
+    _chunkLoading.add(idx);
+    unawaited(_fetchChunk(sub, idx));
+  }
+
+  Future<void> _fetchChunk(SubtitleTrackInfo sub, int idx) async {
+    try {
+      final res = await widget.api.get(
+        sub.url,
+        query: {'start': '${idx * 60}'},
+      );
+      if (_disposed || _chunkSub?.key != sub.key) return;
+      final cues = asMapList(asMap(res)['cues'])
+          .map(
+            (j) => _SubtitleCue(
+              asDouble(j['start']),
+              asDouble(j['end']),
+              asStr(j['text']),
+            ),
+          )
+          .toList();
+      _chunkCache[idx] = cues;
+      _updateActiveCue(_lastPositionSec);
+    } catch (_) {
+      // Subtitle chunk extraction is best-effort; playback continues.
+    } finally {
+      _chunkLoading.remove(idx);
+    }
+  }
+
+  void _updateActiveCue(int sec) {
+    if (_disposed || _chunkSub == null) return;
+    final t = sec.toDouble();
+    var text = '';
+    for (final idx in [sec ~/ 60, (sec ~/ 60) + 1]) {
+      final cues = _chunkCache[idx];
+      if (cues == null) continue;
+      for (final c in cues) {
+        if (t >= c.start && t < c.end) {
+          text = c.text;
+          break;
+        }
+      }
+      if (text.isNotEmpty) break;
+    }
+    if (text != _activeCue && mounted) {
+      setState(() => _activeCue = text);
+    }
   }
 
   Future<void> _selectSubtitle(String key) async {
@@ -276,6 +385,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         throw ApiException(0, '服务端没有返回播放地址');
       }
       final url = widget.api.resolveUrl(plan.src);
+      _planProtocol = plan.protocol;
       setState(() {
         _status = plan.reason.isEmpty
             ? 'level ${plan.level} · ${plan.protocol}'
@@ -573,6 +683,35 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     style: subtitleStyle,
                   ),
                 ),
+                if (_chunkSub != null && _activeCue.isNotEmpty)
+                  Positioned(
+                    left: 24,
+                    right: 24,
+                    bottom: 28,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _parseColor(PlayerPrefs.subtitleBackground),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            _activeCue,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: PlayerPrefs.subtitleSize.toDouble(),
+                              color: _parseColor(PlayerPrefs.subtitleColor),
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_resumePromptPos != null)
                   Positioned(
                     left: 12,

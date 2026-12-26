@@ -306,18 +306,18 @@ export function WorkPage() {
                     key={p.person_id + p.role}
                     to="/person/$id"
                     params={{ id: String(p.person_id) }}
-                    className="flex items-center gap-2 rounded-full bg-white/[0.06] py-1 pl-1 pr-3 text-sm text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
+                    className="flex items-center gap-2 rounded-full bg-white/[0.06] py-1 pl-1 pr-3.5 text-sm text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
                   >
                     {p.image_id ? (
                       <img
                         src={`/image/${p.image_id}?w=96`}
                         alt=""
-                        className="h-9 w-9 rounded-full object-cover"
+                        className="h-11 w-11 rounded-full object-cover"
                         loading="lazy"
                         decoding="async"
                       />
                     ) : (
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs text-dim">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-xs text-dim">
                         {p.name.slice(0, 1)}
                       </span>
                     )}

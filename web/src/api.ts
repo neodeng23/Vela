@@ -10,6 +10,7 @@ export type WorkCard = {
   region_label?: string
   duration_sec?: number
   cover_shape?: 'landscape' | 'portrait'
+  poster_aspect?: number
   poster_id?: number
   poster?: string
   position_sec?: number

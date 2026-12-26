@@ -73,6 +73,25 @@ body {
   aspect-ratio: 3 / 2;
 }
 
+/* 竖屏/横屏与卡片框比例差太多的封面（如 E/G 里的 9:16 竖屏影片）：
+   整张显示在框内，背后用同一张图的模糊放大版填满，不再硬裁 */
+.poster-cover[data-fit='contain'] {
+  object-fit: contain;
+  position: relative;
+  z-index: 1;
+}
+
+.poster-fill-blur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(18px) saturate(1.1);
+  transform: scale(1.15);
+  opacity: 0.55;
+}
+
 .content-vis {
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;

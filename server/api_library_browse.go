@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -275,6 +276,9 @@ ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
 		it.RegionLabel = region.Label(reg.String)
 		it.DurationSec = dur.Int64
 		it.CoverShape = coverShapeForImage(posterW.Int64, posterH.Int64, it.Kind)
+		if posterW.Int64 > 0 && posterH.Int64 > 0 {
+			it.PosterAspect = math.Round(float64(posterW.Int64)/float64(posterH.Int64)*1000) / 1000
+		}
 		it.PosterID = posterID.Int64
 		it.Poster = posterURL(it.PosterID)
 		it.PositionSec = pos.Int64

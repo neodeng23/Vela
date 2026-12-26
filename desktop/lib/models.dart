@@ -86,6 +86,7 @@ class WorkCard {
     required this.finished,
     this.episodeCount = 0,
     this.seasonCount = 0,
+    this.posterAspect = 0,
   });
 
   final int id;
@@ -103,6 +104,7 @@ class WorkCard {
   final bool finished;
   final int episodeCount;
   final int seasonCount;
+  final double posterAspect;
 
   bool get isSeries => kind == 'series';
 
@@ -122,6 +124,7 @@ class WorkCard {
     finished: asBool(j['finished']),
     episodeCount: asInt(j['episode_count']),
     seasonCount: asInt(j['season_count']),
+    posterAspect: asDouble(j['poster_aspect']),
   );
 }
 

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -31,6 +32,7 @@ type workCardJSON struct {
 	RegionLabel   string  `json:"region_label,omitempty"`
 	DurationSec   int64   `json:"duration_sec,omitempty"`
 	CoverShape    string  `json:"cover_shape,omitempty"`
+	PosterAspect  float64 `json:"poster_aspect,omitempty"`
 	PosterID      int64   `json:"poster_id,omitempty"`
 	Poster        string  `json:"poster,omitempty"`
 	PositionSec   int64   `json:"position_sec,omitempty"`
@@ -230,6 +232,9 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		it.RegionLabel = region.Label(reg.String)
 		it.DurationSec = dur.Int64
 		it.CoverShape = coverShapeForImage(posterW, posterH, it.Kind)
+		if posterW > 0 && posterH > 0 {
+			it.PosterAspect = math.Round(float64(posterW)/float64(posterH)*1000) / 1000
+		}
 		it.PosterID = posterID
 		it.Poster = posterURL(posterID)
 		it.PositionSec = pos.Int64

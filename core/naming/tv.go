@@ -128,9 +128,11 @@ func isSeasonDir(d string) bool {
 	return seasonDirRe.MatchString(d) || specialRe.MatchString(d) || seasonCNRe.MatchString(d)
 }
 
-// seriesFromContext derives the series title and year: from the folder above
-// the file (skipping season folders and the library's category folder), else
-// from the file name prefix before the episode marker.
+// seriesFromContext derives the series title and year: the nearest non-season
+// folder below the top level (in a mixed library the top-level folder is the
+// category), else the file name prefix before the episode marker, else the
+// top-level folder itself (剧名/S1/E1 or 剧名/E1 when the library root holds
+// series folders directly).
 func seriesFromContext(dirs []string, stem string, mi episodeMatch) (string, int) {
 	stemYear, _, _ := FindYear(stem)
 	for i := len(dirs) - 1; i >= 1; i-- {
@@ -148,17 +150,50 @@ func seriesFromContext(dirs []string, stem string, mi episodeMatch) (string, int
 	}
 	prefix := ""
 	if mi.prefixEnd > 0 && mi.prefixEnd <= len(stem) {
-		prefix = stem[:mi.prefixEnd]
+		prefix = trimMarkerTail(stem[:mi.prefixEnd])
 	}
-	if t, y := cleanSeriesDir(prefix); t != "" {
-		return t, y
+	if !markerOnlyPrefix(prefix) {
+		if t, y := cleanSeriesDir(prefix); t != "" {
+			return t, y
+		}
+		// Last resort: the stem with everything from the marker on removed.
+		if t := cleanTitleText(cutReleaseTokens(cleanNoise(prefix))); t != "" {
+			return t, stemYear
+		}
 	}
-	// Last resort: the stem with everything from the marker on removed.
-	prefix = stem[:mi.prefixEnd]
-	if t := cleanTitleText(cutReleaseTokens(cleanNoise(prefix))); t != "" {
-		return t, stemYear
+	if len(dirs) >= 1 && !isSeasonDir(dirs[0]) {
+		if t, y := cleanSeriesDir(dirs[0]); t != "" {
+			if y == 0 {
+				y = stemYear
+			}
+			return t, y
+		}
 	}
 	return "", 0
+}
+
+// markerOnlyPrefix reports whether the stem prefix before an episode marker is
+// just marker residue ("E01" → "E", "S01E01" → "S") and not a title.
+func markerOnlyPrefix(prefix string) bool {
+	q := strings.ToLower(cleanTitleText(prefix))
+	switch q {
+	case "", "s", "e", "ep", "episode", "第":
+		return true
+	}
+	return seasonDirRe.MatchString(q)
+}
+
+var markerTailRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])((?:episode|ep|e|s)\d{0,2})$`)
+
+// trimMarkerTail drops the episode-marker letters a name prefix keeps after
+// cutting at the digits ("地球脉动.S" → "地球脉动", "某剧 Episode" → "某剧").
+func trimMarkerTail(prefix string) string {
+	p := strings.TrimRight(prefix, " ._-")
+	m := markerTailRe.FindStringSubmatchIndex(p)
+	if m == nil {
+		return p
+	}
+	return strings.TrimRight(p[:m[2]], " ._-")
 }
 
 // cleanSeriesDir cleans a folder name into a series title + year.
@@ -168,8 +203,8 @@ func cleanSeriesDir(d string) (string, int) {
 		return "", 0
 	}
 	year, ys, ye := FindYear(s)
-	if ys > 0 {
-		s = s[:ys] + " " + s[ye:]
+	if ys >= 0 {
+		s = cutYear(s, ys, ye)
 	}
 	if loc := seasonHint.FindStringIndex(s); loc != nil {
 		s = s[:loc[0]]

@@ -105,6 +105,26 @@ func TestParseMixedEpisodes(t *testing.T) {
 			file:   "暗黑.S02E03.1080p.mkv",
 			season: 2, ep: 3, seriesTitle: "暗黑", year: 0,
 		},
+		{
+			name: "top-level-series-with-season", dirs: []string{"绝命毒师", "S1"},
+			file:   "E01.mkv",
+			season: 1, ep: 1, seriesTitle: "绝命毒师", year: 0,
+		},
+		{
+			name: "top-level-series-no-season", dirs: []string{"绝命毒师"},
+			file:   "E02.mkv",
+			season: 1, ep: 2, seriesTitle: "绝命毒师", year: 0,
+		},
+		{
+			name: "year-in-series-folder", dirs: []string{"国剧", "庆余年 (2019)"},
+			file:   "E01.mkv",
+			season: 1, ep: 1, seriesTitle: "庆余年", year: 2019,
+		},
+		{
+			name: "title-in-name-under-category", dirs: []string{"纪录片"},
+			file:   "地球脉动.S01E01.1080p.mkv",
+			season: 1, ep: 1, seriesTitle: "地球脉动", year: 0,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,6 +151,8 @@ func TestParseMixedMovies(t *testing.T) {
 		{"no-year-number-title", []string{"动漫"}, "2001太空漫游.mkv", "2001太空漫游", 0},
 		{"zh-en-year", []string{"欧美电影"}, "阿凡达：火与烬.Avatar.Fire.and.Ash.2025.REPACK.HD1080P.X264.AAC.English.CHS.XLYS.mp4", "阿凡达:火与烬 Avatar Fire and Ash", 2025},
 		{"collection-folder", []string{"欧美电影", "经典系列"}, "黑客帝国 The.Matrix.1999.mkv", "黑客帝国 The Matrix", 1999},
+		{"year-in-parens", []string{"国内电影"}, "让子弹飞 (2010) 1080p.mkv", "让子弹飞", 2010},
+		{"year-in-brackets", []string{"欧美电影"}, "Inception 【2010】 1080p.mkv", "Inception", 2010},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

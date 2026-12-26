@@ -5,9 +5,9 @@ import {
   ChevronRight,
   Clapperboard,
   Home,
-  Library as LibraryIcon,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCcw,
   Play,
   PlayCircle,
   Search,
@@ -54,24 +54,58 @@ function libraryGlyph(name: string): string {
   return chars.length <= 3 ? chars.join('') : chars[0]
 }
 
-function CollapsedLibraryRail({ onExpand }: { onExpand: () => void }) {
-  const { libraries, loading, selected, toggle } = useLibraryFilter()
+function LibrarySideRail({
+  expanded,
+  onToggleExpand,
+}: {
+  expanded: boolean
+  onToggleExpand: () => void
+}) {
+  const { libraries, loading, selected, filtered, toggle, clear } = useLibraryFilter()
+  const glyphClass = (glyph: string) =>
+    glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'
   return (
-    <div className="flex flex-col items-center gap-1.5">
+    <div className="flex w-full flex-col items-center gap-1.5">
       <button
         type="button"
-        onClick={onExpand}
-        title="展开媒体库栏"
-        aria-label="展开媒体库栏"
-        className="group flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg"
+        onClick={onToggleExpand}
+        title={expanded ? '收起媒体库栏' : '展开媒体库栏'}
+        aria-label={expanded ? '收起媒体库栏' : '展开媒体库栏'}
+        className={`group flex h-10 shrink-0 items-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-[width,color,background-color,border-color] duration-200 hover:border-white/20 hover:bg-surface2 hover:text-fg ${
+          expanded ? 'w-full gap-2 px-3' : 'w-10 justify-center'
+        }`}
       >
-        <PanelLeftOpen className="h-4.5 w-4.5" />
+        {expanded ? (
+          <>
+            <PanelLeftClose className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-left text-xs font-medium">收起媒体库</span>
+          </>
+        ) : (
+          <PanelLeftOpen className="h-4.5 w-4.5" />
+        )}
       </button>
-      <div className="h-px w-7 bg-white/[0.08]" />
-      <div className="flex flex-col items-center gap-1.5" role="group" aria-label="媒体库显示开关">
+      <div className={`h-px bg-white/[0.08] transition-[width] duration-200 ${expanded ? 'w-full' : 'w-7'}`} />
+      {filtered ? (
+        <button
+          type="button"
+          onClick={clear}
+          title="显示全部媒体库"
+          aria-label="显示全部媒体库"
+          className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
+            expanded ? 'w-full gap-1.5 px-3 text-[11px]' : 'w-10'
+          }`}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          {expanded ? <span>全部显示</span> : null}
+        </button>
+      ) : null}
+      <div className="flex w-full flex-col items-center gap-1.5" role="group" aria-label="媒体库显示开关">
         {loading
           ? Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-10 w-10 animate-pulse rounded-xl bg-surface" />
+              <div
+                key={i}
+                className={`h-10 animate-pulse rounded-xl bg-surface transition-[width] duration-200 ${expanded ? 'w-full' : 'w-10'}`}
+              />
             ))
           : libraries.map((l) => {
               const enabled = selected.includes(l.id)
@@ -84,101 +118,34 @@ function CollapsedLibraryRail({ onExpand }: { onExpand: () => void }) {
                   aria-pressed={enabled}
                   aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
                   title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）`}
-                  className={`relative flex h-10 w-10 items-center justify-center rounded-xl border font-semibold transition-colors ${
+                  className={`relative flex h-10 shrink-0 items-center rounded-xl border font-semibold transition-[width,color,background-color,border-color,opacity] duration-200 ${
+                    expanded ? 'w-full gap-2.5 px-3 text-left' : 'w-10 justify-center'
+                  } ${
                     enabled
                       ? 'border-accent/50 bg-accent/15 text-fg hover:border-accent/80'
                       : 'border-white/[0.06] bg-surface/50 text-dim opacity-55 hover:opacity-90'
                   }`}
                 >
-                  <span className={glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'}>
+                  <span
+                    className={`flex shrink-0 items-center justify-center whitespace-nowrap ${expanded ? 'w-6' : ''} ${glyphClass(glyph)}`}
+                  >
                     {glyph}
                   </span>
+                  {expanded ? (
+                    <>
+                      {glyph !== l.name.trim() ? (
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{l.name}</span>
+                      ) : (
+                        <span className="min-w-0 flex-1" />
+                      )}
+                      <span className="shrink-0 text-[11px] tabular-nums text-dim">{l.video_count}</span>
+                    </>
+                  ) : null}
                   {enabled ? <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent" /> : null}
                 </button>
               )
             })}
       </div>
-    </div>
-  )
-}
-
-function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
-  const { libraries, loading, selected, filtered, selectOnly, toggle, clear } = useLibraryFilter()
-  const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
-  return (
-    <div className="rounded-xl border border-white/[0.06] bg-surface p-2.5">
-      <div className="flex items-center justify-between gap-1 px-2 pb-1.5 pt-1">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-dim">媒体库</span>
-        <div className="flex items-center gap-1">
-          {filtered ? (
-            <button type="button" onClick={clear} className="text-[11px] text-muted hover:text-fg">
-              全部
-            </button>
-          ) : null}
-          {onCollapse ? (
-            <button
-              type="button"
-              onClick={onCollapse}
-              title="收起媒体库栏"
-              aria-label="收起媒体库栏"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-white/[0.06] hover:text-fg"
-            >
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={clear}
-        className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] transition-colors ${
-          !filtered ? 'bg-white/[0.08] font-medium text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'
-        }`}
-      >
-        <LibraryIcon className={`h-3.5 w-3.5 ${!filtered ? 'text-accent' : ''}`} />
-        <span className="min-w-0 flex-1 truncate">全部媒体库</span>
-        <span className="text-[11px] text-dim">{libraries.length}</span>
-      </button>
-      <div className="mt-0.5 space-y-0.5">
-        {loading
-          ? Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-8 animate-pulse rounded-lg bg-white/[0.04]" />)
-          : libraries.map((l) => {
-              const active = selected.includes(l.id)
-              return (
-                <div
-                  key={l.id}
-                  className={`flex items-center gap-1.5 rounded-lg py-1 pl-1.5 pr-2 transition-colors ${
-                    active ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={active}
-                    onChange={() => toggle(l.id)}
-                    aria-label={`多选 ${l.name}`}
-                    title="多选"
-                    className="h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => selectOnly(l.id)}
-                    title={`只看「${l.name}」`}
-                    className={`min-w-0 flex-1 truncate text-left text-[13px] ${
-                      active ? 'font-medium text-fg' : 'text-muted hover:text-fg'
-                    }`}
-                  >
-                    {l.name}
-                  </button>
-                  <span className="shrink-0 text-[11px] tabular-nums text-dim">{l.video_count}</span>
-                </div>
-              )
-            })}
-      </div>
-      {!loading && libraries.length > 0 ? (
-        <div className="mt-2 border-t border-white/[0.06] px-2 pb-1 pt-2 text-[10px] leading-relaxed text-dim">
-          点名称单库切换 · 勾选框逐个开关 · 共 {totalVideos.toLocaleString('zh-CN')} 个视频
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -304,15 +271,11 @@ export function Shell() {
         <div className="mx-auto flex w-full max-w-[1900px] flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
           <aside
             className={`hidden shrink-0 transition-[width] duration-200 lg:block ${
-              sidebarCollapsed ? 'w-12' : 'w-52'
+              sidebarCollapsed ? 'w-12' : 'w-40'
             }`}
           >
             <div className="sticky top-24">
-              {sidebarCollapsed ? (
-                <CollapsedLibraryRail onExpand={toggleSidebar} />
-              ) : (
-                <LibrarySidebar onCollapse={toggleSidebar} />
-              )}
+              <LibrarySideRail expanded={!sidebarCollapsed} onToggleExpand={toggleSidebar} />
             </div>
           </aside>
           <main className="min-w-0 flex-1">

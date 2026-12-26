@@ -387,7 +387,7 @@ class _LibraryPageState extends State<LibraryPage> {
                     builder: (context, constraints) {
                       const spacing = 14.0;
                       final cols = ((constraints.maxWidth - 48 + spacing) /
-                              (150 + spacing))
+                              (190 + spacing))
                           .floor()
                           .clamp(2, 12);
                       final width =

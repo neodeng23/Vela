@@ -302,7 +302,7 @@ class PosterGrid extends StatelessWidget {
       builder: (context, constraints) {
         const spacing = 14.0;
         final usable = constraints.maxWidth - padding.horizontal;
-        final cols = ((usable + spacing) / (150 + spacing)).floor().clamp(
+        final cols = ((usable + spacing) / (190 + spacing)).floor().clamp(
           2,
           12,
         );

@@ -3,7 +3,7 @@ BIN_DIR := bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build build-win test vet clean web
+.PHONY: build build-win test test-race vet clean web
 
 web:
 	cd web && npm run build
@@ -17,6 +17,9 @@ build-win:
 
 test:
 	$(GO) test ./core/... ./server/...
+
+test-race:
+	$(GO) test -race ./core/... ./server/...
 
 vet:
 	$(GO) vet ./core/... ./server/...

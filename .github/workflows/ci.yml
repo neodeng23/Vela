@@ -15,4 +15,5 @@ jobs:
           go-version-file: core/go.mod
           cache: false
       - run: make test
+      - run: make test-race
       - run: make vet

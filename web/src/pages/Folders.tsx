@@ -17,6 +17,8 @@ import { useAutoLoadMore } from '../infinite'
 
 // 只改指定参数，保留其余（sort/order/seed/tag_ids/pages 由 ContentWorks 维护）。
 function replaceFoldersQuery(updates: Record<string, string | null>) {
+  // 只改写 /folders 自己的 URL：路由正在切到别的页面（pending）时不能把地址栏拉回来
+  if (window.location.pathname !== '/folders') return
   const qs = new URLSearchParams(window.location.search)
   for (const [k, v] of Object.entries(updates)) {
     if (v == null || v === '') qs.delete(k)

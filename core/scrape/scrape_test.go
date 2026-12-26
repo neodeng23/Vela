@@ -133,6 +133,79 @@ func TestJavDBSearchAndFetch(t *testing.T) {
 	}
 }
 
+func TestJavDBThrottleIsRefusal(t *testing.T) {
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+		search  bool
+		wantRL  bool
+	}{
+		{
+			name: "401 login_required",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, `{"ok":false,"login_required":true}`)
+			},
+			search: true, wantRL: true,
+		},
+		{
+			name: "redirect to login",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/login" {
+					io.WriteString(w, `<html><body>login</body></html>`)
+					return
+				}
+				http.Redirect(w, r, "/login", http.StatusFound)
+			},
+			search: true, wantRL: true,
+		},
+		{
+			name: "search page without movie-list",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `<html><body>请稍候</body></html>`)
+			},
+			search: true, wantRL: true,
+		},
+		{
+			name: "work page without detail fields",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `<html><body>请稍候</body></html>`)
+			},
+			search: false, wantRL: true,
+		},
+		{
+			name: "empty movie-list is a real no-result",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `<div class="movie-list"></div>`)
+			},
+			search: true, wantRL: false,
+		},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(tc.handler)
+		j := NewJavDB(t.TempDir())
+		j.HTTP = srv.Client()
+		j.Base = srv.URL
+		j.slot = NewSlot("", "javdb-test", 0)
+		j.searchSlot = NewSlot("", "javdb-search-test", 0)
+		var err error
+		if tc.search {
+			_, err = j.Search(context.Background(), Query{Kind: KindJAVCensored, Number: "LUXU-675"})
+		} else {
+			_, err = j.Fetch(context.Background(), Candidate{Source: "javdb", ID: "XBW9G"})
+		}
+		srv.Close()
+		var rl *RateLimitError
+		isRL := errors.As(err, &rl)
+		if tc.wantRL != isRL {
+			t.Fatalf("%s: err = %v (rateLimit=%v, want %v)", tc.name, err, isRL, tc.wantRL)
+		}
+		if !tc.wantRL && err != nil {
+			t.Fatalf("%s: unexpected err %v", tc.name, err)
+		}
+	}
+}
+
 func TestNumberKey(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"SSIS-589", "SSIS589"}, {"SSIS-0589", "ssis 589"}, {"FC2-PPV-5006406", "FC2PPV5006406"},

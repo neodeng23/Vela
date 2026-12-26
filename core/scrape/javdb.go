@@ -82,6 +82,19 @@ func (j *JavDB) get(ctx context.Context, path string, search bool) (string, erro
 		return "", err
 	}
 	defer resp.Body.Close()
+	// JavDB throttles search with a redirect to the login page or a 401
+	// {"ok":false,"login_required":true}; following the redirect would parse a
+	// login page as "no results" and record a false not_found, so any redirect
+	// off the requested path is a refusal (cooldown) instead.
+	if resp.Request != nil && resp.Request.URL != nil {
+		want := path
+		if i := strings.IndexByte(want, '?'); i >= 0 {
+			want = want[:i]
+		}
+		if got := strings.TrimSuffix(resp.Request.URL.Path, "/"); got != strings.TrimSuffix(want, "/") {
+			return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb redirected to " + resp.Request.URL.Path}
+		}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return "", err
@@ -90,6 +103,8 @@ func (j *JavDB) get(ctx context.Context, path string, search bool) (string, erro
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return "", ErrNotFound
+	case http.StatusUnauthorized:
+		return "", &RateLimitError{Status: http.StatusUnauthorized, Reason: "javdb login required"}
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		return "", &RateLimitError{
 			Status:     resp.StatusCode,
@@ -100,8 +115,17 @@ func (j *JavDB) get(ctx context.Context, path string, search bool) (string, erro
 	default:
 		return "", fmt.Errorf("javdb HTTP %d", resp.StatusCode)
 	}
-	if strings.Contains(text, "Just a moment") || strings.Contains(text, "cf-challenge") {
+	if strings.Contains(text, "Just a moment") || strings.Contains(text, "cf-challenge") || strings.Contains(text, `"login_required"`) {
 		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb anti-bot page"}
+	}
+	// A real page carries its structure: search results live in .movie-list,
+	// work pages have .panel-block / .current-title. Anything else is an
+	// anti-bot interstitial, not a legitimately empty result.
+	if search && !strings.Contains(text, `class="movie-list"`) {
+		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb search page without results list"}
+	}
+	if !search && !strings.Contains(text, "panel-block") && !strings.Contains(text, "current-title") {
+		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb work page without detail fields"}
 	}
 	return text, nil
 }

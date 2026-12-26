@@ -230,7 +230,10 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	case "rating":
 		order = "COALESCE(w.critic_rating, 0) " + dir + ", w.id " + dir
 	case "added":
-		order = "w.created_at " + dir + ", w.id " + dir
+		// 入库时间 = 该作品最新一个有效文件的入库时间：重复/新版文件进来后跟着
+		// 新版的时间走；新版文件被删掉（只剩旧版）时自动回落到剩下文件里最新的
+		// 那个。剧集取各集文件的最大值。没有有效文件时回退 work.created_at。
+		order = "COALESCE((SELECT MAX(mf.created_at) FROM media_file mf WHERE mf.valid = 1 AND (mf.work_id = w.id OR mf.work_id IN (SELECT ew.id FROM work ew WHERE ew.series_id = w.id))), w.created_at) " + dir + ", w.id " + dir
 	case "release":
 		if asc {
 			order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date ASC, COALESCE(w.year, 0) ASC, w.id ASC"

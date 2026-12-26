@@ -104,30 +104,8 @@ func runScrape(ctx context.Context, args []string) error {
 				return fmt.Errorf("unknown flag %q", args[i])
 			}
 		}
-		qry := `SELECT DISTINCT w.id FROM work w JOIN media_file mf ON mf.work_id = w.id
-		        WHERE mf.library_id = ? AND mf.valid = 1 AND w.kind IN ('movie', 'series', 'jav')`
-		qargs := []any{libID}
-		if kind != "" {
-			qry += " AND w.kind = ?"
-			qargs = append(qargs, kind)
-		}
-		qry += " ORDER BY w.id LIMIT ?"
-		qargs = append(qargs, limit)
-		rows, err := db.QueryContext(ctx, qry, qargs...)
+		ids, err := scrapeLibraryWorkIDs(ctx, db, libID, kind, false, limit)
 		if err != nil {
-			return err
-		}
-		var ids []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		rc := 0

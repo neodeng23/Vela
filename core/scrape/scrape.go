@@ -103,6 +103,18 @@ type Season struct {
 	AirDate      string
 	EpisodeCount int
 	PosterURL    string
+	Episodes     []Episode
+}
+
+// Episode is one episode entry of a season's episode list (TMDB
+// seasons/{n}); it fills the episode work skeleton created by scan.
+type Episode struct {
+	Number     int
+	Title      string
+	Overview   string
+	AirDate    string
+	StillURL   string
+	RuntimeSec int64
 }
 
 // Draft is one source's answer for one work. Empty fields are absent.

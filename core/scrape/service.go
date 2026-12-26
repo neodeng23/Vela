@@ -777,6 +777,7 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 	}
 
 	// series seasons: persist TMDB season name/overview/air date/episode count
+	// and fill the local episode works from each season's episode list.
 	if kind == KindSeries {
 		if v, ok := val("seasons"); ok {
 			if seasons, ok := v.([]Season); ok {
@@ -792,6 +793,7 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 						SeriesID:     w.ID,
 						SeasonNumber: int64(se.Number),
 					})
+					s.persistSeriesEpisodes(ctx, w.ID, se, sel.owners["seasons"])
 				}
 			}
 		}
@@ -862,10 +864,12 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 	// poster
 	if v, ok := val("cover"); ok {
 		url := v.(string)
-		if path, width, height, err := s.downloadCover(ctx, w.ID, url); err != nil {
+		if path, width, height, err := s.downloadImage(ctx, w.ID, "poster", url); err != nil {
 			slog.Warn("scrape cover download failed", "work", w.ID, "err", err)
 		} else {
-			_ = s.Q.DeleteWorkPosters(ctx, sql.NullInt64{Int64: w.ID, Valid: true})
+			_ = s.Q.DeleteWorkScrapeImages(ctx, model.DeleteWorkScrapeImagesParams{
+				WorkID: sql.NullInt64{Int64: w.ID, Valid: true}, Kind: "poster",
+			})
 			if _, err := s.Q.InsertImage(ctx, model.InsertImageParams{
 				Kind: "poster", WorkID: sql.NullInt64{Int64: w.ID, Valid: true},
 				Path: path, Width: sql.NullInt64{Int64: int64(width), Valid: width > 0},
@@ -878,6 +882,99 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		}
 	}
 	return nil
+}
+
+// persistSeriesEpisodes fills the local episode works of one season from the
+// source's episode list (TMDB seasons/{n}): episode title, air date, synopsis,
+// runtime and the still image. Episode numbers with no local episode work are
+// ignored, and fields owned by the user (field_owners=user) stay untouched.
+func (s *Service) persistSeriesEpisodes(ctx context.Context, seriesID int64, season Season, owner string) {
+	if len(season.Episodes) == 0 || season.Number <= 0 {
+		return
+	}
+	se, err := s.Q.GetSeason(ctx, model.GetSeasonParams{SeriesID: seriesID, SeasonNumber: int64(season.Number)})
+	if err != nil {
+		return // the library has no local season row for this season
+	}
+	for _, ep := range season.Episodes {
+		if ep.Number <= 0 {
+			continue
+		}
+		w, err := s.Q.GetEpisodeWork(ctx, model.GetEpisodeWorkParams{
+			SeriesID:      sql.NullInt64{Int64: seriesID, Valid: true},
+			SeasonID:      sql.NullInt64{Int64: se.ID, Valid: true},
+			EpisodeNumber: sql.NullInt64{Int64: int64(ep.Number), Valid: true},
+		})
+		if err != nil {
+			continue // no local episode work for this episode number
+		}
+		owners := map[string]string{}
+		if w.FieldOwners != "" {
+			_ = json.Unmarshal([]byte(w.FieldOwners), &owners)
+		}
+		userOwned := func(field string) bool { return owners[field] == "user" }
+		params := model.UpdateEpisodeScrapeParams{
+			Title: w.Title, AirDate: w.AirDate, Synopsis: w.Synopsis,
+			DurationSec: w.DurationSec, FieldOwners: w.FieldOwners,
+			UpdatedAt: s.nowStr(), ID: w.ID,
+		}
+		updated := false
+		if ep.Title != "" && !userOwned("title") {
+			params.Title = ep.Title
+			owners["title"] = owner
+			updated = true
+		}
+		if ep.AirDate != "" && !userOwned("air_date") {
+			params.AirDate = nsStr(ep.AirDate)
+			owners["air_date"] = owner
+			updated = true
+		}
+		if ep.Overview != "" && !userOwned("synopsis") {
+			params.Synopsis = nsStr(ep.Overview)
+			owners["synopsis"] = owner
+			updated = true
+		}
+		if ep.RuntimeSec > 0 && !userOwned("duration_sec") {
+			params.DurationSec = sql.NullInt64{Int64: ep.RuntimeSec, Valid: true}
+			owners["duration_sec"] = owner
+			updated = true
+		}
+		if updated {
+			params.FieldOwners = jsonString(owners)
+			if err := s.Q.UpdateEpisodeScrape(ctx, params); err != nil {
+				slog.Warn("episode scrape write failed", "work", w.ID, "err", err)
+				continue
+			}
+		}
+		if ep.StillURL != "" {
+			s.persistEpisodeStill(ctx, w.ID, ep.StillURL, owner)
+		}
+	}
+}
+
+// persistEpisodeStill replaces an episode's scraped still with the source's
+// still image (images/work_<id>/still.<ext> + image row kind='still').
+func (s *Service) persistEpisodeStill(ctx context.Context, workID int64, url, owner string) {
+	path, width, height, err := s.downloadImage(ctx, workID, "still", url)
+	if err != nil {
+		slog.Warn("scrape still download failed", "work", workID, "err", err)
+		return
+	}
+	if err := s.Q.DeleteWorkScrapeImages(ctx, model.DeleteWorkScrapeImagesParams{
+		WorkID: sql.NullInt64{Int64: workID, Valid: true}, Kind: "still",
+	}); err != nil {
+		slog.Warn("scrape still delete failed", "work", workID, "err", err)
+		return
+	}
+	if _, err := s.Q.InsertImage(ctx, model.InsertImageParams{
+		Kind: "still", WorkID: sql.NullInt64{Int64: workID, Valid: true},
+		Path: path, Width: sql.NullInt64{Int64: int64(width), Valid: width > 0},
+		Height:    sql.NullInt64{Int64: int64(height), Valid: height > 0},
+		SourceUrl: nsStr(url), Source: nsStr(owner),
+		CreatedAt: s.nowStr(),
+	}); err != nil {
+		slog.Warn("scrape still insert failed", "work", workID, "err", err)
+	}
 }
 
 func (s *Service) ensurePerson(ctx context.Context, name, gender string, kind Kind, category string) (int64, error) {
@@ -927,9 +1024,9 @@ func (s *Service) ensureTag(ctx context.Context, name, source string) (int64, er
 	return res.LastInsertId()
 }
 
-// downloadCover saves the poster under <dataDir>/images/work_<id>/poster.<ext>
+// downloadImage saves a scraped image under <dataDir>/images/work_<id>/<kind>.<ext>
 // and returns the path relative to dataDir together with intrinsic dimensions.
-func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (string, int, int, error) {
+func (s *Service) downloadImage(ctx context.Context, workID int64, kind, url string) (string, int, int, error) {
 	if s.DataDir == "" || url == "" {
 		return "", 0, 0, errors.New("no data dir or url")
 	}
@@ -960,7 +1057,7 @@ func (s *Service) downloadCover(ctx context.Context, workID int64, url string) (
 	} else if strings.Contains(ct, "webp") {
 		ext = ".webp"
 	}
-	rel := filepath.Join("images", fmt.Sprintf("work_%d", workID), "poster"+ext)
+	rel := filepath.Join("images", fmt.Sprintf("work_%d", workID), kind+ext)
 	full := filepath.Join(s.DataDir, rel)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "", 0, 0, err

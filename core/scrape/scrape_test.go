@@ -307,6 +307,167 @@ func TestTMDBSearchAndFetch(t *testing.T) {
 	}
 }
 
+func TestTMDBTVFetchSeasonEpisodes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/tv":
+			if r.URL.Query().Get("query") != "暗黑" || r.URL.Query().Get("first_air_date_year") != "2017" {
+				http.NotFound(w, r)
+				return
+			}
+			io.WriteString(w, `{"results":[{"id":70523,"name":"暗黑","first_air_date":"2017-12-01"}]}`)
+		case "/tv/70523":
+			io.WriteString(w, `{
+				"id":70523,"name":"暗黑","original_name":"Dark","overview":"剧集简介","first_air_date":"2017-12-01",
+				"last_air_date":"2020-06-27","status":"Ended","vote_average":8.4,"poster_path":"/dark.jpg",
+				"episode_run_time":[52],"genres":[{"name":"科幻"}],
+				"seasons":[
+					{"season_number":0,"name":"特别篇","episode_count":3},
+					{"season_number":1,"name":"第 1 季","overview":"第一季","air_date":"2017-12-01","episode_count":2,"poster_path":"/s1.jpg"}
+				]
+			}`)
+		case "/tv/70523/season/1":
+			io.WriteString(w, `{"episodes":[
+				{"episode_number":1,"name":"秘密","overview":"简介一","air_date":"2017-12-01","still_path":"/e1.jpg","runtime":52},
+				{"episode_number":2,"name":"谎言","overview":"简介二","air_date":"2017-12-01","still_path":"/e2.jpg","runtime":45}
+			]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	tm := NewTMDB(func(context.Context) string { return "testkey" }, t.TempDir())
+	tm.HTTP = srv.Client()
+	tm.baseURL = srv.URL
+	tm.imgBase = "https://image.tmdb.org/t/p/original"
+	tm.slot = NewSlot("", "tmdb-tv-test", 0)
+	cands, err := tm.Search(context.Background(), Query{Kind: KindSeries, Title: "暗黑", Year: 2017})
+	if err != nil || len(cands) != 1 || cands[0].ID != "tv:70523" || cands[0].Year != 2017 {
+		t.Fatalf("search: %+v %v", cands, err)
+	}
+	d, err := tm.Fetch(context.Background(), cands[0])
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if d.Title != "暗黑" || d.Status != "ended" || d.EndDate != "2020-06-27" || d.TMDBID != "tv:70523" {
+		t.Fatalf("series fields = %+v", d)
+	}
+	// season 0 (specials) is skipped; season 1 carries the season's episode list.
+	if len(d.Seasons) != 1 || d.Seasons[0].Number != 1 || d.Seasons[0].Name != "第 1 季" ||
+		d.Seasons[0].EpisodeCount != 2 || len(d.Seasons[0].Episodes) != 2 {
+		t.Fatalf("seasons = %+v", d.Seasons)
+	}
+	ep := d.Seasons[0].Episodes[0]
+	if ep.Number != 1 || ep.Title != "秘密" || ep.Overview != "简介一" || ep.AirDate != "2017-12-01" ||
+		ep.StillURL != "https://image.tmdb.org/t/p/original/e1.jpg" || ep.RuntimeSec != 52*60 {
+		t.Fatalf("episode = %+v", ep)
+	}
+}
+
+func TestServiceScrapeSeriesFillsEpisodes(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	img := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		io.WriteString(w, "\xff\xd8\xff\xe0fakejpeg")
+	}))
+	defer img.Close()
+
+	now := "2026-12-26T00:00:00Z"
+	res, err := db.Exec(`INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','暗黑',?,?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesID, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO season (series_id, season_number) VALUES (?, 1)`, seriesID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seasonID, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','第1集',?,?,1,?,?)`, seriesID, seasonID, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep1, _ := res.LastInsertId()
+	// episode 2 is user-owned: its title must survive the series scrape.
+	res, err = db.Exec(`INSERT INTO work (kind, title, series_id, season_id, episode_number, field_owners, created_at, updated_at) VALUES ('episode','第2集',?,?,2,'{"title":"user"}',?,?)`, seriesID, seasonID, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep2, _ := res.LastInsertId()
+
+	svc := NewService(q, db, dir)
+	svc.SetSource(&fakeScraper{name: "tmdb", draft: &Draft{
+		Source: "tmdb", SourceID: "tv:70523", Title: "暗黑", TMDBID: "tv:70523",
+		Seasons: []Season{{
+			Number: 1, Name: "第 1 季", Overview: "第一季", AirDate: "2017-12-01", EpisodeCount: 2,
+			Episodes: []Episode{
+				{Number: 1, Title: "秘密", Overview: "简介一", AirDate: "2017-12-01", StillURL: img.URL + "/e1.jpg", RuntimeSec: 52 * 60},
+				{Number: 2, Title: "谎言", Overview: "简介二", AirDate: "2017-12-02", StillURL: img.URL + "/e2.jpg", RuntimeSec: 45 * 60},
+				{Number: 3, Title: "本地没有的第 3 集", Overview: "不进库"},
+			},
+		}},
+	}})
+	out, err := svc.Scrape(ctx, seriesID)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("series scrape = %+v %v", out, err)
+	}
+
+	se, err := q.GetSeason(ctx, model.GetSeasonParams{SeriesID: seriesID, SeasonNumber: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se.Name.String != "第 1 季" || se.Overview.String != "第一季" || se.EpisodeCount.Int64 != 2 {
+		t.Fatalf("season meta = %+v", se)
+	}
+
+	w1, err := q.GetWork(ctx, ep1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w1.Title != "秘密" || w1.AirDate.String != "2017-12-01" || w1.Synopsis.String != "简介一" || w1.DurationSec.Int64 != 52*60 {
+		t.Fatalf("episode 1 = %+v", w1)
+	}
+	var owners map[string]string
+	if err := json.Unmarshal([]byte(w1.FieldOwners), &owners); err != nil {
+		t.Fatalf("episode 1 owners: %v", err)
+	}
+	if owners["title"] != "scrape:tmdb" || owners["air_date"] != "scrape:tmdb" {
+		t.Fatalf("episode 1 owners = %+v", owners)
+	}
+	w2, err := q.GetWork(ctx, ep2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w2.Title != "第2集" || w2.Synopsis.String != "简介二" || w2.AirDate.String != "2017-12-02" {
+		t.Fatalf("episode 2 = %+v", w2)
+	}
+
+	images, err := q.ListWorkImages(ctx, sql.NullInt64{Int64: ep1, Valid: true})
+	if err != nil || len(images) != 1 || images[0].Kind != "still" || images[0].Source.String != "scrape:tmdb" {
+		t.Fatalf("episode 1 images = %+v %v", images, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, images[0].Path)); err != nil {
+		t.Fatalf("still file: %v", err)
+	}
+
+	// a second scrape replaces the still instead of stacking another row.
+	out, err = svc.Scrape(ctx, seriesID)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("rescape = %+v %v", out, err)
+	}
+	images, _ = q.ListWorkImages(ctx, sql.NullInt64{Int64: ep1, Valid: true})
+	if len(images) != 1 {
+		t.Fatalf("stills after rescape = %+v", images)
+	}
+}
+
 type fakeScraper struct {
 	name    string
 	policy  Policy

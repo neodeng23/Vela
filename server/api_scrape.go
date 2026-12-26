@@ -287,40 +287,50 @@ func (s *server) handleScrapeLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 
-func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) {
-	ctx := context.Background()
-	qry := `SELECT DISTINCT w.id FROM work w JOIN media_file mf ON mf.work_id = w.id
-	        WHERE mf.library_id = ? AND mf.valid = 1 AND w.kind IN ('movie', 'series', 'jav')`
-	qargs := []any{libID}
-	if req.Kind != "" {
+// scrapeLibraryWorkIDs selects the works a library-level scrape visits: works
+// that own a valid media file in the library, plus series works whose episodes
+// have valid media files there (a series work carries no media_file row of its
+// own). onlyUnscraped drops works that already have an ok scrape_record; a
+// limit <= 0 means no limit.
+func scrapeLibraryWorkIDs(ctx context.Context, db *sql.DB, libID int64, kind string, onlyUnscraped bool, limit int) ([]int64, error) {
+	qry := `SELECT DISTINCT w.id FROM work w
+	        WHERE w.kind IN ('movie', 'series', 'jav')
+	          AND (EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.library_id = ? AND mf.valid = 1)
+	               OR EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id
+	                          WHERE ew.series_id = w.id AND ew.kind = 'episode' AND mf.library_id = ? AND mf.valid = 1))`
+	qargs := []any{libID, libID}
+	if kind != "" {
 		qry += " AND w.kind = ?"
-		qargs = append(qargs, req.Kind)
+		qargs = append(qargs, kind)
 	}
-	if !req.All {
+	if onlyUnscraped {
 		qry += " AND NOT EXISTS (SELECT 1 FROM scrape_record sr WHERE sr.work_id = w.id AND sr.status = 'ok')"
 	}
 	qry += " ORDER BY w.id"
-	if req.Limit > 0 {
+	if limit > 0 {
 		qry += " LIMIT ?"
-		qargs = append(qargs, req.Limit)
+		qargs = append(qargs, limit)
 	}
-	rows, err := s.db.QueryContext(ctx, qry, qargs...)
+	rows, err := db.QueryContext(ctx, qry, qargs...)
 	if err != nil {
-		s.finishJobFailed(jobID, err)
-		return
+		return nil, err
 	}
+	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			s.finishJobFailed(jobID, err)
-			return
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	return ids, rows.Err()
+}
+
+func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) {
+	ctx := context.Background()
+	ids, err := scrapeLibraryWorkIDs(ctx, s.db, libID, req.Kind, !req.All, req.Limit)
+	if err != nil {
 		s.finishJobFailed(jobID, err)
 		return
 	}

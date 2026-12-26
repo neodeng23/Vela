@@ -20,6 +20,14 @@ type FileEpisode struct {
 	EpisodeWorkID int64 `json:"episode_work_id"`
 }
 
+type FolderCover struct {
+	LibraryID  int64         `json:"library_id"`
+	FolderPath string        `json:"folder_path"`
+	WorkID     sql.NullInt64 `json:"work_id"`
+	CustomPath string        `json:"custom_path"`
+	UpdatedAt  string        `json:"updated_at"`
+}
+
 type Image struct {
 	ID          int64          `json:"id"`
 	Kind        string         `json:"kind"`

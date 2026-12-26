@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,13 +20,14 @@ const defaultTMDBKey = "4219e299c89411838049ab0dab19ebd5"
 
 // tmdbPolicy is TMDB's own pacing: 250ms between API requests, a refusal
 // cools down from 1 minute doubling to 30 minutes, a 429 without Retry-After
-// pauses 1 minute, and one work gets 4 requests.
+// pauses 1 minute, and one work gets 64 requests: search + detail + one
+// seasons/{n} episode list per season of a series.
 var tmdbPolicy = Policy{
 	HostInterval:   250 * time.Millisecond,
 	RefusePause:    time.Minute,
 	RefuseCap:      30 * time.Minute,
 	RateLimitPause: time.Minute,
-	MaxRequests:    4,
+	MaxRequests:    64,
 }
 
 // TMDB is the movie / series source (TMDB v3 API, zh-CN).
@@ -406,7 +408,53 @@ func (t *TMDB) fetchTV(ctx context.Context, id string) (*Draft, error) {
 			PosterURL:    t.imgURL(s.PosterPath),
 		})
 	}
+	for i := range d.Seasons {
+		if d.Seasons[i].EpisodeCount <= 0 {
+			continue
+		}
+		eps, err := t.fetchSeasonEpisodes(ctx, id, d.Seasons[i].Number)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.Seasons[i].Episodes = eps
+	}
 	return d, nil
+}
+
+// fetchSeasonEpisodes lists one season's episodes (TMDB seasons/{n}), the
+// batch episode-skeleton source: one request per season, never one per episode.
+func (t *TMDB) fetchSeasonEpisodes(ctx context.Context, id string, season int) ([]Episode, error) {
+	var doc struct {
+		Episodes []struct {
+			EpisodeNumber int    `json:"episode_number"`
+			Name          string `json:"name"`
+			Overview      string `json:"overview"`
+			AirDate       string `json:"air_date"`
+			StillPath     string `json:"still_path"`
+			Runtime       int    `json:"runtime"`
+		} `json:"episodes"`
+	}
+	if err := t.get(ctx, fmt.Sprintf("/tv/%s/season/%d", id, season), url.Values{}, &doc); err != nil {
+		return nil, err
+	}
+	out := make([]Episode, 0, len(doc.Episodes))
+	for _, e := range doc.Episodes {
+		if e.EpisodeNumber <= 0 {
+			continue
+		}
+		out = append(out, Episode{
+			Number:     e.EpisodeNumber,
+			Title:      e.Name,
+			Overview:   e.Overview,
+			AirDate:    e.AirDate,
+			StillURL:   t.imgURL(e.StillPath),
+			RuntimeSec: int64(e.Runtime) * 60,
+		})
+	}
+	return out, nil
 }
 
 func (t *TMDB) imgURL(path string) string {

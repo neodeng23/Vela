@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -225,5 +226,48 @@ func TestParseLibraryCSVNoneSentinel(t *testing.T) {
 	}
 	if got := parseLibraryCSV(""); len(got) != 0 {
 		t.Fatalf("empty = %v", got)
+	}
+}
+
+func TestScrapeLibraryWorkIDsIncludesSeries(t *testing.T) {
+	_, db := newTestServer(t)
+	now := model.Now()
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('影视','mixed','115','root',?)`, now)
+	otherLib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','root2',?)`, now)
+
+	// A movie owns a media_file directly.
+	movie := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','电影',?,?)`, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','电影.mp4','欧美电影/电影.mp4',0,1,?)`, lib, movie, now)
+	// A series carries no media_file of its own; its episodes do.
+	series := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','剧集',?,?)`, now, now)
+	season := mustInsert(t, db, `INSERT INTO season (series_id, season_number) VALUES (?, 1)`, series)
+	ep := mustInsert(t, db, `INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','第1集',?,?,1,?,?)`, series, season, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','S01E01.mkv','欧美剧集/剧集/S01E01.mkv',0,1,?)`, lib, ep, now)
+	// A series in another library must not leak into this library's scrape.
+	otherSeries := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','别的剧',?,?)`, now, now)
+	otherSeason := mustInsert(t, db, `INSERT INTO season (series_id, season_number) VALUES (?, 1)`, otherSeries)
+	otherEp := mustInsert(t, db, `INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','第1集',?,?,1,?,?)`, otherSeries, otherSeason, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','x.mkv','x/x.mkv',0,1,?)`, otherLib, otherEp, now)
+
+	ids, err := scrapeLibraryWorkIDs(context.Background(), db, lib, "", false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 2 || ids[0] != movie || ids[1] != series {
+		t.Fatalf("all ids = %v (movie=%d series=%d)", ids, movie, series)
+	}
+	ids, err = scrapeLibraryWorkIDs(context.Background(), db, lib, "series", false, 0)
+	if err != nil || len(ids) != 1 || ids[0] != series {
+		t.Fatalf("series kind ids = %v err=%v", ids, err)
+	}
+	// unchanged series with an ok scrape record are skipped unless all=true.
+	mustInsert(t, db, `INSERT INTO scrape_record (work_id, source, status, scraped_at) VALUES (?,'tmdb','ok',?)`, series, now)
+	ids, err = scrapeLibraryWorkIDs(context.Background(), db, lib, "", true, 0)
+	if err != nil || len(ids) != 1 || ids[0] != movie {
+		t.Fatalf("unscraped ids = %v err=%v", ids, err)
+	}
+	ids, err = scrapeLibraryWorkIDs(context.Background(), db, lib, "", false, 1)
+	if err != nil || len(ids) != 1 || ids[0] != movie {
+		t.Fatalf("limited ids = %v err=%v", ids, err)
 	}
 }

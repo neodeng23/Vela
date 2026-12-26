@@ -628,6 +628,10 @@ func TestVRPagesAndWebServing(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="player"`) || !strings.Contains(rec.Body.String(), "进入 VR") || !strings.Contains(rec.Body.String(), "equirect180") {
 		t.Fatalf("vr detail = %d %.400s", rec.Code, rec.Body.String())
 	}
+	// No jav_number / year on this work: meta must stay empty (not "0").
+	if strings.Contains(rec.Body.String(), `margin-top:8px">0</div>`) {
+		t.Fatalf("vr detail meta leaked zero: %.400s", rec.Body.String())
+	}
 	if rec := doRequest(h, http.MethodGet, "/vr/99999", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("vr missing = %d", rec.Code)
 	}

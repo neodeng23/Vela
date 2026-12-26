@@ -409,6 +409,13 @@ func (s *server) transcodeManager() *transcode.Manager {
 	return s.trans
 }
 
+// ffmpegPath is the single ffmpeg binary path shared by every server-side
+// ffmpeg call (transcode jobs, thumbnails, sprites, subtitle conversion,
+// avatar crops).
+func (s *server) ffmpegPath() string {
+	return s.transcodeManager().FFmpegPath
+}
+
 func (s *server) internalBase() string {
 	port := s.port
 	if port == 0 {

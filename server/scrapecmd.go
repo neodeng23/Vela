@@ -15,10 +15,13 @@ import (
 //
 //	vela-server scrape work <work_id> [work_id...]
 //	vela-server scrape url <work_id> <javdb|javbus work-page URL>
-//	vela-server scrape lib <library_id> [--kind movie|jav|...] [--limit N]
+//	vela-server scrape lib <library_id> [--kind movie|jav|...] [--limit N] [--all]
+//
+// scrape lib follows the HTTP default: it only visits works without a
+// successful scrape record yet; --all re-scrapes every work (limit 0 = no cap).
 func runScrape(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N]")
+		return fmt.Errorf("usage: vela-server scrape work <id>... | scrape url <id> <url> | scrape lib <library_id> [--kind K] [--limit N] [--all]")
 	}
 	db, q, err := openModel()
 	if err != nil {
@@ -78,14 +81,15 @@ func runScrape(ctx context.Context, args []string) error {
 		return nil
 	case "lib":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: vela-server scrape lib <library_id> [--kind K] [--limit N]")
+			return fmt.Errorf("usage: vela-server scrape lib <library_id> [--kind K] [--limit N] [--all]")
 		}
 		libID, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil {
 			return fmt.Errorf("invalid library id %q", args[1])
 		}
 		kind := ""
-		limit := 20
+		limit := 0
+		all := false
 		for i := 2; i < len(args); i++ {
 			switch args[i] {
 			case "--kind":
@@ -100,11 +104,13 @@ func runScrape(ctx context.Context, args []string) error {
 						limit = n
 					}
 				}
+			case "--all":
+				all = true
 			default:
 				return fmt.Errorf("unknown flag %q", args[i])
 			}
 		}
-		ids, err := scrapeLibraryWorkIDs(ctx, db, libID, kind, false, limit)
+		ids, err := scrapeLibraryWorkIDs(ctx, db, libID, kind, !all, limit)
 		if err != nil {
 			return err
 		}

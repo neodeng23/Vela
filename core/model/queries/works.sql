@@ -38,3 +38,9 @@ WHERE series_id = ? AND season_number = ?;
 -- name: UpdateEpisodeScrape :exec
 UPDATE work SET title = ?, air_date = ?, synopsis = ?, duration_sec = ?, field_owners = ?, updated_at = ?
 WHERE id = ? AND kind = 'episode';
+
+-- name: ListSeriesValidMediaFiles :many
+SELECT mf.* FROM media_file mf
+JOIN work ew ON ew.id = mf.work_id
+WHERE ew.series_id = ? AND ew.kind = 'episode' AND mf.valid = 1
+ORDER BY mf.id;

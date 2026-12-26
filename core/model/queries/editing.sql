@@ -149,3 +149,14 @@ LEFT JOIN library l ON l.id = mf.library_id;
 
 -- name: DeleteWorkTag :exec
 DELETE FROM work_tag WHERE work_id = ? AND tag_id = ?;
+
+-- name: GetPersonByIdentity :one
+SELECT p.* FROM person p
+WHERE p.merged_into IS NULL AND (
+  p.normalized_name = ?1
+  OR p.id IN (SELECT pa.person_id FROM person_alias pa WHERE pa.normalized_alias = ?1)
+  OR p.id IN (SELECT m.merged_into FROM person m WHERE m.normalized_name = ?1 AND m.merged_into IS NOT NULL)
+  OR p.id IN (SELECT m.merged_into FROM person m JOIN person_alias pa ON pa.person_id = m.id WHERE pa.normalized_alias = ?1 AND m.merged_into IS NOT NULL)
+)
+ORDER BY CASE WHEN p.normalized_name = ?1 THEN 0 ELSE 1 END, p.id
+LIMIT 1;

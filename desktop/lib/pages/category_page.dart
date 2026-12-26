@@ -5,6 +5,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
+import 'library_page.dart';
 import 'work_page.dart';
 
 class CategoryPage extends StatefulWidget {
@@ -113,10 +114,34 @@ class _CategoryPageState extends State<CategoryPage> {
               child: const Text('首页'),
             ),
             const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
-            Text(
-              widget.libraryName.isEmpty ? '媒体库' : widget.libraryName,
-              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-            ),
+            if (widget.libraryId > 0)
+              InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => LibraryPage(
+                      api: widget.api,
+                      library: Library(
+                        id: widget.libraryId,
+                        name: widget.libraryName,
+                        kind: '',
+                        source: '',
+                        videoCount: 0,
+                        matchedCount: 0,
+                        unmatchedCount: 0,
+                      ),
+                    ),
+                  ),
+                ),
+                child: Text(
+                  widget.libraryName.isEmpty ? '媒体库' : widget.libraryName,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                ),
+              )
+            else
+              Text(
+                widget.libraryName.isEmpty ? '媒体库' : widget.libraryName,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
             const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
             Text(
               cat?.label ?? widget.categoryPath,
@@ -169,6 +194,7 @@ class _CategoryPageState extends State<CategoryPage> {
                       api: widget.api,
                       initialLibraryId: widget.libraryId,
                       initialPath: widget.categoryPath,
+                      initialWorksMode: false,
                     ),
                   ),
                 );
@@ -320,7 +346,10 @@ class _SeriesCardView extends StatelessWidget {
                     Positioned(
                       right: 6,
                       top: 6,
-                      child: Container(
+                      child: Tooltip(
+                        message:
+                            '${ratingSourceLabel(series.ratingSource)} · ${series.rating.toStringAsFixed(1)} / ${ratingScale(series.ratingSource)}',
+                        child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 5,
                           vertical: 2,
@@ -335,6 +364,7 @@ class _SeriesCardView extends StatelessWidget {
                             fontSize: 11,
                             color: Colors.amber,
                           ),
+                        ),
                         ),
                       ),
                     ),
@@ -382,8 +412,6 @@ class _SeriesPageState extends State<SeriesPage> {
   SeriesDetail? _series;
   bool _loading = true;
   String? _error;
-  bool _scraping = false;
-  String _msg = '';
 
   @override
   void initState() {
@@ -412,22 +440,19 @@ class _SeriesPageState extends State<SeriesPage> {
     }
   }
 
-  Future<void> _scrape() async {
-    setState(() {
-      _scraping = true;
-      _msg = '刮削中…';
-    });
-    try {
-      final res = await widget.api.scrapeWork(widget.seriesId);
-      final status = res is Map ? asStr(res['status']) : '$res';
-      if (!mounted) return;
-      setState(() => _msg = '完成：$status');
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _msg = '失败：${friendlyError(e)}');
-    } finally {
-      if (mounted) setState(() => _scraping = false);
-    }
+  Future<void> _openScrapeDialog() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => ManualScrapeDialog(
+        api: widget.api,
+        workId: widget.seriesId,
+        kind: 'series',
+        initialQuery: _series?.title.isNotEmpty == true
+            ? _series!.title
+            : widget.title,
+      ),
+    );
+    if (ok == true) await _load();
   }
 
   @override
@@ -478,10 +503,34 @@ class _SeriesPageState extends State<SeriesPage> {
             ),
             if (s.libraryName.isNotEmpty) ...[
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
-              Text(
-                s.libraryName,
-                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-              ),
+              if (s.libraryId > 0)
+                InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => LibraryPage(
+                        api: widget.api,
+                        library: Library(
+                          id: s.libraryId,
+                          name: s.libraryName,
+                          kind: 'mixed',
+                          source: '',
+                          videoCount: 0,
+                          matchedCount: 0,
+                          unmatchedCount: 0,
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    s.libraryName,
+                    style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                  ),
+                )
+              else
+                Text(
+                  s.libraryName,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
             ],
             if (s.categoryPath.isNotEmpty && s.libraryId > 0) ...[
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
@@ -624,11 +673,15 @@ class _SeriesPageState extends State<SeriesPage> {
                                   ),
                                 ),
                               if (s.rating > 0)
-                                Text(
-                                  '★ ${s.rating.toStringAsFixed(1)}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.amber,
+                                Tooltip(
+                                  message:
+                                      '${ratingSourceLabel(s.ratingSource)} · ${s.rating.toStringAsFixed(1)} / ${ratingScale(s.ratingSource)}',
+                                  child: Text(
+                                    '★ ${s.rating.toStringAsFixed(1)}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Colors.amber,
+                                    ),
                                   ),
                                 ),
                               Text(
@@ -677,30 +730,10 @@ class _SeriesPageState extends State<SeriesPage> {
                           Row(
                             children: [
                               OutlinedButton.icon(
-                                onPressed: _scraping ? null : _scrape,
-                                icon: _scraping
-                                    ? const SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.refresh, size: 16),
-                                label: Text(_scraping ? '刮削中…' : '刮削剧集信息'),
+                                onPressed: _openScrapeDialog,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('刮削'),
                               ),
-                              if (_msg.isNotEmpty) ...[
-                                const SizedBox(width: 12),
-                                Flexible(
-                                  child: Text(
-                                    _msg,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: VelaColors.muted,
-                                    ),
-                                  ),
-                                ),
-                              ],
                             ],
                           ),
                         ],

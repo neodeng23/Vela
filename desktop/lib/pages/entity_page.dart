@@ -48,6 +48,7 @@ class _EntityPageState extends State<EntityPage> {
   String? _error;
   String _msg = '';
   int? _mergeBusy;
+  bool _profileBusy = false;
   bool _catBusy = false;
 
   @override
@@ -161,6 +162,37 @@ class _EntityPageState extends State<EntityPage> {
     }
   }
 
+  Future<void> _scrapeProfile() async {
+    setState(() {
+      _profileBusy = true;
+      _msg = '';
+    });
+    try {
+      final res = await widget.api.scrapePersonProfile(widget.id);
+      final m = asMap(res);
+      final status = asStr(m['status']);
+      final source = asStr(m['source']);
+      final n = m['fields'] is List ? (m['fields'] as List).length : 0;
+      if (!mounted) return;
+      setState(() {
+        if (status == 'ok') {
+          _msg = '已从 ${source.isEmpty ? '资料源' : source} 更新 $n 项资料';
+        } else if (status == 'skipped') {
+          _msg = '该演员分类暂无可用的资料源';
+        } else if (status == 'not_found') {
+          _msg = '资料源没有找到这位演员';
+        } else {
+          _msg = '抓取失败：${asStr(m['error']).isEmpty ? status : asStr(m['error'])}';
+        }
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '抓取失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _profileBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final title = widget.kind == 'person'
@@ -191,6 +223,28 @@ class _EntityPageState extends State<EntityPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                final nav = Navigator.of(context);
+                if (nav.canPop()) {
+                  nav.pop();
+                } else {
+                  nav.popUntil((r) => r.isFirst);
+                }
+              },
+              icon: const Icon(Icons.arrow_back, size: 15),
+              label: const Text('返回'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+            ),
+          ),
+        ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -264,10 +318,53 @@ class _EntityPageState extends State<EntityPage> {
                         ),
                       ),
                     ),
+                  if (person != null &&
+                      person.aliases
+                          .where((a) => a.isNotEmpty && a != person.name)
+                          .isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            '曾用名 / 别名',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: VelaColors.dim,
+                            ),
+                          ),
+                          for (final a in person.aliases.where(
+                            (a) => a.isNotEmpty && a != person.name,
+                          ))
+                            VelaTag(a),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
             if (person != null) ...[
+              if (person.category == 'western' ||
+                  person.category == 'western_adult') ...[
+                OutlinedButton.icon(
+                  onPressed: _profileBusy ? null : _scrapeProfile,
+                  icon: _profileBusy
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_outlined, size: 16),
+                  label: Text(_profileBusy ? '抓取中…' : '抓取资料'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               OutlinedButton.icon(
                 onPressed: _pickAvatar,
                 icon: const Icon(Icons.image_outlined, size: 16),

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
+import { ChevronLeft } from 'lucide-react'
 import { api, type MergeCandidate, type Person, type Tag, type WorkList } from '../api'
 import { AvatarPicker } from '../AvatarPicker'
 import { PosterGrid } from '../components'
@@ -30,6 +31,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const [mergeBusy, setMergeBusy] = useState<number | null>(null)
   const [catBusy, setCatBusy] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [profileBusy, setProfileBusy] = useState(false)
 
   const meta = useQuery({
     queryKey: [kind, id],
@@ -69,6 +71,26 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
     }
   }
 
+  const scrapeProfile = async () => {
+    setProfileBusy(true)
+    setMsg('')
+    try {
+      const res = await api<{ status: string; source?: string; fields?: string[]; error?: string }>(
+        `/api/persons/${id}/scrape-profile`,
+        { method: 'POST' },
+      )
+      if (res.status === 'ok') setMsg(`已从 ${res.source ?? '资料源'} 更新 ${res.fields?.length ?? 0} 项资料`)
+      else if (res.status === 'skipped') setMsg('该演员分类暂无可用的资料源')
+      else if (res.status === 'not_found') setMsg('资料源没有找到这位演员')
+      else setMsg(`抓取失败：${res.error ?? res.status}`)
+      qc.invalidateQueries({ queryKey: [kind, id] })
+    } catch (e) {
+      setMsg('抓取失败：' + (e as Error).message)
+    } finally {
+      setProfileBusy(false)
+    }
+  }
+
   const setCategory = async (category: string) => {
     setCatBusy(true)
     setMsg('')
@@ -86,23 +108,53 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
 
   const title = meta.data?.name ?? (kind === 'person' ? '演员' : '标签')
   const person = kind === 'person' ? (meta.data as Person | undefined) : undefined
-  const facts: string[] = []
-  if (person?.birthday) facts.push(`生日 ${person.birthday}`)
-  if (person?.height_cm) facts.push(`${person.height_cm} cm`)
-  if (person?.bust_cm && person?.waist_cm && person?.hips_cm) facts.push(`三围 ${person.bust_cm}-${person.waist_cm}-${person.hips_cm}`)
-  if (person?.cup) facts.push(`${person.cup} 罩杯`)
-  if (person?.birthplace) facts.push(person.birthplace)
-  if (person?.debut_year) facts.push(`${person.debut_year} 年出道`)
-  if (person?.kana) facts.push(person.kana)
-  if (person?.romaji) facts.push(person.romaji)
-  if (person?.blood_type) facts.push(`${person.blood_type} 型血`)
+  const ageOf = (birthday?: string): number | null => {
+    if (!birthday) return null
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(birthday)
+    if (!m) return null
+    const b = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    if (Number.isNaN(b.getTime())) return null
+    const now = new Date()
+    let age = now.getFullYear() - b.getFullYear()
+    const md = now.getMonth() - b.getMonth()
+    if (md < 0 || (md === 0 && now.getDate() < b.getDate())) age--
+    return age >= 0 && age < 130 ? age : null
+  }
+  const facts: { label: string; value: string }[] = []
+  if (person?.birthday) {
+    const age = ageOf(person.birthday)
+    facts.push({ label: '生日', value: age != null ? `${person.birthday}（${age} 岁）` : person.birthday })
+  }
+  if (person?.height_cm) facts.push({ label: '身高', value: `${person.height_cm} cm` })
+  if (person?.bust_cm || person?.waist_cm || person?.hips_cm) {
+    facts.push({
+      label: '三围',
+      value: [person.bust_cm, person.waist_cm, person.hips_cm].map((v) => (v ? String(v) : '—')).join(' / ') + ' cm',
+    })
+  }
+  if (person?.cup) facts.push({ label: '罩杯', value: person.cup })
+  if (person?.birthplace) facts.push({ label: '出生地', value: person.birthplace })
+  if (person?.blood_type) facts.push({ label: '血型', value: `${person.blood_type} 型` })
+  if (person?.debut_year) facts.push({ label: '出道年', value: `${person.debut_year} 年` })
+  if (person?.kana) facts.push({ label: '假名', value: person.kana })
+  if (person?.romaji) facts.push({ label: '罗马字', value: person.romaji })
+  const aliases = (person?.aliases ?? []).filter((a) => a && a !== person?.name)
 
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <button
+          type="button"
+          onClick={() => {
+            if (window.history.length > 1) window.history.back()
+            else window.location.href = '/'
+          }}
+          className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" /> 返回
+        </button>
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Link to="/" className="text-sm text-muted hover:text-fg">
-          ← 首页
-        </Link>
         {person?.image_id ? (
           <img src={`/image/${person.image_id}?w=200`} alt={title} className="h-16 w-16 rounded-full object-cover" />
         ) : (
@@ -120,10 +172,19 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
           <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-muted">{meta.data.kind}</span>
         ) : null}
         {works.data ? <span className="text-xs text-muted">共 {works.data.total} 部</span> : null}
-        {facts.length ? <div className="w-full text-xs text-muted">{facts.join(' · ')}</div> : null}
         {person ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setEditOpen(true)} className="h-8 rounded-full border border-white/10 px-3 text-xs text-muted hover:text-fg">编辑资料</button>
+            {person.category === 'western' || person.category === 'western_adult' ? (
+              <button
+                type="button"
+                onClick={() => void scrapeProfile()}
+                disabled={profileBusy}
+                className="h-8 rounded-full border border-white/10 px-3 text-xs text-muted hover:text-fg disabled:opacity-40"
+              >
+                {profileBusy ? '抓取中…' : '抓取资料'}
+              </button>
+            ) : null}
             <AvatarPicker
               person={person}
               onPicked={() => {
@@ -152,6 +213,42 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       </div>
       {msg ? <div className="mb-3 text-xs text-muted">{msg}</div> : null}
       {meta.error ? <div className="text-sm text-red-400">加载失败：{String(meta.error)}</div> : null}
+
+      {person ? (
+        <div className="mb-5 rounded-xl border border-white/[0.06] bg-surface p-4 text-xs">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
+            <div>
+              <div className="text-dim">分类</div>
+              <div className="mt-0.5 text-fg">{CATEGORY_LABELS[person.category ?? ''] ?? '未分类'}</div>
+            </div>
+            <div>
+              <div className="text-dim">作品数</div>
+              <div className="mt-0.5 text-fg">{works.data?.total ?? 0} 部</div>
+            </div>
+            {facts.map((f) => (
+              <div key={f.label}>
+                <div className="text-dim">{f.label}</div>
+                <div className="mt-0.5 text-fg">{f.value}</div>
+              </div>
+            ))}
+          </div>
+          {aliases.length > 0 ? (
+            <div className="mt-3 border-t border-white/[0.06] pt-3">
+              <div className="mb-1.5 text-dim">曾用名 / 别名</div>
+              <div className="flex flex-wrap gap-1.5">
+                {aliases.map((a) => (
+                  <span key={a} className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-muted">
+                    {a}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {facts.length === 0 && aliases.length === 0 ? (
+            <div className="mt-2 text-[11px] text-dim">暂无更多资料（可点「编辑资料」补充，或对欧美演员用「抓取资料」）。</div>
+          ) : null}
+        </div>
+      ) : null}
 
       {kind === 'person' && (candidates.data?.items.length ?? 0) > 0 ? (
         <div className="mb-5 rounded-lg border border-white/5 bg-surface p-3">

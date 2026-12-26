@@ -1,5 +1,5 @@
 -- name: ListLibraries :many
-SELECT * FROM library ORDER BY id;
+SELECT * FROM library ORDER BY CASE WHEN kind = 'mixed' THEN 0 ELSE 1 END, id;
 
 -- name: GetLibrary :one
 SELECT * FROM library WHERE id = ?;

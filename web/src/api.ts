@@ -5,6 +5,7 @@ export type WorkCard = {
   year?: number
   jav_number?: string
   rating?: number
+  rating_source?: string
   release_family?: string
   region?: string
   region_label?: string
@@ -65,6 +66,7 @@ export type WorkDetail = {
   duration_sec?: number
   synopsis?: string
   critic_rating?: number
+  critic_rating_source?: string
   jav_number?: string
   maker?: string
   label?: string
@@ -123,6 +125,7 @@ export type SeriesCard = {
   title: string
   year?: number
   rating?: number
+  rating_source?: string
   poster_id?: number
   poster?: string
   cover_shape?: 'portrait'
@@ -174,6 +177,7 @@ export type SeriesDetail = {
   end_date?: string
   synopsis?: string
   critic_rating?: number
+  critic_rating_source?: string
   genres?: string[]
   production_countries?: string[]
   tmdb_id?: string

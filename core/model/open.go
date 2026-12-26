@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -51,6 +52,9 @@ func (q *Queries) DB() *sql.DB {
 // migrate applies the additive column migrations that CREATE TABLE IF NOT
 // EXISTS cannot add to an existing database.
 func migrate(db *sql.DB) error {
+	if err := ensureJobTypes(db); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "image", "mid_path", "TEXT"); err != nil {
 		return err
 	}
@@ -92,4 +96,50 @@ func ensureColumn(db *sql.DB, table, column, decl string) error {
 	}
 	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl)
 	return err
+}
+
+// ensureJobTypes rebuilds an existing job table whose CHECK constraint predates
+// the 'organize' job type. New databases already carry it in schema.sql.
+func ensureJobTypes(db *sql.DB) error {
+	var ddl string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'job'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'organize'") {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() { _, _ = db.Exec(`PRAGMA foreign_keys = ON`) }()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	stmts := []string{
+		`CREATE TABLE job_new (
+  id          INTEGER PRIMARY KEY,
+  type        TEXT NOT NULL CHECK (type IN ('scan', 'scrape', 'organize', 'thumbnail', 'probe', 'move', 'delete', 'rename', 'mkdir')),
+  library_id  INTEGER REFERENCES library(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'canceled', 'interrupted')),
+  progress    REAL NOT NULL DEFAULT 0,
+  detail      TEXT,
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  started_at  TEXT,
+  finished_at TEXT
+)`,
+		`INSERT INTO job_new SELECT id, type, library_id, status, progress, detail, error, created_at, started_at, finished_at FROM job`,
+		`DROP TABLE job`,
+		`ALTER TABLE job_new RENAME TO job`,
+		`CREATE INDEX IF NOT EXISTS job_status ON job(status)`,
+		`CREATE INDEX IF NOT EXISTS job_library ON job(library_id, type, status)`,
+	}
+	for _, st := range stmts {
+		if _, err := tx.Exec(st); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }

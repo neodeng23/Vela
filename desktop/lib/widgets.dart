@@ -254,6 +254,44 @@ class PosterCard extends StatelessWidget {
                           filterQuality: FilterQuality.medium,
                           errorBuilder: (_, _, _) => const _PosterPlaceholder(),
                         ),
+                        if (item.rating > 0)
+                          Positioned(
+                            top: 4,
+                            right: 4,
+                            child: Tooltip(
+                              message:
+                                  '${ratingSourceLabel(item.ratingSource)} · ${item.rating.toStringAsFixed(1)} / ${ratingScale(item.ratingSource)}',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.75),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.star,
+                                      size: 10,
+                                      color: Colors.amber,
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      item.rating.toStringAsFixed(1),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.amber,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     )
                   : const _PosterPlaceholder(),

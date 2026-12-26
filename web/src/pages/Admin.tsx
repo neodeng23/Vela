@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import { fmtBytes } from '../format'
 import { Modal } from '../Modal'
 import { Link } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Database, Download, ExternalLink, FileX2, Film, HardDrive, KeyRound, LayoutDashboard, Library as LibraryIcon, ListTodo, Loader2, Plus, QrCode, RefreshCw, Save, ScanLine, Search, Settings, ShieldCheck, Tag as TagIcon, Tags as TagsIcon, Trash2, UserCircle, Users, XCircle } from 'lucide-react'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Activity, AlertTriangle, ArrowLeft, ArrowRightLeft, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Database, Download, ExternalLink, FileX2, Film, Folder, FolderOpen, FolderX, GitMerge, HardDrive, KeyRound, LayoutDashboard, Library as LibraryIcon, ListTodo, Loader2, Plus, QrCode, RefreshCw, Save, ScanLine, Search, Settings, ShieldCheck, Tag as TagIcon, Tags as TagsIcon, Trash2, UserCircle, Users, XCircle } from 'lucide-react'
 import {
   api,
   type Job,
@@ -13,9 +13,10 @@ import {
   type Routing,
   type ScrapeSource,
   type Tag,
+  type WorkList,
 } from '../api'
 
-type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'invalid' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account' | 'settings' | 'logs'
+type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'invalid' | 'organize' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account' | 'settings' | 'logs'
 type Icon = React.ComponentType<{ className?: string }>
 
 const TABS: { key: Tab; label: string }[] = [
@@ -23,6 +24,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'libraries', label: '媒体库' },
   { key: 'unmatched', label: '未匹配' },
   { key: 'duplicates', label: '重复媒体' },
+  { key: 'organize', label: '整理' },
   { key: 'people', label: '演员' },
   { key: 'tags', label: '标签' },
   { key: 'jobs', label: '任务中心' },
@@ -38,6 +40,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
       { key: 'libraries', label: '媒体库', icon: LibraryIcon },
       { key: 'unmatched', label: '未匹配', icon: CircleAlert },
       { key: 'duplicates', label: '重复媒体', icon: Copy },
+      { key: 'organize', label: '整理', icon: FolderOpen },
       { key: 'invalid', label: '无效媒体', icon: FileX2 },
       { key: 'people', label: '演员', icon: Users },
       { key: 'tags', label: '标签', icon: TagsIcon },
@@ -148,6 +151,7 @@ export default function AdminPage() {
         {tab === 'libraries' ? <LibrariesTab /> : null}
         {tab === 'unmatched' ? <UnmatchedTab /> : null}
         {tab === 'duplicates' ? <DuplicatesTab /> : null}
+        {tab === 'organize' ? <OrganizeTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}
         {tab === 'logs' ? <LogsTab /> : null}
         {tab === 'invalid' ? <InvalidMediaTab /> : null}
@@ -982,9 +986,21 @@ const PERSON_CATEGORY_LABELS: Record<string, string> = {
   other: '其他演员',
 }
 
+function syncPeopleUrl(category: string, text: string) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('tab', 'people')
+  if (category) url.searchParams.set('category', category)
+  else url.searchParams.delete('category')
+  if (text.trim()) url.searchParams.set('q', text.trim())
+  else url.searchParams.delete('q')
+  window.history.replaceState(null, '', url)
+}
+
 function PeopleTab() {
-  const [text, setText] = useState('')
-  const [category, setCategory] = useState('')
+  const initial = new URLSearchParams(window.location.search)
+  const [text, setText] = useState(() => initial.get('q') ?? '')
+  const [category, setCategory] = useState(() => initial.get('category') ?? '')
+  const [mergeOpen, setMergeOpen] = useState(false)
   const q = useQuery({
     queryKey: ['persons', 'admin', category],
     queryFn: () =>
@@ -1001,7 +1017,12 @@ function PeopleTab() {
     <div>
       <PageHead
         title="演员"
-        desc="按演员类型分组查看；点进演员页可合并重复演员、改分类、更换头像（Gfriends / 本地上传 / 图片地址，支持裁剪）。"
+        desc="按演员类型分组查看；点进演员页可改分类、更换头像（Gfriends / 本地上传 / 图片地址，支持裁剪）。合并演员：选一个主名，把同名不同人的演员并进去（旧名会记为曾用名，之后自动归类）。"
+        actions={
+          <button type="button" onClick={() => setMergeOpen(true)} className={`${btn} h-8`}>
+            <GitMerge className="h-3.5 w-3.5" /> 合并演员
+          </button>
+        }
       />
       <div className="mb-3 flex flex-wrap gap-1.5">
         {PERSON_CATEGORY_TABS.map((t) => {
@@ -1011,7 +1032,10 @@ function PeopleTab() {
             <button
               key={t.key || 'all'}
               type="button"
-              onClick={() => setCategory(t.key)}
+              onClick={() => {
+                setCategory(t.key)
+                syncPeopleUrl(t.key, text)
+              }}
               className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
                 active ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
               }`}
@@ -1023,7 +1047,15 @@ function PeopleTab() {
       </div>
       <div className="relative mb-3 max-w-72">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选演员名…" className={`${input} w-full pl-9`} />
+        <input
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value)
+            syncPeopleUrl(category, e.target.value)
+          }}
+          placeholder="筛选演员名…"
+          className={`${input} w-full pl-9`}
+        />
       </div>
       {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有演员</EmptyHint> : (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
@@ -1043,7 +1075,142 @@ function PeopleTab() {
           ))}
         </div>
       )}
+      {mergeOpen ? <PersonMergeDialog onClose={() => setMergeOpen(false)} /> : null}
     </div>
+  )
+}
+
+function PersonMergeDialog({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient()
+  const [target, setTarget] = useState<Person | null>(null)
+  const [source, setSource] = useState<Person | null>(null)
+  const [text, setText] = useState('')
+  const [active, setActive] = useState<'target' | 'source'>('target')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const q = useQuery({
+    queryKey: ['persons', 'merge-all'],
+    queryFn: () => api<{ items: Person[] }>('/api/persons?limit=2000'),
+  })
+  const items = (q.data?.items ?? []).filter((p) => {
+    if (target && p.id === target.id) return false
+    if (source && p.id === source.id) return false
+    const t = text.trim().toLowerCase()
+    if (!t) return true
+    return (
+      p.name.toLowerCase().includes(t) ||
+      (p.aliases ?? []).some((a) => a.toLowerCase().includes(t))
+    )
+  })
+  const pick = (p: Person) => {
+    if (active === 'target') setTarget(p)
+    else setSource(p)
+    setActive(active === 'target' ? 'source' : 'target')
+    setText('')
+  }
+  const doMerge = async () => {
+    if (!target || !source) return
+    if (!confirm(`把「${source.name}」合并到「${target.name}」？\n「${source.name}」的作品与别名会并入「${target.name}」，旧名会记成曾用名；之后刮削/导入遇到旧名会自动归到「${target.name}」。`)) return
+    setBusy(true)
+    setMsg('')
+    try {
+      await api('/api/persons/merge', { method: 'POST', body: JSON.stringify({ source_id: source.id, target_id: target.id }) })
+      setMsg(`已把「${source.name}」合并到「${target.name}」`)
+      setSource(null)
+      await qc.invalidateQueries({ queryKey: ['persons'] })
+      await qc.invalidateQueries({ queryKey: ['person-merge-candidates'] })
+    } catch (e) {
+      setMsg('合并失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const slot = (label: string, p: Person | null, which: 'target' | 'source') => (
+    <button
+      type="button"
+      onClick={() => setActive(which)}
+      className={`flex min-h-[64px] w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+        active === which ? 'border-accent/60 bg-accent/[0.06]' : 'border-white/10 bg-bg/60 hover:border-white/25'
+      }`}
+    >
+      <span className="shrink-0 text-[11px] text-dim">{label}</span>
+      {p ? (
+        <span className="flex min-w-0 items-center gap-2">
+          {p.image_id ? (
+            <img src={`/image/${p.image_id}?w=200`} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface2 text-xs text-muted">{p.name.slice(0, 1)}</span>
+          )}
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium">{p.name}</span>
+            <span className="block text-[11px] text-muted">
+              {p.work_count ?? 0} 部 · {PERSON_CATEGORY_LABELS[p.category ?? ''] ?? '未分类'}
+            </span>
+          </span>
+        </span>
+      ) : (
+        <span className="text-xs text-dim">{active === which ? '在下面列表里点选一位演员' : '点击后从列表选择'}</span>
+      )}
+    </button>
+  )
+  return (
+    <Modal open title="合并演员" subtitle="选择保留的主名（主演员）和要被并入的演员；合并后旧名作为曾用名保留" onClose={onClose} widthClass="max-w-2xl">
+      <div className="space-y-3 text-xs">
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+          {slot('主演员（保留）', target, 'target')}
+          <ArrowRightLeft className="mx-auto hidden h-4 w-4 text-dim sm:block" />
+          {slot('并入（合并后消失）', source, 'source')}
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+          <input
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={`搜索演员名或别名，为「${active === 'target' ? '主演员' : '并入演员'}」选人…`}
+            className={`${input} w-full pl-9`}
+          />
+        </div>
+        <div className={`${panel} max-h-72 overflow-y-auto p-1`}>
+          {q.isLoading ? (
+            <div className="p-3 text-muted">加载演员…</div>
+          ) : items.length === 0 ? (
+            <div className="p-3 text-dim">没有匹配的演员</div>
+          ) : (
+            items.slice(0, 300).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => pick(p)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/[0.06]"
+              >
+                {p.image_id ? (
+                  <img src={`/image/${p.image_id}?w=200`} alt="" loading="lazy" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface2 text-[11px] text-muted">{p.name.slice(0, 1)}</span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] text-fg">{p.name}</span>
+                  <span className="block truncate text-[11px] text-dim">
+                    {(p.aliases ?? []).slice(0, 3).join(' / ') || PERSON_CATEGORY_LABELS[p.category ?? ''] || '未分类'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[11px] text-muted">{p.work_count ?? 0} 部</span>
+              </button>
+            ))
+          )}
+        </div>
+        {msg ? <div className="text-muted">{msg}</div> : null}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={`${btn} h-9`}>
+            关闭
+          </button>
+          <button type="button" onClick={() => void doMerge()} disabled={busy || !target || !source} className={`${btnPrimary} h-9`}>
+            {busy ? '合并中…' : '确认合并'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -1246,25 +1413,67 @@ function InvalidMediaTab() {
 
 function DuplicatesTab() {
   const qc = useQueryClient()
-  const q = useQuery({
-    queryKey: ['duplicates-media'],
-    queryFn: () => api<DuplicateList>('/api/duplicates/media'),
-  })
+  const [mode, setMode] = useState<'sha1' | 'works'>('sha1')
   const [keeps, setKeeps] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
-  const keepOf = (g: DuplicateGroup): number =>
-    keeps[g.sha1] && g.files.some((f) => f.id === keeps[g.sha1]) ? keeps[g.sha1] : (g.files[0]?.id ?? 0)
-  const resolve = async (g: DuplicateGroup) => {
+  const sha1Q = useQuery({
+    queryKey: ['duplicates-media'],
+    enabled: mode === 'sha1',
+    queryFn: () => api<DuplicateList>('/api/duplicates/media'),
+  })
+  const worksQ = useQuery({
+    queryKey: ['duplicates-works'],
+    enabled: mode === 'works',
+    queryFn: () => api<WorkDuplicateList>('/api/duplicates/works'),
+  })
+  type GroupView = {
+    key: string
+    title: string
+    meta: string
+    count: number
+    sizeBytes: number
+    wastedBytes: number
+    files: DuplicateFile[]
+  }
+  const q = mode === 'sha1' ? sha1Q : worksQ
+  const data = q.data
+  const groups: GroupView[] =
+    mode === 'sha1'
+      ? ((sha1Q.data?.items ?? []) as DuplicateGroup[]).map((g) => ({
+          key: g.sha1,
+          title: `${g.count} 个重复文件`,
+          meta: `SHA1 ${g.sha1.slice(0, 12)} · 每个 ${fmtBytes(g.size_bytes)}`,
+          count: g.count,
+          sizeBytes: g.size_bytes,
+          wastedBytes: g.wasted_bytes,
+          files: g.files,
+        }))
+      : ((worksQ.data?.items ?? []) as WorkDuplicateGroup[]).map((g) => ({
+          key: g.key,
+          title: g.title || `${g.count} 个文件`,
+          meta: `${g.reason === 'same_work' ? '同一作品多个文件' : '同一部影片（刮削一致）'}${g.jav_number ? ` · ${g.jav_number}` : ''} · 可释放约 ${fmtBytes(g.wasted_bytes)}`,
+          count: g.count,
+          sizeBytes: g.size_bytes,
+          wastedBytes: g.wasted_bytes,
+          files: g.files,
+        }))
+  const keepOf = (g: GroupView): number =>
+    keeps[g.key] && g.files.some((f) => f.id === keeps[g.key]) ? keeps[g.key] : (g.files[0]?.id ?? 0)
+  const resolve = async (g: GroupView) => {
     const keep = keepOf(g)
     const rest = g.files.filter((f) => f.id !== keep).map((f) => f.id)
     if (!keep || rest.length === 0) return
-    if (!confirm(`保留文件 #${keep}，删除同组其余 ${rest.length} 个重复文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`)) return
-    setBusy(g.sha1)
+    const tip =
+      mode === 'sha1'
+        ? `保留文件 #${keep}，删除同组其余 ${rest.length} 个重复文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`
+        : `保留文件 #${keep}（「${g.title}」），删除同一部片子的其余 ${rest.length} 个文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`
+    if (!confirm(tip)) return
+    setBusy(g.key)
     setMsg('')
     try {
       const res = await api<{ ok: boolean; deleted: number; failed: number; results: { file_id: number; ok: boolean; error?: string }[] }>(
-        '/api/duplicates/media/resolve',
+        mode === 'sha1' ? '/api/duplicates/media/resolve' : '/api/duplicates/works/resolve',
         { method: 'POST', body: JSON.stringify({ keep_file_id: keep, delete_file_ids: rest }) },
       )
       setMsg(
@@ -1273,6 +1482,7 @@ function DuplicatesTab() {
           : `完成：保留 #${keep}，删除 ${res.deleted} 个，失败 ${res.failed}（${res.results.filter((r) => !r.ok).slice(0, 2).map((r) => r.error).join('；')}）`,
       )
       await qc.invalidateQueries({ queryKey: ['duplicates-media'] })
+      await qc.invalidateQueries({ queryKey: ['duplicates-works'] })
       await qc.invalidateQueries({ queryKey: ['works'] })
       await qc.invalidateQueries({ queryKey: ['libraries'] })
     } catch (e) {
@@ -1281,40 +1491,58 @@ function DuplicatesTab() {
       setBusy('')
     }
   }
-  const data = q.data
   return (
     <div>
       <PageHead
         title="重复媒体"
-        desc="按文件内容 SHA1 聚合的重复视频（同一内容出现在多个库/作品下）。每组选择一个保留文件，其余会被删除。"
+        desc="两种重复：① 内容相同（文件 SHA1 一致，多为同一文件多份拷贝）；② 同一部片子（刮削到同一个作品/同一身份下的多个文件，大小可能不同）。每组选一个保留文件，其余删除。"
       />
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {([
+          { key: 'sha1', label: '内容相同（SHA1）' },
+          { key: 'works', label: '同一部片子（刮削）' },
+        ] as const).map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            onClick={() => {
+              setMode(m.key)
+              setMsg('')
+            }}
+            className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
+              mode === m.key ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
       <Notice text={msg} />
       {data && data.total_groups > 0 ? (
         <div className="mb-4 grid grid-cols-3 gap-3">
           <div className={`${panel} p-3`}><div className="text-xs text-muted">重复分组</div><div className="mt-1 text-xl font-bold">{data.total_groups}</div></div>
           <div className={`${panel} p-3`}><div className="text-xs text-muted">重复文件</div><div className="mt-1 text-xl font-bold">{data.total_files}</div></div>
-          <div className={`${panel} p-3`}><div className="text-xs text-muted">可释放空间</div><div className="mt-1 text-xl font-bold">{fmtBytes(data.wasted_bytes)}</div></div>
+          <div className={`${panel} p-3`}><div className="text-xs text-muted">可释放空间（约）</div><div className="mt-1 text-xl font-bold">{fmtBytes(data.wasted_bytes)}</div></div>
         </div>
       ) : null}
-      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : !data || data.items.length === 0 ? (
-        <EmptyHint>没有发现内容重复的媒体文件</EmptyHint>
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : groups.length === 0 ? (
+        <EmptyHint>{mode === 'sha1' ? '没有发现内容重复的媒体文件' : '没有发现刮削到同一部片子的重复文件'}</EmptyHint>
       ) : (
         <div className="space-y-4">
-          {data.items.map((g) => {
+          {groups.map((g) => {
             const keep = keepOf(g)
             return (
-              <div key={g.sha1} className={`${panel} p-4`}>
+              <div key={g.key} className={`${panel} p-4`}>
                 <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <span className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-muted">{g.sha1.slice(0, 12)}</span>
-                  <span className="text-sm font-semibold">{g.count} 个重复文件</span>
-                  <span className="text-xs text-muted">每个 {fmtBytes(g.size_bytes)} · 可释放 {fmtBytes(g.wasted_bytes)}</span>
+                  <span className="text-sm font-semibold">{g.title}</span>
+                  <span className="text-xs text-muted">{g.meta}</span>
                   <button
                     type="button"
                     onClick={() => void resolve(g)}
-                    disabled={busy === g.sha1}
+                    disabled={busy === g.key}
                     className="ml-auto rounded-full border border-red-500/35 px-3.5 py-1.5 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
                   >
-                    {busy === g.sha1 ? '删除中…' : `删除其余 ${g.count - 1} 个`}
+                    {busy === g.key ? '删除中…' : `删除其余 ${g.count - 1} 个`}
                   </button>
                 </div>
                 <div className="space-y-1.5">
@@ -1329,9 +1557,9 @@ function DuplicatesTab() {
                       >
                         <input
                           type="radio"
-                          name={`dup-${g.sha1}`}
+                          name={`dup-${g.key}`}
                           checked={active}
-                          onChange={() => setKeeps((prev) => ({ ...prev, [g.sha1]: f.id }))}
+                          onChange={() => setKeeps((prev) => ({ ...prev, [g.key]: f.id }))}
                           className="h-4 w-4 accent-[var(--color-accent)]"
                         />
                         {f.poster_id ? (
@@ -1351,7 +1579,7 @@ function DuplicatesTab() {
                         </span>
                         <span className="shrink-0 text-right text-[11px] text-muted">
                           <span className="block">{fmtBytes(f.size_bytes)}</span>
-                          {f.width && f.height ? <span className="block text-dim">{f.width}×{f.height}</span> : null}
+                          {f.duration_sec ? <span className="block text-dim">{Math.round(f.duration_sec / 60)} 分钟</span> : f.width && f.height ? <span className="block text-dim">{f.width}×{f.height}</span> : null}
                         </span>
                         {active ? <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-white">保留</span> : <span className="shrink-0 text-[10px] text-dim">将删除</span>}
                       </label>
@@ -1365,6 +1593,411 @@ function DuplicatesTab() {
       )}
     </div>
   )
+}
+
+// ─────────────────────────── 整理 ───────────────────────────
+
+type EmptyFolder = { path: string; cid?: string; parent_cid?: string; depth: number }
+type EmptyFolderDetail = { phase?: string; library_name?: string; dirs_scanned?: number; empty_folders?: EmptyFolder[]; done?: boolean }
+
+function OrganizeTab() {
+  const qc = useQueryClient()
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const libraries = libs.data?.items ?? []
+  const [msg, setMsg] = useState('')
+
+  // ── 空文件夹检测
+  const [emptyLib, setEmptyLib] = useState(0)
+  const [jobId, setJobId] = useState(0)
+  const [removed, setRemoved] = useState<Set<string>>(new Set())
+  const [deleting, setDeleting] = useState(false)
+  const job = useQuery({
+    queryKey: ['job', jobId],
+    enabled: jobId > 0,
+    refetchInterval: (query) => {
+      const j = query.state.data as Job | undefined
+      return j && ['done', 'failed', 'canceled', 'interrupted'].includes(j.status) ? false : 1500
+    },
+    queryFn: () => api<Job>(`/api/jobs/${jobId}`),
+  })
+  const detail = (job.data?.detail ?? undefined) as EmptyFolderDetail | undefined
+  const empties = (detail?.empty_folders ?? []).filter((f) => !removed.has(f.path))
+  const running = job.data ? ['queued', 'running'].includes(job.data.status) : false
+  const startCheck = async () => {
+    if (!emptyLib) {
+      setMsg('先选择要检测的媒体库')
+      return
+    }
+    setMsg('')
+    setRemoved(new Set())
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${emptyLib}/empty-folders/check`, { method: 'POST' })
+      setJobId(res.job_id)
+    } catch (e) {
+      setMsg('启动检测失败：' + (e as Error).message)
+    }
+  }
+  const deleteFolders = async (items: EmptyFolder[]) => {
+    if (!items.length) return
+    if (!confirm(`删除 ${items.length} 个空文件夹？\n${emptyLibSource === '115' ? '115 上会进入回收站。' : '本地磁盘上直接删除文件夹（不可恢复）。'}`)) return
+    setDeleting(true)
+    setMsg('')
+    try {
+      const res = await api<{ ok: boolean; deleted: number; failed: number; results: { path: string; ok: boolean; error?: string }[] }>(
+        `/api/libraries/${emptyLib}/empty-folders/delete`,
+        { method: 'POST', body: JSON.stringify({ items: items.map((f) => ({ path: f.path, cid: f.cid, parent_cid: f.parent_cid })) }) },
+      )
+      const okPaths = res.results.filter((r) => r.ok).map((r) => r.path)
+      setRemoved((prev) => new Set([...prev, ...okPaths]))
+      setMsg(
+        res.failed === 0
+          ? `已删除 ${res.deleted} 个空文件夹`
+          : `已删除 ${res.deleted} 个，失败 ${res.failed}（${res.results.filter((r) => !r.ok).slice(0, 2).map((r) => `${r.path}: ${r.error}`).join('；')}）`,
+      )
+      void qc.invalidateQueries({ queryKey: ['folders'] })
+    } catch (e) {
+      setMsg('删除失败：' + (e as Error).message)
+    } finally {
+      setDeleting(false)
+    }
+  }
+  const emptyLibSource = libraries.find((l) => l.id === emptyLib)?.source ?? ''
+
+  // ── 批量移动
+  const [srcLib, setSrcLib] = useState(0)
+  const [dstLib, setDstLib] = useState(0)
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [moveBusy, setMoveBusy] = useState(false)
+  const [moveMsg, setMoveMsg] = useState('')
+  const src = libraries.find((l) => l.id === srcLib)
+  const dst = libraries.find((l) => l.id === dstLib)
+  const dstTargets = src ? libraries.filter((l) => l.source === src.source) : libraries
+  const works = useInfiniteQuery({
+    queryKey: ['organize-works', srcLib, q],
+    enabled: srcLib > 0,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams({ library: String(srcLib), limit: '120', page: String(pageParam), sort: 'recent' })
+      if (q.trim()) qs.set('q', q.trim())
+      return api<WorkList>('/api/works?' + qs.toString())
+    },
+    getNextPageParam: (last) => (last.page * last.limit < last.total ? last.page + 1 : undefined),
+  })
+  const workItems = works.data?.pages.flatMap((pg) => pg.items) ?? []
+  const [dstPath, setDstPath] = useState('')
+  const [dstCidStack, setDstCidStack] = useState<{ cid: string; name: string }[]>([])
+  const [dstFilter, setDstFilter] = useState('')
+  useEffect(() => {
+    if (!dst) return
+    setDstPath('')
+    setDstFilter('')
+    setDstCidStack(dst.source === '115' && dst.root_cid ? [{ cid: dst.root_cid, name: dst.name }] : [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dstLib, dst?.root_cid, dst?.source])
+  const currentCid = dstCidStack.length ? dstCidStack[dstCidStack.length - 1].cid : ''
+  const is115 = dst?.source === '115'
+  const browse115 = useQuery({
+    queryKey: ['organize-browse115', currentCid],
+    enabled: is115 && currentCid !== '',
+    retry: false,
+    queryFn: () => api<{ cid: string; dirs: { id: string; name: string }[] }>(`/api/115/browse?cid=${encodeURIComponent(currentCid)}`),
+  })
+  const browseFs = useQuery({
+    queryKey: ['organize-browseFs', dstLib, dstPath],
+    enabled: dst?.source === 'local',
+    retry: false,
+    queryFn: () => api<{ path: string; dirs: string[] }>(`/api/fs/browse?library_id=${dstLib}&path=${encodeURIComponent(dstPath)}`),
+  })
+  const allDirs: { key: string; name: string }[] = is115
+    ? (browse115.data?.dirs ?? []).map((d) => ({ key: d.id, name: d.name }))
+    : (browseFs.data?.dirs ?? []).map((name) => ({ key: name, name }))
+  const dirs = dstFilter.trim() ? allDirs.filter((d) => d.name.toLowerCase().includes(dstFilter.trim().toLowerCase())) : allDirs
+  const enterDstDir = (name: string, key: string) => {
+    setDstFilter('')
+    if (is115) setDstCidStack((st) => [...st, { cid: key, name }])
+    else setDstPath((p) => (p ? `${p}/${name}` : name))
+  }
+  const dstCrumbs = is115
+    ? dstCidStack
+    : dst
+      ? [{ cid: '', name: dst.name }, ...dstPath.split('/').filter(Boolean).map((p, i, arr) => ({ cid: arr.slice(0, i + 1).join('/'), name: p }))]
+      : []
+  const createDstFolder = async () => {
+    const name = dstFilter.trim()
+    if (!name || !dst) return
+    try {
+      await api('/api/folders', {
+        method: 'POST',
+        body: JSON.stringify(is115 ? { library_id: dstLib, parent_cid: currentCid, name } : { library_id: dstLib, parent_path: dstPath, name }),
+      })
+      setDstFilter('')
+      if (is115) void browse115.refetch()
+      else void browseFs.refetch()
+    } catch (e) {
+      setMoveMsg('新建文件夹失败：' + (e as Error).message)
+    }
+  }
+  const toggleWork = (id: number) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const doBatchMove = async () => {
+    if (!dst) {
+      setMoveMsg('先选择目标媒体库')
+      return
+    }
+    if (picked.size === 0) {
+      setMoveMsg('先勾选要移动的作品')
+      return
+    }
+    if (is115 && !currentCid) {
+      setMoveMsg('目标 115 媒体库缺少 root_cid')
+      return
+    }
+    if (!confirm(`把选中的 ${picked.size} 部作品的全部文件移动到「${dst.name} / ${dstCrumbs.map((c) => c.name).join(' / ')}」？`)) return
+    setMoveBusy(true)
+    setMoveMsg('移动中…')
+    try {
+      const body: Record<string, unknown> = {
+        action: 'move',
+        work_ids: [...picked],
+        target_library_id: dstLib,
+      }
+      if (is115) body.target_cid = currentCid
+      else body.target_path = dstPath
+      const res = await api<{ ok: boolean; total: number; failed: number; results: { ok: boolean; error?: string }[] }>(
+        '/api/works/batch',
+        { method: 'POST', body: JSON.stringify(body) },
+      )
+      setMoveMsg(
+        res.failed === 0
+          ? `完成：${res.total} 个文件全部移动成功`
+          : `完成：成功 ${res.total - res.failed} / ${res.total}，失败 ${res.failed}（${res.results.filter((r) => !r.ok).slice(0, 3).map((r) => r.error).join('；')}）`,
+      )
+      if (res.failed === 0) setPicked(new Set())
+      await qc.invalidateQueries({ queryKey: ['organize-works'] })
+      await qc.invalidateQueries({ queryKey: ['works'] })
+      await qc.invalidateQueries({ queryKey: ['libraries'] })
+    } catch (e) {
+      setMoveMsg('移动失败：' + (e as Error).message)
+    } finally {
+      setMoveBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHead title="整理" desc="库内整理工具：检测并删除空文件夹、批量移动作品到指定媒体库/文件夹。" />
+      <Notice text={msg} />
+
+      <section>
+        <h3 className="mb-2 text-sm font-semibold">空文件夹</h3>
+        <div className={`${panel} p-4`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={emptyLib} onChange={(e) => { setEmptyLib(Number(e.target.value)); setJobId(0); setRemoved(new Set()) }} className={`${input} min-w-44`}>
+              <option value={0}>选择媒体库…</option>
+              {libraries.map((l) => (
+                <option key={l.id} value={l.id}>{l.name}（{l.source} · {l.video_count}）</option>
+              ))}
+            </select>
+            <button type="button" onClick={() => void startCheck()} disabled={running || !emptyLib} className={btnPrimary}>
+              {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
+              {running ? '检测中…' : '检测空文件夹'}
+            </button>
+            {running ? (
+              <span className="text-xs text-muted">
+                已扫描 {detail?.dirs_scanned ?? 0} 个文件夹…（115 库按接口节流逐个列目录，可能较慢；可在任务中心取消）
+              </span>
+            ) : job.data ? (
+              <span className="text-xs text-muted">
+                {job.data.status === 'failed' || job.data.status === 'canceled'
+                  ? `检测${job.data.status === 'canceled' ? '已取消' : '失败'}${job.data.error ? '：' + job.data.error : ''}`
+                  : `扫描 ${detail?.dirs_scanned ?? 0} 个文件夹，发现 ${(detail?.empty_folders ?? []).length} 个空文件夹`}
+              </span>
+            ) : null}
+          </div>
+          {!running && empties.length > 0 ? (
+            <>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span>共 {empties.length} 个空文件夹（已按从深到浅排序）</span>
+                <button
+                  type="button"
+                  onClick={() => void deleteFolders(empties)}
+                  disabled={deleting}
+                  className="ml-auto rounded-full border border-red-500/35 px-3 py-1 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
+                >
+                  {deleting ? '删除中…' : `删除全部 ${empties.length} 个`}
+                </button>
+              </div>
+              <div className={`mt-2 max-h-72 overflow-y-auto rounded-lg border border-white/[0.06] bg-bg/60 p-1`}>
+                {empties.map((f) => (
+                  <div key={f.path} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/[0.04]">
+                    <FolderX className="h-3.5 w-3.5 shrink-0 text-amber-300/80" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted" title={f.path}>{f.path}</span>
+                    <button
+                      type="button"
+                      onClick={() => void deleteFolders([f])}
+                      disabled={deleting}
+                      className="shrink-0 rounded-full border border-red-500/30 px-2.5 py-0.5 text-[11px] text-red-300 hover:border-red-400/60 disabled:opacity-40"
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </section>
+
+      <section>
+        <h3 className="mb-2 text-sm font-semibold">批量移动</h3>
+        <div className={`${panel} p-4`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={srcLib} onChange={(e) => { setSrcLib(Number(e.target.value)); setPicked(new Set()); setMoveMsg('') }} className={`${input} min-w-44`}>
+              <option value={0}>来源媒体库…</option>
+              {libraries.map((l) => (
+                <option key={l.id} value={l.id}>{l.name}（{l.source} · {l.video_count}）</option>
+              ))}
+            </select>
+            <div className="relative min-w-48 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索片名 / 番号…" className={`${input} w-full pl-9`} />
+            </div>
+            <select value={dstLib} onChange={(e) => setDstLib(Number(e.target.value))} className={`${input} min-w-44`}>
+              <option value={0}>目标媒体库…</option>
+              {dstTargets.map((l) => (
+                <option key={l.id} value={l.id}>{l.name}（{l.source}）</option>
+              ))}
+            </select>
+          </div>
+          {dst ? (
+            <div className="mt-3 rounded-xl border border-white/[0.08] bg-bg/70 p-3">
+              <div className="mb-2 flex flex-wrap items-center gap-1 text-xs">
+                {dstCrumbs.map((c, i) => (
+                  <span key={`${c.cid}-${i}`} className="flex items-center gap-1">
+                    {i > 0 ? <ChevronRight className="h-3 w-3 text-dim" /> : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (is115) setDstCidStack((st) => st.slice(0, i + 1))
+                        else setDstPath(c.cid)
+                        setDstFilter('')
+                      }}
+                      className={`rounded px-1.5 py-0.5 hover:bg-white/[0.06] ${i === dstCrumbs.length - 1 ? 'font-medium text-fg' : 'text-muted'}`}
+                    >
+                      {c.name}
+                    </button>
+                  </span>
+                ))}
+                <span className="ml-auto text-[11px] text-dim">目标位置：{dstCrumbs.map((c) => c.name).join(' / ')}</span>
+              </div>
+              <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-white/[0.06] bg-surface p-1">
+                {dirs.length === 0 ? (
+                  <div className="px-2 py-3 text-center text-[11px] text-dim">{dstFilter.trim() ? '没有匹配的文件夹' : '当前文件夹内没有子文件夹'}</div>
+                ) : (
+                  dirs.map((d) => (
+                    <button key={d.key} type="button" onClick={() => enterDstDir(d.name, d.key)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-white/[0.06] hover:text-fg">
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-amber-300/75" />
+                      <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  value={dstFilter}
+                  onChange={(e) => setDstFilter(e.target.value)}
+                  placeholder="筛选文件夹，或输入名称新建…"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-surface px-2.5 text-xs outline-none focus:border-white/25"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const exact = allDirs.find((d) => d.name.toLowerCase() === dstFilter.trim().toLowerCase())
+                      if (exact) enterDstDir(exact.name, exact.key)
+                      else void createDstFolder()
+                    }
+                  }}
+                />
+                <button type="button" onClick={() => void createDstFolder()} disabled={!dstFilter.trim()} className={`${btn} h-8`}>
+                  <Plus className="h-3.5 w-3.5" /> 新建
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {srcLib > 0 ? (
+            <div className="mt-3">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span>已选 {picked.size} 部 / 共 {works.data?.pages[0]?.total ?? 0} 部</span>
+                <button
+                  type="button"
+                  onClick={() => setPicked(picked.size === workItems.length ? new Set() : new Set(workItems.map((w) => w.id)))}
+                  className="rounded-full border border-white/10 px-2.5 py-0.5 hover:text-fg"
+                >
+                  {picked.size === workItems.length && workItems.length > 0 ? '取消全选' : '全选本页'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void doBatchMove()}
+                  disabled={moveBusy || picked.size === 0 || !dst}
+                  className={`${btnPrimary} ml-auto h-8`}
+                >
+                  {moveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
+                  {moveBusy ? '移动中…' : `移动选中（${picked.size}）`}
+                </button>
+                {moveMsg ? <span className="w-full text-muted">{moveMsg}</span> : null}
+              </div>
+              {works.isLoading ? <LoadingBox /> : workItems.length === 0 ? <EmptyHint>没有作品</EmptyHint> : (
+                <div className={`${panel} max-h-96 overflow-y-auto p-1`}>
+                  {workItems.map((w) => (
+                    <label key={w.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-xs hover:bg-white/[0.04]">
+                      <input type="checkbox" checked={picked.has(w.id)} onChange={() => toggleWork(w.id)} className="h-4 w-4 accent-[var(--color-accent)]" />
+                      {w.poster ? <img src={w.poster + '?w=200'} alt="" loading="lazy" className="h-10 w-7 shrink-0 rounded bg-surface2 object-cover" /> : <span className="h-10 w-7 shrink-0 rounded bg-surface2" />}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] text-fg">{w.title}</span>
+                        <span className="block truncate text-[11px] text-dim">
+                          {[w.jav_number, w.year ? String(w.year) : '', w.kind === 'series' ? '剧集' : ''].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                  {works.hasNextPage ? (
+                    <div className="p-2 text-center">
+                      <button type="button" onClick={() => void works.fetchNextPage()} disabled={works.isFetchingNextPage} className={`${btn} h-8`}>
+                        {works.isFetchingNextPage ? '加载中…' : '加载更多'}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+type WorkDuplicateGroup = {
+  key: string
+  reason: string
+  title: string
+  kind?: string
+  jav_number?: string
+  count: number
+  size_bytes: number
+  wasted_bytes: number
+  files: DuplicateFile[]
+}
+type WorkDuplicateList = {
+  items: WorkDuplicateGroup[]
+  total_groups: number
+  total_files: number
+  wasted_bytes: number
 }
 
 // ─────────────────────────── 刮削源 ───────────────────────────

@@ -174,6 +174,7 @@ class ApiClient {
     int? personId,
     int? tagId,
     int? seed,
+    String order = '',
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -181,6 +182,7 @@ class ApiClient {
       'limit': '$limit',
     };
     if (seed != null && seed > 0) query['seed'] = '$seed';
+    if (order.isNotEmpty) query['order'] = order;
     if (noLibraries) {
       query['library'] = '0';
     } else if (libraryIds.isNotEmpty) {
@@ -254,11 +256,13 @@ class ApiClient {
     String? decode,
     int? audio,
     bool forceTranscode = false,
+    bool native = false,
   }) async {
     final query = <String, String>{};
     if (decode != null && decode.isNotEmpty) query['decode'] = decode;
     if (audio != null && audio > 0) query['audio'] = '$audio';
     if (forceTranscode) query['force'] = 'transcode';
+    if (native) query['native'] = '1';
     final j = await _request('GET', '/api/files/$fileId/plan', query: query);
     return PlayPlan.fromJson(asMap(j));
   }
@@ -589,6 +593,8 @@ class ApiClient {
     required String action,
     required List<int> workIds,
     int? targetLibraryId,
+    String? targetCid,
+    String? targetPath,
   }) async {
     return _request(
       'POST',
@@ -597,6 +603,8 @@ class ApiClient {
         'action': action,
         'work_ids': workIds,
         if (targetLibraryId != null) 'target_library_id': targetLibraryId,
+        if (targetCid != null) 'target_cid': targetCid,
+        if (targetPath != null) 'target_path': targetPath,
       },
     );
   }
@@ -646,6 +654,40 @@ class ApiClient {
       _request('GET', '/api/unmatched', query: {'limit': '$limit'});
 
   Future<dynamic> duplicates() => _request('GET', '/api/duplicates/media');
+
+  Future<dynamic> duplicatesWorks() =>
+      _request('GET', '/api/duplicates/works');
+
+  Future<dynamic> resolveDuplicatesWorks({
+    required int keepFileId,
+    required List<int> deleteFileIds,
+  }) async {
+    return _request(
+      'POST',
+      '/api/duplicates/works/resolve',
+      body: {'keep_file_id': keepFileId, 'delete_file_ids': deleteFileIds},
+    );
+  }
+
+  Future<int> checkEmptyFolders(int libraryId) async {
+    final j = await _request(
+      'POST',
+      '/api/libraries/$libraryId/empty-folders/check',
+    );
+    return asInt(asMap(j)['job_id']);
+  }
+
+  Future<dynamic> deleteEmptyFolders(int libraryId, List<Map<String, dynamic>> items) async {
+    return _request(
+      'POST',
+      '/api/libraries/$libraryId/empty-folders/delete',
+      body: {'items': items},
+    );
+  }
+
+  Future<dynamic> scrapePersonProfile(int personId) async {
+    return _request('POST', '/api/persons/$personId/scrape-profile');
+  }
 
   Future<dynamic> resolveDuplicates({
     required int keepFileId,

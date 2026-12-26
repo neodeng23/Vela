@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Activity, Clapperboard, Film, Library, Play, RefreshCw, Star, Tv } from 'lucide-react'
 import { api, fmtDuration, type LibraryCategory, type WorkDetail, type WorkList } from '../api'
+import { ratingScale, ratingSourceLabel } from '../format'
 import { ContinueCard, PosterGrid, PosterGridSkeleton, RowScroller, SectionTitle } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
 
@@ -73,6 +74,7 @@ export default function HomePage() {
           </div>
           <Link
             to="/folders"
+            search={{ library: singleLib.id, mode: 'folders' }}
             className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
           >
             查看目录结构
@@ -180,7 +182,10 @@ export default function HomePage() {
                   {hero?.year ? <span>{hero.year}</span> : null}
                   {hero?.release_date ? <span>{hero.release_date}</span> : null}
                   {hero?.critic_rating ? (
-                    <span className="flex items-center gap-1 text-amber-400">
+                    <span
+                      className="flex cursor-help items-center gap-1 text-amber-400"
+                      title={`${ratingSourceLabel(hero.critic_rating_source)} · ${hero.critic_rating.toFixed(1)} / ${ratingScale(hero.critic_rating_source)}`}
+                    >
                       <Star className="h-3.5 w-3.5 fill-current" />
                       {hero.critic_rating.toFixed(1)}
                     </span>

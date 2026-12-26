@@ -501,6 +501,17 @@ func (s *server) handlePersonMerge(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func() error {
+			// Keep the merged name as an alias of the surviving person so later
+			// scrapes/imports that still use the old name land on the target.
+			if src.NormalizedName == "" || src.NormalizedName == dst.NormalizedName {
+				return nil
+			}
+			return q.InsertPersonAlias(ctx, model.InsertPersonAliasParams{
+				PersonID: req.TargetID, Alias: src.Name, NormalizedAlias: src.NormalizedName,
+				Source: fmt.Sprintf("merge:%d", req.SourceID),
+			})
+		},
+		func() error {
 			return q.MergeWorkPersonRows(ctx, model.MergeWorkPersonRowsParams{PersonID: req.TargetID, PersonID_2: req.SourceID})
 		},
 		func() error { return q.DeleteWorkPersonsByPerson(ctx, req.SourceID) },

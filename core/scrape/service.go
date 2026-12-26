@@ -1014,7 +1014,10 @@ func (s *Service) persistEpisodeStill(ctx context.Context, workID int64, url, ow
 
 func (s *Service) ensurePerson(ctx context.Context, name, gender string, kind Kind, category string) (int64, error) {
 	nn := normalizeName(name)
-	row, err := s.Q.GetPersonByNormalizedName(ctx, nn)
+	// Identity lookup covers aliases and merged performers: a name that was
+	// merged away (or recorded as an alias of another performer) resolves to
+	// the surviving person instead of creating a duplicate.
+	row, err := s.Q.GetPersonByIdentity(ctx, nn)
 	if err == nil {
 		if row.Category == "" && category != "" {
 			_ = s.Q.SetPersonCategory(ctx, model.SetPersonCategoryParams{

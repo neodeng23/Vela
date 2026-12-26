@@ -191,6 +191,18 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// native=1: the caller (Windows desktop client / libmpv) plays the original
+	// file itself, so codec/container/audio checks don't apply — hand back the
+	// untouched stream. Explicit audio/sub/force selections still transcode.
+	if r.URL.Query().Get("native") == "1" &&
+		audioOrd == 0 && subStream == 0 &&
+		!strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "transcode") {
+		writeJSON(w, http.StatusOK, media.Plan{
+			Level: 1, Protocol: "range", Reason: "native client: original stream",
+			Src: streamSrc, OriginalSrc: streamSrc,
+		})
+		return
+	}
 	hlsSrc := func(audio int) string {
 		q := url.Values{}
 		if w := clampMaxWidth(caps.MaxWidth); w > 0 {

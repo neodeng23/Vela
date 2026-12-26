@@ -67,6 +67,12 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	aliasMap := map[int64][]string{}
+	if aliasRows, aerr := s.q.ListAllPersonAliases(ctx); aerr == nil {
+		for _, a := range aliasRows {
+			aliasMap[a.PersonID] = append(aliasMap[a.PersonID], a.Alias)
+		}
+	}
 	out := make([]personJSON, 0, len(rows))
 	for _, row := range rows {
 		if category != "" && row.Category != category {
@@ -74,7 +80,7 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, personJSON{
 			ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category,
-			ImageID: row.ImageID.Int64, WorkCount: row.WorkCount,
+			ImageID: row.ImageID.Int64, WorkCount: row.WorkCount, Aliases: aliasMap[row.ID],
 		})
 	}
 	counts := map[string]int64{}
@@ -421,8 +427,8 @@ func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
 		dimsChanged = true
 	}
 	if req.UserRating != nil {
-		if *req.UserRating < 0 || *req.UserRating > 10 {
-			writeError(w, http.StatusBadRequest, "user_rating must be 0-10")
+		if *req.UserRating < 0 || *req.UserRating > 5 {
+			writeError(w, http.StatusBadRequest, "user_rating must be 0-5 stars")
 			return
 		}
 		dims.UserRating = sql.NullInt64{Int64: *req.UserRating, Valid: *req.UserRating > 0}

@@ -18,12 +18,14 @@ class FoldersPage extends StatefulWidget {
     this.scope,
     this.initialLibraryId = 0,
     this.initialPath = '',
+    this.initialWorksMode = true,
   });
 
   final ApiClient api;
   final LibraryScope? scope;
   final int initialLibraryId;
   final String initialPath;
+  final bool initialWorksMode;
 
   @override
   State<FoldersPage> createState() => _FoldersPageState();
@@ -38,21 +40,36 @@ class _FoldersPageState extends State<FoldersPage> {
   String? _error;
   bool _libsLoading = true;
   // 内容页两种模式：影片（默认，去掉目录结构平铺影片）/ 文件夹（真实目录树）
-  bool _worksMode = true;
+  late bool _worksMode;
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey<_ContentWorksState> _worksKey = GlobalKey<_ContentWorksState>();
 
   @override
   void initState() {
     super.initState();
     _libId = widget.initialLibraryId;
     _path = widget.initialPath;
+    _worksMode = widget.initialWorksMode;
     widget.scope?.addListener(_onScope);
+    _scrollCtrl.addListener(_onScroll);
     _loadLibraries();
   }
 
   @override
   void dispose() {
     widget.scope?.removeListener(_onScope);
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  // 滑到底自动加载下一页（不需要手点「加载更多」）
+  void _onScroll() {
+    if (!_worksMode || !_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 600) {
+      _worksKey.currentState?.loadMore();
+    }
   }
 
   void _onScope() {
@@ -140,6 +157,7 @@ class _FoldersPageState extends State<FoldersPage> {
     final active = _activeLibs;
     final lib = active.where((l) => l.id == _libId).firstOrNull;
     return ListView(
+      controller: _scrollCtrl,
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
         Row(
@@ -282,7 +300,7 @@ class _FoldersPageState extends State<FoldersPage> {
           const SizedBox(height: 12),
           if (_worksMode)
             _ContentWorks(
-              key: ValueKey('content-works-$_libId'),
+              key: _worksKey,
               api: widget.api,
               libId: _libId,
               libKind: lib?.kind ?? '',
@@ -300,6 +318,20 @@ class _FoldersPageState extends State<FoldersPage> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (_path.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final idx = _path.lastIndexOf('/');
+                      _load(idx > 0 ? _path.substring(0, idx) : '');
+                    },
+                    icon: const Icon(Icons.arrow_upward, size: 13),
+                    label: const Text('返回上一级'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      textStyle: const TextStyle(fontSize: 12),
+                    ),
+                  ),
                 InkWell(
                   onTap: () => _load(''),
                   child: Padding(
@@ -1091,7 +1123,8 @@ class _ContentWorksState extends State<_ContentWorks> {
     ('random', '随机'),
   ];
 
-  String _sort = 'recent';
+  String _sort = 'random';
+  String _order = 'desc';
   int _seed = Random().nextInt(99999) + 1;
   int _tagId = 0;
   final List<WorkCard> _items = [];
@@ -1112,6 +1145,24 @@ class _ContentWorksState extends State<_ContentWorks> {
     super.initState();
     _loadTags();
     _load(reset: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ContentWorks oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.libId != widget.libId || oldWidget.libKind != widget.libKind) {
+      _tagId = 0;
+      _items.clear();
+      _total = 0;
+      _loadTags();
+      _load(reset: true);
+    }
+  }
+
+  /// 父页面滚动到底部时调用：自动加载下一页。
+  void loadMore() {
+    if (_loading || _loadingMore || !_hasMore) return;
+    _load();
   }
 
   Future<void> _loadTags() async {
@@ -1151,6 +1202,7 @@ class _ContentWorksState extends State<_ContentWorks> {
         tagId: _tagId > 0 ? _tagId : null,
         page: page,
         limit: 120,
+        order: _sort == 'random' ? '' : _order,
       );
       if (!mounted) return;
       setState(() {
@@ -1233,6 +1285,21 @@ class _ContentWorksState extends State<_ContentWorks> {
                 ),
               ),
             ),
+            if (_sort != 'random')
+              OutlinedButton.icon(
+                onPressed: () {
+                  setState(() => _order = _order == 'asc' ? 'desc' : 'asc');
+                  _load(reset: true);
+                },
+                icon: Icon(
+                  _order == 'asc' ? Icons.arrow_upward : Icons.arrow_downward,
+                  size: 14,
+                ),
+                label: Text(_order == 'asc' ? '升序' : '降序'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
             OutlinedButton.icon(
               onPressed: _refresh,
               icon: const Icon(Icons.refresh, size: 15),

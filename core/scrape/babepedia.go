@@ -169,6 +169,11 @@ var (
 	babeClassRe = regexp.MustCompile(`class=["']([^"']*)["']`)
 )
 
+// babeUnquotedClassRe handles class=img (unquoted attribute): live babepedia
+// pages write the primary portrait anchor as
+// `<a href="/pics/Name.jpg" class=img rel=gallery>`.
+var babeUnquotedClassRe = regexp.MustCompile(`class=([^\s>"']+)`)
+
 var babeMonths = map[string]int{
 	"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
 	"july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
@@ -302,15 +307,23 @@ func (b *Babepedia) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraf
 // babePrimaryPortrait finds the primary profile picture (Peach selects
 // `#profbox2 a.img[href]` with a /pics/ path, i.e. the page's main portrait).
 func babePrimaryPortrait(page, pageURL, base string) string {
-	for _, a := range babeAnchor.FindAllString(page, 200) {
+	for _, a := range babeAnchor.FindAllString(page, -1) {
+		// Only look at the anchor's own opening tag: the nested <img> carries its
+		// own quoted class ("thumbnail thumb1") which must not be mistaken for it.
+		open := a
+		if i := strings.Index(open, ">"); i >= 0 {
+			open = open[:i]
+		}
 		cls := ""
-		if cm := babeClassRe.FindStringSubmatch(a); cm != nil {
+		if cm := babeClassRe.FindStringSubmatch(open); cm != nil {
+			cls = " " + cm[1] + " "
+		} else if cm := babeUnquotedClassRe.FindStringSubmatch(open); cm != nil {
 			cls = " " + cm[1] + " "
 		}
 		if !strings.Contains(cls, " img ") && !strings.Contains(cls, "image") {
 			continue
 		}
-		hm := babeHrefRe.FindStringSubmatch(a)
+		hm := babeHrefRe.FindStringSubmatch(open)
 		if hm == nil {
 			continue
 		}

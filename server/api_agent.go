@@ -55,6 +55,8 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "folders.create", "method": "POST", "path": "/api/folders", "body": map[string]any{"library_id": 0, "parent_cid": "115 可选", "parent_path": "本地可选", "name": "目录名"}, "description": "在指定库/目录下新建文件夹"},
 			{"id": "media.invalid.list", "method": "GET", "path": "/api/media/invalid?limit=300", "description": "列出已失效（115/本地已删除）的媒体文件墓碑（valid=0）"},
 			{"id": "media.invalid.cleanup", "method": "POST", "path": "/api/media/invalid/cleanup", "description": "清理全部 valid=0 的失效媒体文件记录（不删作品）"},
+			{"id": "logs.tail", "method": "GET", "path": "/api/logs?lines=200", "description": "服务端日志最后 N 行（<dataDir>/logs/vela.log）"},
+			{"id": "logs.archive", "method": "GET", "path": "/api/logs/archive", "description": "下载服务端日志 gzip 归档"},
 			{"id": "settings.list", "method": "GET", "path": "/api/settings", "description": "列出可编辑系统设置（tmdb.api_key / javbus.cookie / gfriends.index_path；secret 只返回是否已设置）"},
 			{"id": "settings.put", "method": "PUT", "path": "/api/settings", "body": map[string]any{"key": "tmdb.api_key", "value": ""}, "description": "写入或清空一个系统设置（白名单）"},
 			{"id": "jobs.cancel", "method": "POST", "path": "/api/jobs/{id}/cancel", "description": "取消本进程正在运行的扫描/刮削任务（运行中的任务立即停止，状态置 canceled）"},

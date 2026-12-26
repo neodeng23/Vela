@@ -28,6 +28,11 @@ import (
 
 const hlsSegmentSeconds = 6.0
 
+// hlsCacheVersion is part of every segment cache directory name: bump it
+// whenever SegmentArgs/output changes so old incompatible segments are never
+// served again.
+const hlsCacheVersion = 2
+
 const (
 	// playbackCacheMaxBytes caps <dataDir>/cache (remux + HLS intermediates);
 	// oldest files are evicted when the cache grows past it.
@@ -549,7 +554,7 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 		writeError(w, http.StatusBadGateway, "data dir unavailable")
 		return
 	}
-	dirName := fmt.Sprintf("f%d_%d_w%d_b%d", f.ID, f.SizeBytes, maxWidth, maxBitrate)
+	dirName := fmt.Sprintf("v%d_f%d_%d_w%d_b%d", hlsCacheVersion, f.ID, f.SizeBytes, maxWidth, maxBitrate)
 	if audioOrd > 0 {
 		dirName += fmt.Sprintf("_a%d", audioOrd)
 	}
@@ -565,20 +570,31 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 			}
 			tmp := target + ".tmp"
 			srcWidth := int(f.Width.Int64)
-			// Prefer VideoToolbox hardware H.264 (-allow_sw 0: no silent software
-			// fallback); fall back to libx264 with a fresh timeout if it fails.
-			hwCtx, hwCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-			hwErr := m.Exec(hwCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, "h264_videotoolbox"))
-			hwCancel()
-			if hwErr != nil {
-				os.Remove(tmp)
-				swCtx, swCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-				swErr := m.Exec(swCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, "libx264"))
-				swCancel()
-				if swErr != nil {
-					os.Remove(tmp)
-					return swErr
+			// Prefer VideoToolbox hardware decode + encode, then hardware encode
+			// with software decode, then libx264. Every attempt forces 8-bit
+			// yuv420p H.264 High + stereo AAC so Android Chrome can decode it.
+			attempts := []struct {
+				encoder  string
+				hwDecode bool
+			}{
+				{"h264_videotoolbox", true},
+				{"h264_videotoolbox", false},
+				{"libx264", false},
+			}
+			var lastErr error
+			for _, a := range attempts {
+				segCtx, segCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
+				segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a.encoder, a.hwDecode))
+				segCancel()
+				if segErr == nil {
+					lastErr = nil
+					break
 				}
+				os.Remove(tmp)
+				lastErr = segErr
+			}
+			if lastErr != nil {
+				return lastErr
 			}
 			if err := os.Rename(tmp, target); err != nil {
 				return err

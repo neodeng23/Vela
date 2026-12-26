@@ -139,10 +139,16 @@ func RemuxArgs(input, output, videoCodec, audioCodec string) []string {
 
 // SegmentArgs is one HLS segment encoded to MPEG-TS. encoder is
 // "h264_videotoolbox" (with -allow_sw 0: never silently fall back to software)
-// or "libx264". maxWidth scales down only when srcWidth exceeds it; maxBitrate
-// caps the video bitrate when set.
-func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, encoder string) []string {
+// or "libx264". hwDecode adds VideoToolbox hardware decode before -i (macOS
+// only; callers fall back to software decode when it fails). Output is always
+// 8-bit yuv420p H.264 High + stereo 48k AAC, which every Android/Safari
+// MSE/H.264 decoder can play; 10-bit sources would otherwise stay High 10
+// when libx264 falls back, and 7.1 DTS would become 8-channel AAC.
+func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, encoder string, hwDecode bool) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
+	if hwDecode {
+		args = append(args, "-hwaccel", "videotoolbox")
+	}
 	if start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
@@ -150,9 +156,9 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 		"-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", audioOrdinal), "-sn", "-dn")
 	switch encoder {
 	case "h264_videotoolbox":
-		args = append(args, "-c:v", "h264_videotoolbox", "-allow_sw", "0")
+		args = append(args, "-c:v", "h264_videotoolbox", "-allow_sw", "0", "-pix_fmt", "yuv420p")
 	default:
-		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23")
+		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high")
 	}
 	if maxWidth > 0 && srcWidth > maxWidth {
 		args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", maxWidth))
@@ -160,7 +166,8 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 	if maxBitrate > 0 {
 		args = append(args, "-b:v", strconv.FormatInt(maxBitrate, 10))
 	}
-	args = append(args, "-c:a", "aac", "-b:a", "160k", "-f", "mpegts", output)
+	args = append(args, "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+		"-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", output)
 	return args
 }
 

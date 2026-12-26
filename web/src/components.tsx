@@ -65,14 +65,20 @@ function LibrarySideRail({
   const glyphClass = (glyph: string) =>
     glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'
   return (
-    <div className="flex w-full flex-col items-center gap-1.5">
+    <div
+      className={
+        expanded
+          ? 'flex w-max max-w-[220px] flex-col items-stretch gap-1.5'
+          : 'flex w-12 flex-col items-center gap-1.5'
+      }
+    >
       <button
         type="button"
         onClick={onToggleExpand}
         title={expanded ? '收起媒体库栏' : '展开媒体库栏'}
         aria-label={expanded ? '收起媒体库栏' : '展开媒体库栏'}
-        className={`group flex h-10 shrink-0 items-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-[width,color,background-color,border-color] duration-200 hover:border-white/20 hover:bg-surface2 hover:text-fg ${
-          expanded ? 'w-full gap-2 px-3' : 'w-10 justify-center'
+        className={`group flex h-10 shrink-0 items-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg ${
+          expanded ? 'w-full gap-2 whitespace-nowrap px-3' : 'w-10 justify-center'
         }`}
       >
         {expanded ? (
@@ -84,7 +90,7 @@ function LibrarySideRail({
           <PanelLeftOpen className="h-4.5 w-4.5" />
         )}
       </button>
-      <div className={`h-px bg-white/[0.08] transition-[width] duration-200 ${expanded ? 'w-full' : 'w-7'}`} />
+      <div className={`h-px bg-white/[0.08] ${expanded ? 'w-full' : 'w-7'}`} />
       {filtered ? (
         <button
           type="button"
@@ -92,19 +98,19 @@ function LibrarySideRail({
           title="显示全部媒体库"
           aria-label="显示全部媒体库"
           className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
-            expanded ? 'w-full gap-1.5 px-3 text-[11px]' : 'w-10'
+            expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
           }`}
         >
           <RotateCcw className="h-3.5 w-3.5" />
           {expanded ? <span>全部显示</span> : null}
         </button>
       ) : null}
-      <div className="flex w-full flex-col items-center gap-1.5" role="group" aria-label="媒体库显示开关">
+      <div className={`flex flex-col gap-1.5 ${expanded ? 'w-full items-stretch' : 'w-full items-center'}`} role="group" aria-label="媒体库显示开关">
         {loading
           ? Array.from({ length: 6 }).map((_, i) => (
               <div
                 key={i}
-                className={`h-10 animate-pulse rounded-xl bg-surface transition-[width] duration-200 ${expanded ? 'w-full' : 'w-10'}`}
+                className={`h-10 animate-pulse rounded-xl bg-surface ${expanded ? 'w-full' : 'w-10'}`}
               />
             ))
           : libraries.map((l) => {
@@ -118,8 +124,8 @@ function LibrarySideRail({
                   aria-pressed={enabled}
                   aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
                   title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）`}
-                  className={`relative flex h-10 shrink-0 items-center rounded-xl border font-semibold transition-[width,color,background-color,border-color,opacity] duration-200 ${
-                    expanded ? 'w-full gap-2.5 px-3 text-left' : 'w-10 justify-center'
+                  className={`relative flex h-10 shrink-0 items-center rounded-xl border font-semibold transition-colors ${
+                    expanded ? 'w-full gap-2.5 whitespace-nowrap px-3 text-left' : 'w-10 justify-center'
                   } ${
                     enabled
                       ? 'border-accent/50 bg-accent/15 text-fg hover:border-accent/80'
@@ -270,9 +276,7 @@ export function Shell() {
       ) : (
         <div className="mx-auto flex w-full max-w-[1900px] flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
           <aside
-            className={`hidden shrink-0 transition-[width] duration-200 lg:block ${
-              sidebarCollapsed ? 'w-12' : 'w-40'
-            }`}
+            className={`hidden shrink-0 lg:block ${sidebarCollapsed ? 'w-12' : 'w-max'}`}
           >
             <div className="sticky top-24">
               <LibrarySideRail expanded={!sidebarCollapsed} onToggleExpand={toggleSidebar} />

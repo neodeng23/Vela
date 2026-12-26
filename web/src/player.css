@@ -45,3 +45,37 @@
 .vela-player:-webkit-full-screen::backdrop {
   background: #000;
 }
+
+
+/* Webpage fullscreen ("铺满浏览器"): fills the browser viewport without the
+   Fullscreen API, leaving browser chrome visible. Mirrors Peach's fill mode. */
+.vela-player[data-web-fullscreen='true'] {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  max-width: none !important;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  background: #000;
+}
+
+.vela-player[data-web-fullscreen='true'] .vela-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.vela-player[data-web-fullscreen='true'] .vela-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}

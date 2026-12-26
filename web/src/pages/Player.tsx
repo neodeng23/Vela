@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Camera, Loader2, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { Camera, Expand, Loader2, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX } from 'lucide-react'
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { detectBrowserDecode, useDeviceProfile } from '../device'
@@ -39,6 +39,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const [muted, setMuted] = useState(prefsRef.current.muted)
   const [rate, setRate] = useState(prefsRef.current.rate)
   const [showControls, setShowControls] = useState(true)
+  const [webFullscreen, setWebFullscreen] = useState(false)
 
   const profile = useDeviceProfile()
   const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
@@ -450,6 +451,22 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [])
 
+  // Webpage fullscreen (Peach fill mode): player fills the browser viewport
+  // without the Fullscreen API or hiding browser chrome. ESC / button exits.
+  const toggleWebFullscreen = useCallback(() => {
+    setWebFullscreen((v) => !v)
+    poke()
+  }, [poke])
+
+  useEffect(() => {
+    if (!webFullscreen) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prev
+    }
+  }, [webFullscreen])
+
   const screenshot = useCallback(() => {
     const v = videoRef.current
     if (!v || !v.videoWidth) return
@@ -489,7 +506,14 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       const el = e.target as HTMLElement | null
       if (el && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable)) return
       const k = e.key
-      if (k === ' ' || k === 'k' || k === 'K') {
+      if (k === 'Escape' && webFullscreen) {
+        setWebFullscreen(false)
+        return
+      }
+      if (k === 'w' || k === 'W') {
+        e.preventDefault()
+        toggleWebFullscreen()
+      } else if (k === ' ' || k === 'k' || k === 'K') {
         e.preventDefault()
         togglePlay()
       } else if (k === 'ArrowLeft') {
@@ -513,7 +537,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, screenshot])
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, screenshot, webFullscreen, toggleWebFullscreen])
 
   const onSelectFile = (id: number) => {
     resumedRef.current = false
@@ -594,6 +618,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       <div
         ref={containerRef}
         className="vela-player group relative mx-auto w-full overflow-hidden rounded-xl bg-black"
+        data-web-fullscreen={webFullscreen ? 'true' : undefined}
         style={{ maxWidth: 'min(100%, calc(78vh * 16 / 9))' }}
         onMouseMove={poke}
         onMouseLeave={() => {
@@ -819,6 +844,17 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                   <button type="button" onClick={screenshot} title="截帧 (C)" aria-label="截帧" className={ctlBtn}>
                     <Camera className="h-5 w-5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={toggleWebFullscreen}
+                    title="网页全屏 (W) · 铺满浏览器窗口"
+                    aria-label={webFullscreen ? '退出网页全屏' : '网页全屏'}
+                    aria-pressed={webFullscreen}
+                    className={ctlBtnWide}
+                  >
+                    {webFullscreen ? <Shrink className="h-5 w-5" /> : <Expand className="h-5 w-5" />}
+                    <span className="text-[11px]">{webFullscreen ? '退出网页全屏' : '网页全屏'}</span>
+                  </button>
                   <button type="button" onClick={toggleFullscreen} title="全屏 (F) · 显示器全屏" aria-label="全屏" className={ctlBtnWide}>
                     {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
                     <span className="text-[11px]">{isFullscreen ? '退出全屏' : '全屏'}</span>
@@ -837,7 +873,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             {plan.data.reason ? ` · ${plan.data.reason}` : ''}
           </span>
           <span className="text-dim">
-            {touch ? '点画面显示/隐藏控制栏 · 全屏按钮切显示器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 全屏 · M 静音 · C 截帧'}
+            {touch ? '点画面显示/隐藏控制栏 · 网页全屏铺满浏览器 · 全屏切显示器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 显示器全屏 · W 网页全屏 · M 静音 · C 截帧'}
           </span>
         </div>
       ) : null}

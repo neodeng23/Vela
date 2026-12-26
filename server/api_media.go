@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -560,51 +561,83 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	}
 	dir := filepath.Join(s.dataDir, "cache", "hls", dirName)
 	target := filepath.Join(dir, name)
-	if st, err := os.Stat(target); err != nil || st.Size() == 0 {
+	cacheReady := func() bool {
+		st, err := os.Stat(target)
+		return err == nil && st.Size() > 0
+	}
+	if !cacheReady() {
 		input := s.mediaInput(f, lib)
 		m := s.transcodeManager()
 		key := "hls:" + target
-		err := m.Run(key, func() error {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return err
-			}
-			tmp := target + ".tmp"
-			srcWidth := int(f.Width.Int64)
-			// Prefer VideoToolbox hardware decode + encode, then hardware encode
-			// with software decode, then libx264. Every attempt forces 8-bit
-			// yuv420p H.264 High + stereo AAC so Android Chrome can decode it.
-			attempts := []struct {
-				encoder  string
-				hwDecode bool
-			}{
-				{"h264_videotoolbox", true},
-				{"h264_videotoolbox", false},
-				{"libx264", false},
-			}
-			var lastErr error
-			for _, a := range attempts {
-				segCtx, segCancel := context.WithTimeout(context.Background(), transcode.SegmentTimeout)
-				segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a.encoder, a.hwDecode))
-				segCancel()
-				if segErr == nil {
-					lastErr = nil
-					break
+		genErr := func() error {
+			if lib.Source == "115" {
+				// A 115 direct link allows only 2 upstream connections (c=2) and
+				// one ffmpeg opens up to 2 HTTP Range connections by itself. If
+				// two ffmpeg processes read the same pickcode through relayGate(2)
+				// they deadlock waiting for each other's slots; serialize all
+				// ffmpeg reads of one 115 pickcode (like SakuraMedia's Semaphore(2)
+				// lease, but one reader per lease).
+				gateKey := f.Pickcode.String
+				if gateKey == "" {
+					gateKey = fmt.Sprintf("file:%d", f.ID)
 				}
-				os.Remove(tmp)
-				lastErr = segErr
+				release, aerr := s.hlsSourceGate.acquire(r.Context(), gateKey)
+				if aerr != nil {
+					return aerr
+				}
+				defer release()
+				if cacheReady() {
+					return nil
+				}
 			}
-			if lastErr != nil {
-				return lastErr
+			return m.Run(r.Context(), key, func(jobCtx context.Context) error {
+				if cacheReady() {
+					return nil
+				}
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
+				tmp := target + ".tmp"
+				defer os.Remove(tmp)
+				srcWidth := int(f.Width.Int64)
+				needScale := maxWidth > 0 && srcWidth > maxWidth
+				attempts := transcode.SegmentAttempts(runtime.GOOS, f.VideoCodec.String, needScale)
+				var lastErr error
+				for _, a := range attempts {
+					if jobCtx.Err() != nil {
+						return jobCtx.Err()
+					}
+					segCtx, segCancel := context.WithTimeout(jobCtx, transcode.SegmentTimeout)
+					segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a))
+					segCancel()
+					if segErr == nil {
+						lastErr = nil
+						break
+					}
+					os.Remove(tmp)
+					lastErr = segErr
+					if jobCtx.Err() != nil {
+						return jobCtx.Err()
+					}
+				}
+				if lastErr != nil {
+					return lastErr
+				}
+				if st, err := os.Stat(tmp); err != nil || st.Size() == 0 {
+					return fmt.Errorf("ffmpeg wrote no segment data")
+				}
+				if err := os.Rename(tmp, target); err != nil {
+					return err
+				}
+				prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
+				return nil
+			})
+		}()
+		if genErr != nil {
+			if r.Context().Err() != nil || errors.Is(genErr, context.Canceled) {
+				return
 			}
-			if err := os.Rename(tmp, target); err != nil {
-				return err
-			}
-			prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
-			return nil
-		})
-		if err != nil {
-			m.Reset(key)
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeError(w, http.StatusBadGateway, genErr.Error())
 			return
 		}
 	}
@@ -620,6 +653,7 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, name, st.ModTime(), file)
 }
 

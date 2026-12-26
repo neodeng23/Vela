@@ -28,11 +28,13 @@ export function getDeviceProfile(): DeviceProfile {
     typeof window !== 'undefined' && window.screen
       ? Math.max(window.screen.width || 0, window.screen.height || 0)
       : 0
-  // Android Chrome/小米平板 can request the desktop site by default: the UA
-  // then looks like desktop Linux, so also treat a large coarse-pointer touch
-  // screen as a tablet and apply the 1080p/10Mbps caps.
-  const touchTablet = coarse && touchPoints > 0 && screenLong >= 768
-  const tablet = /iPad/i.test(ua) || iPadOS || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || touchTablet
+  // Android Chrome/小米平板 can request the desktop site: the UA then looks
+  // like desktop Linux and (on some builds) pointer is reported as fine. A
+  // large touch screen is still a tablet; without the 1080p/10Mbps caps the
+  // server transcodes 4K HEVC to 4K H.264, which takes longer than hls.js's
+  // time-to-first-byte budget.
+  const bigTouch = touchPoints > 0 && screenLong >= 1024
+  const tablet = /iPad/i.test(ua) || iPadOS || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || bigTouch
   const mobile = headset || tablet || /Android|iPhone|iPod|Mobile/i.test(ua) || (coarse && touchPoints > 0)
   cached = {
     mobile,

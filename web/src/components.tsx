@@ -252,7 +252,7 @@ export function Shell() {
             </Link>
             <Link to="/folders" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
               <FolderOpen className="h-4 w-4" />
-              文件夹
+              目录
             </Link>
             <Link to="/search" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
               <Search className="h-4 w-4" />
@@ -300,7 +300,7 @@ export function Shell() {
         className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-surface px-2 py-1.5 shadow-2xl md:hidden"
       >
         <MobileNavItem to="/" label="首页" icon={<Home className="h-4.5 w-4.5" />} />
-        <MobileNavItem to="/folders" label="文件夹" icon={<FolderOpen className="h-4.5 w-4.5" />} />
+        <MobileNavItem to="/folders" label="目录" icon={<FolderOpen className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/search" label="搜索" icon={<Search className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/admin" label="管理" icon={<Settings className="h-4.5 w-4.5" />} />
       </nav>

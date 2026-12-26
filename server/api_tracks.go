@@ -140,10 +140,16 @@ func (s *server) handleFileTracks(w http.ResponseWriter, r *http.Request) {
 		case "subtitle":
 			codec := st.Codec.String
 			key := fmt.Sprintf("emb-%d", subOrd)
+			// Embedded subtitle extraction runs ffmpeg over the whole video.
+			// For 115-hosted files that would download the entire movie and
+			// compete with HLS segment transcoding for the c=2 upstream link
+			// (deadlocking playback), so 115 embedded subtitles are not
+			// offered as convertible; sidecar subtitles still work.
+			convertible := lib.Source != "115" && textSubtitleCodec(codec)
 			item := subtitleTrackJSON{
 				Key: key, Source: "embedded", Ordinal: subOrd, Index: st.Index,
 				Codec: codec, Language: st.Language.String, Title: st.Title.String,
-				Default: st.IsDefault != 0, Convertible: textSubtitleCodec(codec),
+				Default: st.IsDefault != 0, Convertible: convertible,
 			}
 			if item.Convertible {
 				item.URL = fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key)
@@ -296,6 +302,10 @@ func (s *server) handleFileSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		writeError(w, http.StatusNotFound, "subtitle track not found")
+		return
+	}
+	if lib.Source == "115" {
+		writeError(w, http.StatusUnsupportedMediaType, "embedded subtitles on 115 are not supported; use a sidecar subtitle")
 		return
 	}
 	if !textSubtitleCodec(codec) {

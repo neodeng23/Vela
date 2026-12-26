@@ -184,6 +184,13 @@ export type FolderFile = {
   title: string
   kind: string
   relative_path: string
+  poster_id?: number
+  poster?: string
+  cover_shape?: 'landscape' | 'portrait'
+  year?: number
+  duration_sec?: number
+  series_title?: string
+  episode_number?: number
 }
 export type FolderBrowse = {
   library_id: number

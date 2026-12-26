@@ -316,8 +316,10 @@ func (t *TMDB) fetchTV(ctx context.Context, id string) (*Draft, error) {
 		ProductionCountries []struct {
 			ISO31661 string `json:"iso_3166_1"`
 		} `json:"production_countries"`
-		Credits     tmdbCredits `json:"credits"`
-		ExternalIDs struct {
+		// aggregate_credits is the TV cast/crew across all seasons;
+		// credits.cast only lists the latest season's regulars.
+		AggregateCredits tmdbAggregateCredits `json:"aggregate_credits"`
+		ExternalIDs      struct {
 			IMDbID string `json:"imdb_id"`
 		} `json:"external_ids"`
 		ContentRatings struct {
@@ -335,7 +337,7 @@ func (t *TMDB) fetchTV(ctx context.Context, id string) (*Draft, error) {
 			PosterPath   string `json:"poster_path"`
 		} `json:"seasons"`
 	}
-	params := url.Values{"append_to_response": {"credits,content_ratings,external_ids"}}
+	params := url.Values{"append_to_response": {"aggregate_credits,content_ratings,external_ids"}}
 	if err := t.get(ctx, "/tv/"+id, params, &m); err != nil {
 		return nil, err
 	}
@@ -394,7 +396,7 @@ func (t *TMDB) fetchTV(ctx context.Context, id string) (*Draft, error) {
 		}
 	}
 	d.OfficialRating = pickContentRating(m.ContentRatings.Results)
-	d.Actors = append(d.Actors, creditsActors(m.Credits, "actor")...)
+	d.Actors = append(d.Actors, aggregateCreditsActors(m.AggregateCredits)...)
 	for _, s := range m.Seasons {
 		if s.SeasonNumber <= 0 {
 			continue
@@ -512,6 +514,67 @@ func pickContentRating(results []struct {
 		}
 	}
 	return ""
+}
+
+// tmdbAggregateCredits is TMDB's aggregate_credits block (TV): the cast and
+// crew across every season, with per-person roles/jobs lists.
+type tmdbAggregateCredits struct {
+	Cast []struct {
+		Name  string `json:"name"`
+		Order int    `json:"order"`
+		Roles []struct {
+			Character string `json:"character"`
+		} `json:"roles"`
+	} `json:"cast"`
+	Crew []struct {
+		Name string `json:"name"`
+		Jobs []struct {
+			Job string `json:"job"`
+		} `json:"jobs"`
+	} `json:"crew"`
+}
+
+// aggregateCreditsActors maps aggregate_credits the same way creditsActors
+// maps credits: first 20 cast plus director / writer crew. For TV this is the
+// whole-run cast (credits.cast only lists the latest season's regulars).
+func aggregateCreditsActors(c tmdbAggregateCredits) []Actor {
+	var out []Actor
+	for i, a := range c.Cast {
+		if i >= 20 {
+			break
+		}
+		if strings.TrimSpace(a.Name) == "" {
+			continue
+		}
+		character := ""
+		if len(a.Roles) > 0 {
+			character = a.Roles[0].Character
+		}
+		out = append(out, Actor{Name: a.Name, Character: character, Role: "actor", Order: a.Order})
+	}
+	writers := 0
+	for _, cw := range c.Crew {
+		if strings.TrimSpace(cw.Name) == "" {
+			continue
+		}
+		director, writer := false, false
+		for _, j := range cw.Jobs {
+			switch j.Job {
+			case "Director":
+				director = true
+			case "Writer", "Screenplay":
+				writer = true
+			}
+		}
+		switch {
+		case director:
+			out = append(out, Actor{Name: cw.Name, Role: "director", Order: 1000})
+		case writer && writers < 3:
+			out = append(out, Actor{Name: cw.Name, Role: "writer", Order: 1100 + writers})
+			writers++
+		}
+	}
+	return out
 }
 
 // creditsActors maps TMDB credits: cast (first 20) plus director / writer crew.

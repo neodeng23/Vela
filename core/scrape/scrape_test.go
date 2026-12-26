@@ -321,6 +321,13 @@ func TestTMDBTVFetchSeasonEpisodes(t *testing.T) {
 				"id":70523,"name":"暗黑","original_name":"Dark","overview":"剧集简介","first_air_date":"2017-12-01",
 				"last_air_date":"2020-06-27","status":"Ended","vote_average":8.4,"poster_path":"/dark.jpg",
 				"episode_run_time":[52],"genres":[{"name":"科幻"}],
+				"aggregate_credits":{
+					"cast":[
+						{"name":"路易斯·霍夫曼","order":0,"roles":[{"character":"Jonas Kahnwald","episode_count":26}]},
+						{"name":"丽莎·维卡","order":1,"roles":[{"character":"Martha Nielsen","episode_count":26}]}
+					],
+					"crew":[{"name":"巴伦·博·欧达尔","jobs":[{"job":"Director"}]},{"name":"Jantje Friese","jobs":[{"job":"Writer"}]}]
+				},
 				"seasons":[
 					{"season_number":0,"name":"特别篇","episode_count":3},
 					{"season_number":1,"name":"第 1 季","overview":"第一季","air_date":"2017-12-01","episode_count":2,"poster_path":"/s1.jpg"}
@@ -361,6 +368,24 @@ func TestTMDBTVFetchSeasonEpisodes(t *testing.T) {
 	if ep.Number != 1 || ep.Title != "秘密" || ep.Overview != "简介一" || ep.AirDate != "2017-12-01" ||
 		ep.StillURL != "https://image.tmdb.org/t/p/original/e1.jpg" || ep.RuntimeSec != 52*60 {
 		t.Fatalf("episode = %+v", ep)
+	}
+	// TV cast comes from aggregate_credits (the whole-run cast).
+	var actors, director, writer string
+	for _, a := range d.Actors {
+		switch a.Role {
+		case "actor":
+			actors += a.Name + ";"
+			if a.Character == "Jonas Kahnwald" && a.Name != "路易斯·霍夫曼" {
+				t.Fatalf("character = %+v", a)
+			}
+		case "director":
+			director = a.Name
+		case "writer":
+			writer = a.Name
+		}
+	}
+	if actors != "路易斯·霍夫曼;丽莎·维卡;" || director != "巴伦·博·欧达尔" || writer != "Jantje Friese" {
+		t.Fatalf("actors = %q director=%q writer=%q", actors, director, writer)
 	}
 }
 

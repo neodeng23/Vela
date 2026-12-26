@@ -53,9 +53,11 @@ class _HomePageState extends State<HomePage> {
     try {
       final contF = widget.api.continueWatching(
         libraryIds: widget.scope.selected,
+        noLibraries: widget.scope.isNone,
       );
       final worksF = widget.api.works(
         libraryIds: widget.scope.selected,
+        noLibraries: widget.scope.isNone,
         limit: 30,
       );
       final cont = await contF;
@@ -131,8 +133,10 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                '已筛选 ${widget.scope.selected.length} 个媒体库：'
-                '${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
+                widget.scope.isNone
+                    ? '已隐藏全部媒体库'
+                    : '已显示 ${widget.scope.selected.length} 个媒体库：'
+                          '${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
                 style: const TextStyle(fontSize: 12, color: VelaColors.muted),
               ),
             ),

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -396,12 +397,29 @@ func TestMediaPlanRemuxAndHLSPlaylist(t *testing.T) {
 	h := s.routes()
 	base := "/api/files/" + strconv.FormatInt(fid, 10)
 
-	// HEVC 10-bit decodable + incompatible audio (DTS) -> level 2 remux; in the
-	// test server there is no data dir, so it falls back to HLS.
+	// HEVC 10-bit decodable + incompatible audio (DTS) -> level 2; without a
+	// cached remux this must be on-demand HLS immediately (never block on a
+	// whole-file remux of a 115 movie).
 	rec := doRequest(h, http.MethodGet, base+"/plan?decode=hevc,hevc10", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"level":2`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"level":2`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) || !strings.Contains(rec.Body.String(), `"processing":false`) {
 		t.Fatalf("level2 fallback plan = %d %s", rec.Code, rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), `/hls/index.m3u8`) {
+		t.Fatalf("level2 hls src missing: %s", rec.Body.String())
+	}
+	// Cached remux is still served via Range when it exists.
+	s.dataDir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(s.dataDir, "cache", "remux"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.dataDir, "cache", "remux", fmt.Sprintf("f%d_4000000000.mp4", fid)), []byte("cached"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, base+"/plan?decode=hevc,hevc10", "")
+	if !strings.Contains(rec.Body.String(), `"protocol":"range"`) || !strings.Contains(rec.Body.String(), `"processing":false`) || !strings.Contains(rec.Body.String(), `remux=1`) {
+		t.Fatalf("level2 cached remux plan = %s", rec.Body.String())
+	}
+	_ = os.Remove(filepath.Join(s.dataDir, "cache", "remux", fmt.Sprintf("f%d_4000000000.mp4", fid)))
 	// without HEVC decoding -> level 5 HLS transcode
 	rec = doRequest(h, http.MethodGet, base+"/plan?decode=", "")
 	if !strings.Contains(rec.Body.String(), `"level":5`) || !strings.Contains(rec.Body.String(), `"protocol":"hls"`) {

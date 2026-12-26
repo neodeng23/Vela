@@ -49,15 +49,68 @@ function HeaderSearch() {
 }
 
 
+function libraryGlyph(name: string): string {
+  const chars = Array.from(name.trim())
+  return chars.length <= 3 ? chars.join('') : chars[0]
+}
+
+function CollapsedLibraryRail({ onExpand }: { onExpand: () => void }) {
+  const { libraries, loading, selected, toggle } = useLibraryFilter()
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <button
+        type="button"
+        onClick={onExpand}
+        title="展开媒体库栏"
+        aria-label="展开媒体库栏"
+        className="group flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg"
+      >
+        <PanelLeftOpen className="h-4.5 w-4.5" />
+      </button>
+      <div className="h-px w-7 bg-white/[0.08]" />
+      <div className="flex flex-col items-center gap-1.5" role="group" aria-label="媒体库显示开关">
+        {loading
+          ? Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-10 w-10 animate-pulse rounded-xl bg-surface" />
+            ))
+          : libraries.map((l) => {
+              const enabled = selected.includes(l.id)
+              const glyph = libraryGlyph(l.name)
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => toggle(l.id)}
+                  aria-pressed={enabled}
+                  aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
+                  title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}）`}
+                  className={`relative flex h-10 w-10 items-center justify-center rounded-xl border font-semibold transition-colors ${
+                    enabled
+                      ? 'border-accent/50 bg-accent/15 text-fg hover:border-accent/80'
+                      : 'border-white/[0.06] bg-surface/50 text-dim opacity-55 hover:opacity-90'
+                  }`}
+                >
+                  <span className={glyph.length >= 3 ? 'text-[9px] tracking-tight' : glyph.length === 2 ? 'text-[11px]' : 'text-[13px]'}>
+                    {glyph}
+                  </span>
+                  {enabled ? <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent" /> : null}
+                </button>
+              )
+            })}
+      </div>
+    </div>
+  )
+}
+
 function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
-  const { libraries, loading, selected, selectOnly, toggle, clear } = useLibraryFilter()
+  const { libraries, loading, selected, filtered, selectOnly, toggle, clear } = useLibraryFilter()
   const totalVideos = libraries.reduce((n, l) => n + l.video_count, 0)
   return (
     <div className="rounded-xl border border-white/[0.06] bg-surface p-2.5">
       <div className="flex items-center justify-between gap-1 px-2 pb-1.5 pt-1">
         <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-dim">媒体库</span>
         <div className="flex items-center gap-1">
-          {selected.length > 0 ? (
+          {filtered ? (
             <button type="button" onClick={clear} className="text-[11px] text-muted hover:text-fg">
               全部
             </button>
@@ -79,10 +132,10 @@ function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
         type="button"
         onClick={clear}
         className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] transition-colors ${
-          selected.length === 0 ? 'bg-white/[0.08] font-medium text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'
+          !filtered ? 'bg-white/[0.08] font-medium text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'
         }`}
       >
-        <LibraryIcon className={`h-3.5 w-3.5 ${selected.length === 0 ? 'text-accent' : ''}`} />
+        <LibraryIcon className={`h-3.5 w-3.5 ${!filtered ? 'text-accent' : ''}`} />
         <span className="min-w-0 flex-1 truncate">全部媒体库</span>
         <span className="text-[11px] text-dim">{libraries.length}</span>
       </button>
@@ -123,7 +176,7 @@ function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
       {!loading && libraries.length > 0 ? (
         <div className="mt-2 border-t border-white/[0.06] px-2 pb-1 pt-2 text-[10px] leading-relaxed text-dim">
-          点名称单库切换 · 勾选框可多选 · 共 {totalVideos.toLocaleString('zh-CN')} 个视频
+          点名称单库切换 · 勾选框逐个开关 · 共 {totalVideos.toLocaleString('zh-CN')} 个视频
         </div>
       ) : null}
     </div>
@@ -131,14 +184,14 @@ function LibrarySidebar({ onCollapse }: { onCollapse?: () => void }) {
 }
 
 function LibraryRail() {
-  const { libraries, loading, selected, selectOnly, toggle, clear } = useLibraryFilter()
+  const { libraries, loading, selected, filtered, selectOnly, toggle, clear } = useLibraryFilter()
   return (
     <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
       <button
         type="button"
         onClick={clear}
         className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
-          selected.length === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted'
+          !filtered ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted'
         }`}
       >
         全部
@@ -256,15 +309,7 @@ export function Shell() {
           >
             <div className="sticky top-24">
               {sidebarCollapsed ? (
-                <button
-                  type="button"
-                  onClick={toggleSidebar}
-                  title="展开媒体库栏"
-                  aria-label="展开媒体库栏"
-                  className="group mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg"
-                >
-                  <PanelLeftOpen className="h-4.5 w-4.5" />
-                </button>
+                <CollapsedLibraryRail onExpand={toggleSidebar} />
               ) : (
                 <LibrarySidebar onCollapse={toggleSidebar} />
               )}

@@ -213,35 +213,10 @@ class _ShellPageState extends State<ShellPage> {
                       if (_sidebarCollapsed)
                         SizedBox(
                           width: 52,
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Tooltip(
-                                message: '展开媒体库栏',
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () =>
-                                      setState(() => _sidebarCollapsed = false),
-                                  child: Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: VelaColors.surface,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: VelaColors.line,
-                                      ),
-                                    ),
-                                    child: const Icon(
-                                      Icons.keyboard_double_arrow_right,
-                                      size: 18,
-                                      color: VelaColors.muted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                          child: _CollapsedLibraryRail(
+                            scope: scope,
+                            onExpand: () =>
+                                setState(() => _sidebarCollapsed = false),
                           ),
                         )
                       else
@@ -380,6 +355,135 @@ class _TopBar extends StatelessWidget {
           const WindowControls(),
         ],
       ),
+    );
+  }
+}
+
+String _libraryGlyph(String name) {
+  final t = name.trim();
+  return t.runes.length <= 3 ? t : String.fromCharCode(t.runes.first);
+}
+
+class _CollapsedLibraryRail extends StatelessWidget {
+  const _CollapsedLibraryRail({required this.scope, required this.onExpand});
+
+  final LibraryScope scope;
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: scope,
+      builder: (context, _) {
+        return ListView(
+          padding: const EdgeInsets.only(top: 12, bottom: 16),
+          children: [
+            Center(
+              child: Tooltip(
+                message: '展开媒体库栏',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: onExpand,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: VelaColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: VelaColors.line),
+                    ),
+                    child: const Icon(
+                      Icons.keyboard_double_arrow_right,
+                      size: 18,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: Container(width: 28, height: 1, color: VelaColors.line),
+            ),
+            const SizedBox(height: 8),
+            if (scope.loading)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Center(
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else
+              for (final l in scope.libraries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Center(
+                    child: Tooltip(
+                      message:
+                          '${l.name} · ${l.videoCount} 个视频（'
+                          '${scope.contains(l.id) ? '已显示，点击隐藏' : '已隐藏，点击显示'}）',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => scope.toggle(l.id),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: scope.contains(l.id)
+                                ? VelaColors.accent.withValues(alpha: 0.16)
+                                : VelaColors.surface.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: scope.contains(l.id)
+                                  ? VelaColors.accent.withValues(alpha: 0.6)
+                                  : VelaColors.line,
+                            ),
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Text(
+                                _libraryGlyph(l.name),
+                                style: TextStyle(
+                                  fontSize:
+                                      _libraryGlyph(l.name).runes.length >= 3
+                                      ? 9
+                                      : _libraryGlyph(l.name).runes.length == 2
+                                      ? 11
+                                      : 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: scope.contains(l.id)
+                                      ? VelaColors.fg
+                                      : VelaColors.dim,
+                                ),
+                              ),
+                              if (scope.contains(l.id))
+                                Positioned(
+                                  right: 4,
+                                  top: 4,
+                                  child: Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: const BoxDecoration(
+                                      color: VelaColors.accent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 }
@@ -536,7 +640,7 @@ class _LibrarySidebar extends StatelessWidget {
                 child: Text(
                   scope.libraries.isEmpty
                       ? ''
-                      : '点名称单库切换 · 勾选框可多选 · 共 $total 个视频',
+                      : '点名称单库切换 · 勾选框逐个开关 · 共 $total 个视频',
                   style: const TextStyle(
                     fontSize: 10,
                     height: 1.45,

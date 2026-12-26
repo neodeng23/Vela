@@ -56,6 +56,7 @@ class _SearchPageState extends State<SearchPage> {
         q: q,
         limit: 120,
         libraryIds: widget.scope.selected,
+        noLibraries: widget.scope.isNone,
       );
       if (!mounted) return;
       setState(() => _items = res.items);
@@ -99,7 +100,9 @@ class _SearchPageState extends State<SearchPage> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '媒体库筛选：${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
+                widget.scope.isNone
+                    ? '媒体库筛选：全部已隐藏'
+                    : '媒体库筛选：${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
                 style: const TextStyle(fontSize: 12, color: VelaColors.muted),
               ),
             ),

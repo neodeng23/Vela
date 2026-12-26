@@ -215,3 +215,15 @@ func TestAvatarUploadMultipart(t *testing.T) {
 		t.Fatalf("uploaded dims = %dx%d err=%v", iw, ih, err)
 	}
 }
+
+func TestParseLibraryCSVNoneSentinel(t *testing.T) {
+	if got := parseLibraryCSV("0"); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("none sentinel = %v", got)
+	}
+	if got := parseLibraryCSV("1,2"); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("csv = %v", got)
+	}
+	if got := parseLibraryCSV(""); len(got) != 0 {
+		t.Fatalf("empty = %v", got)
+	}
+}

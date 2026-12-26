@@ -296,7 +296,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
             (j) => _SubtitleCue(
               asDouble(j['start']),
               asDouble(j['end']),
-              asStr(j['text']),
+              _cleanCueText(asStr(j['text'])),
             ),
           )
           .toList();
@@ -309,21 +309,31 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
+  String _cleanCueText(String raw) {
+    return raw
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&nbsp;', ' ')
+        .trim();
+  }
+
   void _updateActiveCue(int sec) {
     if (_disposed || _chunkSub == null) return;
     final t = sec.toDouble();
-    var text = '';
+    final texts = <String>[];
     for (final idx in [sec ~/ 60, (sec ~/ 60) + 1]) {
       final cues = _chunkCache[idx];
       if (cues == null) continue;
       for (final c in cues) {
-        if (t >= c.start && t < c.end) {
-          text = c.text;
-          break;
+        if (t >= c.start && t < c.end && c.text.isNotEmpty) {
+          if (!texts.contains(c.text)) texts.add(c.text);
         }
       }
-      if (text.isNotEmpty) break;
     }
+    final text = texts.join('\n');
     if (text != _activeCue && mounted) {
       setState(() => _activeCue = text);
     }

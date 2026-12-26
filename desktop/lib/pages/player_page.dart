@@ -5,24 +5,28 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
+import '../models.dart';
 import '../player_prefs.dart';
+import '../resume.dart';
 import '../theme.dart';
+import '../widgets.dart';
 
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
-/// playback; a labelled 字幕 menu and 全屏 button are always visible.
+/// playback; resume prompt, server tracks (subtitle/audio) and PGS hints mirror
+/// the web player.
 class PlayerPanel extends StatefulWidget {
   const PlayerPanel({
     super.key,
     required this.api,
     required this.workId,
     required this.fileId,
-    this.resumeSec = 0,
+    this.detail,
   });
 
   final ApiClient api;
   final int workId;
   final int fileId;
-  final int resumeSec;
+  final WorkDetail? detail;
 
   @override
   State<PlayerPanel> createState() => _PlayerPanelState();
@@ -35,14 +39,28 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Timer? _progressTimer;
   Timer? _retryTimer;
   Timer? _shareTimer;
+  Timer? _resumeTimer;
+  Timer? _promptTimer;
   StreamSubscription<Tracks>? _tracksSub;
   StreamSubscription<double>? _volumeSub;
-  Tracks? _tracks;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration>? _durationSub;
+  Tracks? _nativeTracks;
+  TracksInfo? _serverTracks;
   bool _opened = false;
   bool _disposed = false;
   bool _volumeReady = false;
+  bool _tracksLoaded = false;
+  bool _prefsReady = false;
+  bool _resumeResolved = true;
+  bool _promptShown = false;
+  bool _programmaticSeek = false;
+  int? _resumePromptPos;
+  int _audioOrdinal = 0;
+  String _subKey = 'off';
   String _status = '正在准备播放…';
   String? _error;
+  int _lastPositionSec = 0;
 
   @override
   void initState() {
@@ -50,10 +68,10 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _player = Player();
     _controller = VideoController(_player);
     _tracksSub = _player.stream.tracks.listen((t) {
-      if (!_disposed && mounted) setState(() => _tracks = t);
+      if (!_disposed && mounted) setState(() => _nativeTracks = t);
     });
     _volumeSub = _player.stream.volume.listen((v) {
-      if (!_volumeReady) return;
+      if (!_volumeReady || PlayerPrefs.muted) return;
       PlayerPrefs.volume = (v / 100).clamp(0.0, 1.0);
       _shareTimer?.cancel();
       _shareTimer = Timer(
@@ -61,7 +79,20 @@ class _PlayerPanelState extends State<PlayerPanel> {
         () => unawaited(PlayerPrefs.save()),
       );
     });
-    unawaited(_initVolume());
+    _positionSub = _player.stream.position.listen((p) {
+      final sec = p.inSeconds;
+      if (!_resumeResolved && !_programmaticSeek) {
+        if ((sec - _lastPositionSec).abs() > 5) {
+          _resolveResumePrompt(seekToSaved: false);
+        }
+      }
+      _lastPositionSec = sec;
+    });
+    _durationSub = _player.stream.duration.listen((d) {
+      if (d.inSeconds > 0) _maybeShowResumePrompt(d.inSeconds);
+    });
+    unawaited(_initPrefs());
+    _loadTracks();
     _loadPlan();
     _progressTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -69,11 +100,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
-  Future<void> _initVolume() async {
+  Future<void> _initPrefs() async {
     await PlayerPrefs.ensureLoaded();
     if (_disposed) return;
-    await _player.setVolume(PlayerPrefs.volume * 100);
     _volumeReady = true;
+    await _player.setVolume(
+      PlayerPrefs.muted ? 0 : (PlayerPrefs.volume * 100).clamp(0, 100),
+    );
+    await _player.setRate(PlayerPrefs.rate);
+    if (mounted) setState(() => _prefsReady = true);
+    _restoreTrackPrefs();
   }
 
   @override
@@ -82,15 +118,140 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _retryTimer?.cancel();
     _progressTimer?.cancel();
     _shareTimer?.cancel();
+    _resumeTimer?.cancel();
+    _promptTimer?.cancel();
     _tracksSub?.cancel();
     _volumeSub?.cancel();
+    _positionSub?.cancel();
+    _durationSub?.cancel();
     unawaited(_saveProgress());
     unawaited(PlayerPrefs.save());
     unawaited(_player.dispose());
     super.dispose();
   }
 
-  Future<void> _loadPlan() async {
+  Future<void> _loadTracks() async {
+    try {
+      final t = await widget.api.tracks(widget.fileId);
+      if (_disposed) return;
+      setState(() {
+        _serverTracks = t;
+        _tracksLoaded = true;
+      });
+      _restoreTrackPrefs();
+      _applySubtitle();
+    } catch (_) {
+      if (!_disposed) {
+        setState(() => _tracksLoaded = true);
+      }
+    }
+  }
+
+  void _restoreTrackPrefs() {
+    if (!_tracksLoaded || !_prefsReady) return;
+    if (_prefsReady && !_promptShown) {
+      final pr = widget.detail?.progress;
+      if (PlayerPrefs.rememberTracks && pr != null) {
+        if (pr.audioStreamIndex != null &&
+            pr.audioStreamIndex! > 0 &&
+            (_serverTracks?.audio.any(
+                  (a) => a.ordinal == pr.audioStreamIndex,
+                ) ??
+                false)) {
+          _audioOrdinal = pr.audioStreamIndex!;
+        }
+        if (pr.subtitleStreamIndex != null) {
+          final found = _usableSubtitles
+              .where((s) => s.ordinal == pr.subtitleStreamIndex)
+              .toList();
+          if (found.isNotEmpty) _subKey = found.first.key;
+        }
+      }
+      if (_subKey == 'off' &&
+          PlayerPrefs.defaultSubtitleLanguage != 'off' &&
+          PlayerPrefs.rememberTracks) {
+        final lang = PlayerPrefs.defaultSubtitleLanguage.toLowerCase();
+        final found = _usableSubtitles.where((s) {
+          final l = s.language.toLowerCase();
+          if (lang == 'zh') {
+            return l.startsWith('zh') ||
+                l == 'chi' ||
+                l == 'zho' ||
+                s.label.contains('中');
+          }
+          return l.startsWith(lang);
+        }).toList();
+        if (found.isNotEmpty) _subKey = found.first.key;
+      }
+      _applySubtitle();
+    }
+  }
+
+  List<SubtitleTrackInfo> get _usableSubtitles =>
+      (_serverTracks?.subtitles ?? const [])
+          .where((s) => s.convertible && s.url.isNotEmpty && !s.chunked)
+          .toList();
+
+  List<SubtitleTrackInfo> get _unsupportedSubtitles =>
+      (_serverTracks?.subtitles ?? const [])
+          .where((s) => !s.convertible || s.chunked)
+          .toList();
+
+  Future<void> _applySubtitle() async {
+    if (_disposed) return;
+    if (_subKey == 'off') {
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+      return;
+    }
+    final found = _usableSubtitles.where((s) => s.key == _subKey).toList();
+    if (found.isEmpty) {
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+      return;
+    }
+    final s = found.first;
+    await _player.setSubtitleTrack(
+      SubtitleTrack.uri(
+        widget.api.resolveUrl(s.url),
+        title: s.label,
+        language: s.language,
+      ),
+    );
+  }
+
+  Future<void> _selectSubtitle(String key) async {
+    setState(() => _subKey = key);
+    await _applySubtitle();
+    _saveTrackPrefs();
+  }
+
+  Future<void> _selectAudio(int ordinal) async {
+    if (ordinal == _audioOrdinal) return;
+    setState(() => _audioOrdinal = ordinal);
+    _saveTrackPrefs();
+    final pos = _player.state.position;
+    _resumeResolved = true;
+    await _loadPlan(resumeAt: pos, preserveResume: true);
+  }
+
+  void _saveTrackPrefs() {
+    if (!PlayerPrefs.rememberTracks) return;
+    final subs = _serverTracks?.subtitles ?? const <SubtitleTrackInfo>[];
+    final sub = subs.where((s) => s.key == _subKey).firstOrNull;
+    unawaited(
+      widget.api
+          .saveTrackPrefs(
+            widget.workId,
+            audioOrdinal: _audioOrdinal,
+            subtitleOrdinal: sub?.ordinal ?? -1,
+          )
+          .catchError((_) {}),
+    );
+  }
+
+  Future<void> _loadPlan({
+    Duration? resumeAt,
+    bool preserveResume = false,
+  }) async {
     if (_disposed) return;
     setState(() {
       _error = null;
@@ -100,6 +261,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
       final plan = await widget.api.plan(
         widget.fileId,
         decode: 'hevc,hevc10,h264,vp9,av1',
+        audio: _audioOrdinal > 0 ? _audioOrdinal : null,
       );
       if (_disposed) return;
       if (plan.processing) {
@@ -117,15 +279,22 @@ class _PlayerPanelState extends State<PlayerPanel> {
             ? 'level ${plan.level} · ${plan.protocol}'
             : plan.reason;
       });
-      if (!_opened) {
-        _opened = true;
-        await _player.open(Media(url), play: true);
-        if (widget.resumeSec > 5) {
-          await _player.seek(Duration(seconds: widget.resumeSec));
-        }
-      } else {
-        await _player.open(Media(url), play: true);
+      final wasOpened = _opened;
+      _opened = true;
+      await _player.open(Media(url), play: true);
+      if (resumeAt != null && resumeAt.inSeconds > 2) {
+        _programmaticSeek = true;
+        await _player.seek(resumeAt);
+        _programmaticSeek = false;
       }
+      if (preserveResume) {
+        _resumeResolved = true;
+        if (mounted) setState(() => _resumePromptPos = null);
+      } else if (!wasOpened) {
+        _maybeShowResumePrompt(0);
+      }
+      if (_subKey != 'off') unawaited(_applySubtitle());
+      if (mounted) setState(() {});
     } catch (e) {
       if (!_disposed) {
         setState(() {
@@ -136,8 +305,44 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
+  void _maybeShowResumePrompt(int durationSec) {
+    if (_promptShown || _disposed) return;
+    final pr = widget.detail?.progress;
+    if (pr == null || pr.finished) return;
+    final dur = pr.durationSec > 0 ? pr.durationSec : durationSec;
+    final pos = resolvePlaybackResumePosition(pr.positionSec, dur);
+    if (pos == null) return;
+    _promptShown = true;
+    _resumeResolved = false;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted || _disposed) return;
+      setState(() => _resumePromptPos = pos);
+      _promptTimer?.cancel();
+      _promptTimer = Timer(
+        const Duration(milliseconds: resumePromptTimeoutMs),
+        () => _resolveResumePrompt(seekToSaved: false),
+      );
+    });
+  }
+
+  Future<void> _resolveResumePrompt({required bool seekToSaved}) async {
+    if (_resumeResolved && _resumePromptPos == null) return;
+    _promptTimer?.cancel();
+    _resumeResolved = true;
+    final pos = _resumePromptPos;
+    if (mounted) setState(() => _resumePromptPos = null);
+    if (seekToSaved && pos != null) {
+      _programmaticSeek = true;
+      await _player.seek(Duration(seconds: pos));
+      _lastPositionSec = pos;
+      await _player.play();
+      _programmaticSeek = false;
+    }
+  }
+
   Future<void> _saveProgress() async {
-    if (!_opened) return;
+    if (!_opened || !_resumeResolved) return;
     final pos = _player.state.position.inSeconds;
     final dur = _player.state.duration.inSeconds;
     if (pos <= 0) return;
@@ -153,29 +358,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
     } catch (_) {
       // Progress saving is best-effort; playback must keep going.
     }
-  }
-
-  String _audioLabel(AudioTrack t) {
-    if (t.id == 'auto') return '自动';
-    if (t.id == 'no') return '关闭';
-    final parts = <String>[
-      if (t.language != null && t.language!.isNotEmpty) t.language!,
-      if (t.title != null && t.title!.isNotEmpty) t.title!,
-      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
-      if (t.channels != null && t.channels!.isNotEmpty) t.channels!,
-    ];
-    return parts.isEmpty ? '音轨 ${t.id}' : parts.join(' · ');
-  }
-
-  String _subtitleLabel(SubtitleTrack t) {
-    if (t.id == 'auto') return '自动';
-    if (t.id == 'no') return '关闭';
-    final parts = <String>[
-      if (t.language != null && t.language!.isNotEmpty) t.language!,
-      if (t.title != null && t.title!.isNotEmpty) t.title!,
-      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
-    ];
-    return parts.isEmpty ? '字幕 ${t.id}' : parts.join(' · ');
   }
 
   Widget _menuLabel(IconData icon, String text) {
@@ -196,49 +378,102 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   Widget _subtitleMenu() {
-    final list = _tracks?.subtitle ?? const <SubtitleTrack>[];
-    final current = _player.state.track.subtitle.id;
-    return PopupMenuButton<SubtitleTrack>(
+    final usable = _usableSubtitles;
+    final unsupported = _unsupportedSubtitles;
+    final enabled = usable.isNotEmpty || unsupported.isNotEmpty;
+    return PopupMenuButton<String>(
       tooltip: '字幕',
-      enabled: list.isNotEmpty,
-      onSelected: (track) => unawaited(_player.setSubtitleTrack(track)),
-      itemBuilder: (_) => list.isEmpty
-          ? [const PopupMenuItem(enabled: false, child: Text('无字幕'))]
-          : [
-              for (final sub in list)
-                PopupMenuItem(
-                  value: sub,
-                  child: Text(
-                    sub.id == current
-                        ? '● ${_subtitleLabel(sub)}'
-                        : _subtitleLabel(sub),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-            ],
+      enabled: enabled,
+      onSelected: (key) {
+        if (key.startsWith('__disabled')) return;
+        _selectSubtitle(key);
+      },
+      itemBuilder: (_) => [
+        if (usable.isNotEmpty)
+          PopupMenuItem(
+            value: 'off',
+            child: Text(
+              _subKey == 'off' ? '● 关闭' : '关闭',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        for (final s in usable)
+          PopupMenuItem(
+            value: s.key,
+            child: Text(
+              _subKey == s.key ? '● ${s.label}' : s.label,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        if (usable.isEmpty && unsupported.isEmpty)
+          const PopupMenuItem(
+            enabled: false,
+            child: Text('无字幕', style: TextStyle(fontSize: 13)),
+          ),
+        for (final s in unsupported)
+          PopupMenuItem(
+            enabled: false,
+            value: '__disabled_${s.key}',
+            child: Text(
+              '${s.label}（${s.isBitmap ? '图形字幕' : s.chunked ? '分块字幕' : '字幕格式'}不支持）',
+              style: const TextStyle(fontSize: 12, color: VelaColors.dim),
+            ),
+          ),
+      ],
       child: _menuLabel(Icons.subtitles_outlined, '字幕'),
     );
   }
 
   Widget? _audioMenu() {
-    final list = _tracks?.audio ?? const <AudioTrack>[];
-    if (list.length <= 2) return null;
-    final current = _player.state.track.audio.id;
-    return PopupMenuButton<AudioTrack>(
+    final list = _serverTracks?.audio ?? const <AudioTrackInfo>[];
+    final native = _nativeTracks?.audio ?? const <AudioTrack>[];
+    if (list.length <= 1 && native.length <= 2) return null;
+    return PopupMenuButton<String>(
       tooltip: '音轨',
-      onSelected: (track) => unawaited(_player.setAudioTrack(track)),
-      itemBuilder: (_) => [
-        for (final a in list)
-          PopupMenuItem(
-            value: a,
-            child: Text(
-              a.id == current ? '● ${_audioLabel(a)}' : _audioLabel(a),
-              style: const TextStyle(fontSize: 13),
+      onSelected: (v) {
+        if (v == 'auto') return;
+        _selectAudio(int.tryParse(v) ?? 0);
+      },
+      itemBuilder: (_) {
+        if (list.isNotEmpty) {
+          return [
+            for (final a in list)
+              PopupMenuItem(
+                value: '${a.ordinal}',
+                child: Text(
+                  a.ordinal == _audioOrdinal ? '● ${a.label}' : a.label,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+          ];
+        }
+        return [
+          for (final a in native)
+            PopupMenuItem(
+              value: a.id,
+              child: Text(
+                a.id == _player.state.track.audio.id
+                    ? '● ${_nativeAudioLabel(a)}'
+                    : _nativeAudioLabel(a),
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
-          ),
-      ],
+        ];
+      },
       child: _menuLabel(Icons.audiotrack, '音轨'),
     );
+  }
+
+  String _nativeAudioLabel(AudioTrack t) {
+    if (t.id == 'auto') return '自动';
+    if (t.id == 'no') return '关闭';
+    final parts = <String>[
+      if (t.language != null && t.language!.isNotEmpty) t.language!,
+      if (t.title != null && t.title!.isNotEmpty) t.title!,
+      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
+      if (t.channels != null && t.channels!.isNotEmpty) t.channels!,
+    ];
+    return parts.isEmpty ? '音轨 ${t.id}' : parts.join(' · ');
   }
 
   Future<void> _toggleFullscreen() async {
@@ -251,9 +486,35 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
+  Color _parseColor(String value) {
+    final v = value.trim();
+    if (v == 'transparent') return Colors.transparent;
+    if (v.startsWith('rgba')) {
+      final parts = v.replaceAll('rgba(', '').replaceAll(')', '').split(',');
+      if (parts.length == 4) {
+        final r = int.tryParse(parts[0].trim()) ?? 0;
+        final g = int.tryParse(parts[1].trim()) ?? 0;
+        final b = int.tryParse(parts[2].trim()) ?? 0;
+        final a = double.tryParse(parts[3].trim()) ?? 0.65;
+        return Color.fromRGBO(r, g, b, a);
+      }
+    }
+    if (v.startsWith('#') && v.length == 7) {
+      final n = int.tryParse(v.substring(1), radix: 16);
+      if (n != null) return Color(0xFF000000 | n);
+    }
+    return Colors.white;
+  }
+
   @override
   Widget build(BuildContext context) {
     final audioMenu = _audioMenu();
+    final subtitleStyle = TextStyle(
+      fontSize: PlayerPrefs.subtitleSize.toDouble(),
+      color: _parseColor(PlayerPrefs.subtitleColor),
+      backgroundColor: _parseColor(PlayerPrefs.subtitleBackground),
+      height: 1.35,
+    );
     return Container(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -306,7 +567,80 @@ class _PlayerPanelState extends State<PlayerPanel> {
                   controller: _controller,
                   fit: BoxFit.contain,
                   fill: Colors.black,
+                  subtitleViewConfiguration: SubtitleViewConfiguration(
+                    style: subtitleStyle,
+                  ),
                 ),
+                if (_resumePromptPos != null)
+                  Positioned(
+                    left: 12,
+                    bottom: 64,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.history,
+                            size: 16,
+                            color: Colors.white70,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '上次看到 ${formatDuration(_resumePromptPos!)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () =>
+                                _resolveResumePrompt(seekToSaved: true),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 30),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text(
+                              '继续播放',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: () =>
+                                _resolveResumePrompt(seekToSaved: false),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              side: const BorderSide(color: Colors.white24),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 30),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text(
+                              '从头播放',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (_error != null)
                   Container(
                     color: Colors.black.withValues(alpha: 0.85),

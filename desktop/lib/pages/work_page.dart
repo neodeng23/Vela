@@ -3,12 +3,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'category_page.dart';
+import 'entity_page.dart';
 import 'player_page.dart';
 
-/// Work detail + inline player (player opens below the intro, never replaces
-/// the intro). Backed by the shared media_kit PlayerPanel.
 class WorkDetailPage extends StatefulWidget {
   const WorkDetailPage({
     super.key,
@@ -16,12 +17,14 @@ class WorkDetailPage extends StatefulWidget {
     required this.workId,
     required this.title,
     this.autoplay = false,
+    this.initialFileId = 0,
   });
 
   final ApiClient api;
   final int workId;
   final String title;
   final bool autoplay;
+  final int initialFileId;
 
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
@@ -33,6 +36,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   String? _error;
   WorkDetail? _detail;
   MediaFileRef? _activeFile;
+  bool _editing = false;
 
   @override
   void initState() {
@@ -41,16 +45,34 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   Future<void> _load({bool silent = false}) async {
-    if (!silent) setState(() => _loading = true);
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final d = await widget.api.work(widget.workId);
       if (!mounted) return;
       var nextActive = _activeFile;
-      if (!silent && widget.autoplay && nextActive == null) {
+      if (nextActive != null) {
+        final updated = d.files.where((f) => f.id == nextActive!.id).toList();
+        nextActive = updated.isEmpty ? null : updated.first;
+      }
+      if ((widget.autoplay || widget.initialFileId > 0) && nextActive == null) {
         final videos = d.files
             .where((f) => f.valid != 0 && f.fileKind == 'video')
             .toList();
-        if (videos.isNotEmpty) nextActive = videos.first;
+        if (videos.isNotEmpty) {
+          if (widget.initialFileId > 0) {
+            final match = videos
+                .where((f) => f.id == widget.initialFileId)
+                .toList();
+            nextActive = match.isNotEmpty ? match.first : videos.first;
+          } else {
+            nextActive = videos.first;
+          }
+        }
       }
       setState(() {
         _detail = d;
@@ -74,7 +96,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (ctx == null) return;
       Scrollable.ensureVisible(
         ctx,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: Curves.easeOut,
         alignment: 0.04,
       );
@@ -88,26 +110,33 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       mode: LaunchMode.externalApplication,
     );
     if (!ok && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('无法打开浏览器：$url')));
+      showSnack(context, '无法打开浏览器：$url');
     }
   }
 
   void _play(WorkDetail d, MediaFileRef file) {
     if (file.fileKind.isNotEmpty && file.fileKind != 'video') return;
-    setState(() => _activeFile = file);
+    setState(() {
+      _activeFile = file;
+      _editing = false;
+    });
     _scrollToPlayer();
   }
 
-  void _closePlayer() {
-    setState(() => _activeFile = null);
+  int? _resumePosition(WorkDetail d) {
+    final p = d.progress;
+    if (p == null || p.finished) return null;
+    return resolvePlaybackResumePosition(
+      p.positionSec,
+      p.durationSec > 0 ? p.durationSec : d.durationSec,
+    );
   }
 
-  int _resumeSec(WorkDetail d, MediaFileRef file) {
-    final prog = d.progress;
-    if (prog == null || prog.finished) return 0;
-    return prog.positionSec > 5 ? prog.positionSec : 0;
+  Future<void> _openLink(Widget page) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => page));
+    if (mounted) _load(silent: true);
   }
 
   @override
@@ -116,7 +145,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       body: Column(
         children: [
           VelaHeader(
-            title: _detail?.title ?? widget.title,
+            title: _detail?.title.isNotEmpty == true
+                ? _detail!.title
+                : widget.title,
             leading: const VelaBackButton(),
           ),
           Expanded(
@@ -135,184 +166,336 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 
   Widget _buildDetail(WorkDetail d) {
     final posterId = d.posterImageId;
+    final backdropId = d.backdropImageId;
     final landscape = d.coverShape == 'landscape';
     final posterW = landscape ? 360.0 : 200.0;
     final posterH = landscape ? 240.0 : 300.0;
     final meta = [
-      if (d.year > 0) '${d.year}',
-      if (d.javNumber.isNotEmpty) d.javNumber,
+      if (d.releaseDate.isNotEmpty) d.releaseDate else if (d.year > 0) '${d.year}',
       if (d.rating > 0) '★ ${d.rating.toStringAsFixed(1)}',
       if (d.durationSec > 0) formatDuration(d.durationSec),
-      if (d.releaseDate.isNotEmpty) d.releaseDate,
+      if (d.maker.isNotEmpty) d.maker,
+      if (d.seriesName.isNotEmpty) d.seriesName,
+      if (d.director.isNotEmpty) '导演 ${d.director}',
     ].join(' · ');
     final playable = d.files
         .where((f) => f.valid != 0 && f.fileKind == 'video')
         .toList();
-    final hasProgress =
-        d.progress != null &&
-        !d.progress!.finished &&
-        d.progress!.positionSec > 5;
+    final videos = d.files.where((f) => f.fileKind == 'video').toList();
+    final resume = _resumePosition(d);
     final seen = <int>{};
     final persons = d.persons.where((p) => seen.add(p.id)).toList();
+    final titleText = d.kind == 'episode' && d.seriesTitle.isNotEmpty
+        ? '${d.seriesTitle} · ${d.title}'
+        : d.title;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: SizedBox(
-                width: posterW,
-                height: posterH,
-                child: posterId > 0
-                    ? Image.network(
-                        widget.api.imageUrl(posterId, width: 480),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          color: VelaColors.surface2,
-                          child: const Icon(
-                            Icons.movie_outlined,
-                            color: VelaColors.dim,
-                            size: 36,
-                          ),
-                        ),
-                      )
-                    : Container(
-                        color: VelaColors.surface2,
-                        child: const Icon(
-                          Icons.movie_outlined,
-                          color: VelaColors.dim,
-                          size: 36,
-                        ),
-                      ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).maybePop(),
+              icon: const Icon(Icons.chevron_left, size: 16),
+              label: const Text('返回'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
               ),
             ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    d.title,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      height: 1.25,
-                    ),
-                  ),
-                  if (d.originalTitle.isNotEmpty && d.originalTitle != d.title)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        d.originalTitle,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: VelaColors.muted,
-                        ),
-                      ),
-                    ),
-                  if (meta.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        meta,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: VelaColors.muted,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 10),
-                  _infoLines(d),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: playable.isEmpty
-                            ? null
-                            : () => _play(d, playable.first),
-                        icon: const Icon(Icons.play_arrow, size: 20),
-                        label: Text(
-                          hasProgress
-                              ? '继续播放 ${formatDuration(d.progress!.positionSec)}'
-                              : '播放',
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _openVr,
-                        icon: const Icon(Icons.view_in_ar, size: 18),
-                        label: const Text('在浏览器中打开 VR'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            TextButton(
+              onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+              child: const Text('首页'),
             ),
+            if (d.libraryName.isNotEmpty) ...[
+              const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
+              Text(
+                d.libraryName,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ],
+            if (d.categoryPath.isNotEmpty && d.libraryId > 0) ...[
+              const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
+              InkWell(
+                onTap: () => _openLink(
+                  CategoryPage(
+                    api: widget.api,
+                    libraryId: d.libraryId,
+                    categoryPath: d.categoryPath,
+                    libraryName: d.libraryName,
+                  ),
+                ),
+                child: Text(
+                  d.categoryLabel.isNotEmpty ? d.categoryLabel : d.categoryPath,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                ),
+              ),
+            ],
+            if (d.seriesId > 0) ...[
+              const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
+              InkWell(
+                onTap: () => _openLink(
+                  SeriesPage(api: widget.api, seriesId: d.seriesId),
+                ),
+                child: Text(
+                  d.seriesTitle.isNotEmpty ? d.seriesTitle : '剧集',
+                  style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                ),
+              ),
+            ],
           ],
         ),
-        if (d.synopsis.isNotEmpty) ...[
-          const SectionTitle('简介'),
-          Text(
-            d.synopsis,
-            style: const TextStyle(
-              fontSize: 13,
-              height: 1.6,
-              color: VelaColors.fg,
-            ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: VelaColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
           ),
-        ],
-        if (persons.isNotEmpty) ...[
-          const SectionTitle('演员'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
             children: [
-              for (final p in persons)
-                Chip(
-                  label: Text(p.name, style: const TextStyle(fontSize: 12)),
-                  backgroundColor: VelaColors.surface2,
-                  side: const BorderSide(color: VelaColors.line),
-                  visualDensity: VisualDensity.compact,
-                ),
-            ],
-          ),
-        ],
-        if (d.tags.isNotEmpty) ...[
-          const SectionTitle('标签'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final t in d.tags)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: VelaColors.surface,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: VelaColors.line),
-                  ),
-                  child: Text(
-                    t.name,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: VelaColors.muted,
+              if (backdropId > 0 || posterId > 0)
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: 0.28,
+                    child: VelaImage(
+                      api: widget.api,
+                      url: '/image/${backdropId > 0 ? backdropId : posterId}',
+                      width: 1280,
                     ),
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: posterW,
+                      height: posterH,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: VelaImage(
+                          api: widget.api,
+                          url: posterId > 0 ? '/image/$posterId' : '',
+                          width: 800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              if (d.kind.isNotEmpty) VelaTag(d.kind),
+                              if (d.javNumber.isNotEmpty)
+                                Text(
+                                  d.javNumber,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: VelaColors.muted,
+                                    fontFamily: 'monospace',
+                                  ),
+                                ),
+                              if (d.releaseFamily.isNotEmpty)
+                                Text(
+                                  d.releaseFamily,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: VelaColors.dim,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            titleText,
+                            style: const TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                              height: 1.15,
+                            ),
+                          ),
+                          if (d.originalTitle.isNotEmpty &&
+                              d.originalTitle != d.title)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                d.originalTitle,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: VelaColors.muted,
+                                ),
+                              ),
+                            ),
+                          if (meta.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                meta,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: VelaColors.muted,
+                                ),
+                              ),
+                            ),
+                          if (d.synopsis.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                d.synopsis,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  height: 1.6,
+                                  color: VelaColors.muted,
+                                ),
+                              ),
+                            ),
+                          if (videos.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: VelaColors.bg.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.white10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final f in videos)
+                                      Padding(
+                                        padding: const EdgeInsets.only(bottom: 3),
+                                        child: Text(
+                                          '实际路径：${(f.libraryName.isNotEmpty ? f.libraryName : d.libraryName).isNotEmpty ? '${f.libraryName.isNotEmpty ? f.libraryName : d.libraryName} / ' : ''}${f.relativePath}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            height: 1.5,
+                                            color: VelaColors.muted,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              if (playable.isNotEmpty)
+                                FilledButton.icon(
+                                  onPressed: () => _play(d, playable.first),
+                                  icon: Icon(
+                                    resume != null
+                                        ? Icons.history
+                                        : Icons.play_arrow,
+                                    size: 18,
+                                  ),
+                                  label: Text(resume != null ? '继续播放' : '播放'),
+                                ),
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    setState(() => _editing = !_editing),
+                                icon: const Icon(Icons.edit_outlined, size: 16),
+                                label: Text(_editing ? '取消编辑' : '编辑字段'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _openVr,
+                                icon: const Icon(
+                                  Icons.view_in_ar_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('在浏览器中打开 VR'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
-        ],
+        ),
+        if (d.tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  '标签',
+                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
+                for (final t in d.tags)
+                  InkWell(
+                    onTap: () => _openLink(
+                      EntityPage(api: widget.api, kind: 'tag', id: t.id),
+                    ),
+                    child: VelaTag(t.name),
+                  ),
+              ],
+            ),
+          ),
+        if (persons.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  '演员',
+                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
+                for (final p in persons)
+                  InkWell(
+                    onTap: () => _openLink(
+                      EntityPage(api: widget.api, kind: 'person', id: p.id),
+                    ),
+                    child: VelaTag(p.name),
+                  ),
+              ],
+            ),
+          ),
+        if (_editing)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: _WorkEditPanel(
+              api: widget.api,
+              work: d,
+              onDone: () {
+                if (!mounted) return;
+                setState(() => _editing = false);
+                _load(silent: true);
+              },
+            ),
+          ),
         if (_activeFile != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Container(
             key: _playerKey,
-            padding: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.only(top: 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -326,7 +509,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '正在播放 · ${_activeFile!.fileName}',
+                        '正在播放 · ${d.title}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -336,7 +519,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       ),
                     ),
                     TextButton.icon(
-                      onPressed: _closePlayer,
+                      onPressed: () => setState(() => _activeFile = null),
                       icon: const Icon(Icons.close, size: 16),
                       label: const Text('收起播放器'),
                       style: TextButton.styleFrom(
@@ -355,7 +538,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       api: widget.api,
                       workId: d.id,
                       fileId: _activeFile!.id,
-                      resumeSec: _resumeSec(d, _activeFile!),
+                      detail: d,
                     ),
                   ),
                 ),
@@ -363,99 +546,1398 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ),
           ),
         ],
-        const SectionTitle('媒体源'),
-        if (playable.isEmpty)
+        SectionTitle('媒体源（${d.files.length}）'),
+        if (d.files.isEmpty)
           const Text(
             '没有可播放的媒体文件',
             style: TextStyle(color: VelaColors.muted, fontSize: 13),
           )
         else
-          for (final f in playable)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: () => _play(d, f),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: VelaColors.surface,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: VelaColors.line),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.play_circle_outline,
-                        color: VelaColors.accent,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              f.fileName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 14),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              [
-                                if (f.relativePath.isNotEmpty &&
-                                    f.relativePath != f.fileName)
-                                  f.relativePath,
-                                if (f.sizeBytes > 0) formatBytes(f.sizeBytes),
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: VelaColors.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Icon(
-                        Icons.chevron_right,
-                        color: VelaColors.dim,
-                        size: 20,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
             ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final f in d.files)
+                  _MediaSourceRow(
+                    api: widget.api,
+                    detail: d,
+                    file: f,
+                    onPlay: f.fileKind == 'video' ? () => _play(d, f) : null,
+                    onChanged: () => _load(silent: true),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        _ScrapePanel(
+          api: widget.api,
+          workId: d.id,
+          records: d.scrapeRecords,
+          onDone: () => _load(silent: true),
+        ),
       ],
     );
   }
+}
 
-  Widget _infoLines(WorkDetail d) {
-    final lines = <String>[
-      if (d.maker.isNotEmpty) '制作：${d.maker}',
-      if (d.label.isNotEmpty) '厂牌：${d.label}',
-      if (d.director.isNotEmpty) '导演：${d.director}',
-      if (d.seriesName.isNotEmpty) '系列：${d.seriesName}',
-      if (d.releaseFamily.isNotEmpty) '分类：${d.releaseFamily}',
-    ];
-    if (lines.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final l in lines)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Text(
-              l,
-              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+class _MediaSourceRow extends StatefulWidget {
+  const _MediaSourceRow({
+    required this.api,
+    required this.detail,
+    required this.file,
+    required this.onPlay,
+    required this.onChanged,
+  });
+  final ApiClient api;
+  final WorkDetail detail;
+  final MediaFileRef file;
+  final VoidCallback? onPlay;
+  final VoidCallback onChanged;
+
+  @override
+  State<_MediaSourceRow> createState() => _MediaSourceRowState();
+}
+
+class _MediaSourceRowState extends State<_MediaSourceRow> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = widget.file;
+    final libName = f.libraryName.isNotEmpty
+        ? f.libraryName
+        : widget.detail.libraryName;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  f.fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '实际路径：${libName.isNotEmpty ? '$libName / ' : ''}${f.relativePath} · ${formatBytes(f.sizeBytes)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+              ],
             ),
           ),
+          const SizedBox(width: 8),
+          DropdownButton<String>(
+            value: const [
+              'flat',
+              'equirect180',
+              'equirect360',
+              'stereo_sbs',
+              'stereo_tb',
+            ].contains(f.projection)
+                ? f.projection
+                : 'flat',
+            dropdownColor: VelaColors.surface2,
+            underline: const SizedBox.shrink(),
+            style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+            items: const [
+              DropdownMenuItem(value: 'flat', child: Text('平面')),
+              DropdownMenuItem(value: 'equirect180', child: Text('球面 180')),
+              DropdownMenuItem(value: 'equirect360', child: Text('球面 360')),
+              DropdownMenuItem(value: 'stereo_sbs', child: Text('3D 左右')),
+              DropdownMenuItem(value: 'stereo_tb', child: Text('3D 上下')),
+            ],
+            onChanged: _busy
+                ? null
+                : (v) async {
+                    if (v == null || v == f.projection) return;
+                    setState(() => _busy = true);
+                    try {
+                      await widget.api.patchProjection(f.id, v);
+                      widget.onChanged();
+                    } catch (e) {
+                      if (context.mounted) showSnack(context, friendlyError(e));
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+          ),
+          const SizedBox(width: 6),
+          if (widget.onPlay != null)
+            FilledButton(
+              onPressed: widget.onPlay,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('播放', style: TextStyle(fontSize: 12)),
+            ),
+          const SizedBox(width: 6),
+          _smallBtn('改名', () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (_) => _RenameDialog(api: widget.api, file: f),
+            );
+            if (ok == true) widget.onChanged();
+          }),
+          const SizedBox(width: 6),
+          _smallBtn('移动到', () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (_) => _MoveDialog(api: widget.api, file: f),
+            );
+            if (ok == true) widget.onChanged();
+          }),
+          const SizedBox(width: 6),
+          _smallBtn('删除', danger: true, () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (_) => _DeleteDialog(api: widget.api, file: f),
+            );
+            if (ok == true) widget.onChanged();
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _smallBtn(
+    String label,
+    Future<void> Function() onTap, {
+    bool danger = false,
+  }) {
+    return OutlinedButton(
+      onPressed: _busy ? null : onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: danger ? Colors.red.shade300 : VelaColors.muted,
+        side: BorderSide(color: danger ? Colors.red.shade900 : Colors.white24),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        visualDensity: VisualDensity.compact,
+        minimumSize: const Size(0, 30),
+      ),
+      child: Text(label, style: const TextStyle(fontSize: 11)),
+    );
+  }
+}
+
+class _WorkEditPanel extends StatefulWidget {
+  const _WorkEditPanel({
+    required this.api,
+    required this.work,
+    required this.onDone,
+  });
+  final ApiClient api;
+  final WorkDetail work;
+  final VoidCallback onDone;
+
+  @override
+  State<_WorkEditPanel> createState() => _WorkEditPanelState();
+}
+
+class _WorkEditPanelState extends State<_WorkEditPanel> {
+  late final Map<String, TextEditingController> _c;
+  late final Map<String, String> _initial;
+  bool _saving = false;
+  String _msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final w = widget.work;
+    final values = {
+      'title': w.title,
+      'original_title': w.originalTitle,
+      'jav_number': w.javNumber,
+      'year': w.year > 0 ? '${w.year}' : '',
+      'release_date': w.releaseDate,
+      'critic_rating': w.rating > 0 ? '${w.rating}' : '',
+      'maker': w.maker,
+      'label': w.label,
+      'director': w.director,
+      'series_name': w.seriesName,
+      'release_family': w.releaseFamily,
+      'synopsis': w.synopsis,
+    };
+    _initial = Map.of(values);
+    _c = {
+      for (final e in values.entries)
+        e.key: TextEditingController(text: e.value),
+    };
+  }
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final body = <String, dynamic>{};
+    for (final k in _c.keys) {
+      final v = _c[k]!.text;
+      if (v == _initial[k]) continue;
+      if (k == 'year') {
+        body[k] = v.trim().isEmpty ? 0 : int.tryParse(v.trim()) ?? 0;
+      } else if (k == 'critic_rating') {
+        body[k] = v.trim().isEmpty ? 0 : double.tryParse(v.trim()) ?? 0;
+      } else {
+        body[k] = v;
+      }
+    }
+    if (body.isEmpty) {
+      setState(() => _msg = '没有改动');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _msg = '';
+    });
+    try {
+      await widget.api.patchWork(widget.work.id, body);
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: VelaColors.bg.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth > 720;
+              final fields = [
+                _field('标题', 'title'),
+                _field('原名', 'original_title'),
+                _field('番号', 'jav_number'),
+                _field('年份', 'year'),
+                _field('发行日期（YYYY-MM-DD）', 'release_date'),
+                _field('评分（0-10）', 'critic_rating'),
+                _field('制作商', 'maker'),
+                _field('厂牌', 'label'),
+                _field('导演', 'director'),
+                _field('系列', 'series_name'),
+              ];
+              if (!twoCols) return Column(children: fields);
+              return Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  for (final f in fields)
+                    SizedBox(width: (constraints.maxWidth - 12) / 2, child: f),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(
+                width: 120,
+                child: Text(
+                  '分类 family',
+                  style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+              ),
+              DropdownButton<String>(
+                value: const [
+                  '',
+                  'censored',
+                  'amateur',
+                  'uncensored',
+                  'fc2',
+                  'western',
+                ].contains(_c['release_family']!.text)
+                    ? _c['release_family']!.text
+                    : '',
+                dropdownColor: VelaColors.surface2,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('未设置')),
+                  DropdownMenuItem(value: 'censored', child: Text('有码')),
+                  DropdownMenuItem(value: 'amateur', child: Text('素人')),
+                  DropdownMenuItem(value: 'uncensored', child: Text('无码')),
+                  DropdownMenuItem(value: 'fc2', child: Text('FC2')),
+                  DropdownMenuItem(value: 'western', child: Text('欧美')),
+                ],
+                onChanged: (v) => setState(
+                  () => _c['release_family']!.text = v ?? '',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _c['synopsis'],
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: '简介'),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? '保存中…' : '保存字段'),
+              ),
+              const SizedBox(width: 12),
+              const Flexible(
+                child: Text(
+                  '修改过的字段会标记为用户所有，刮削不会覆盖',
+                  style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+              ),
+              if (_msg.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Text(
+                  _msg,
+                  style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(String label, String key) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _c[key],
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(isDense: true),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScrapePanel extends StatefulWidget {
+  const _ScrapePanel({
+    required this.api,
+    required this.workId,
+    required this.records,
+    required this.onDone,
+  });
+  final ApiClient api;
+  final int workId;
+  final List<ScrapeRecordRef> records;
+  final VoidCallback onDone;
+
+  @override
+  State<_ScrapePanel> createState() => _ScrapePanelState();
+}
+
+class _ScrapePanelState extends State<_ScrapePanel> {
+  List<dynamic> _sources = const [];
+  String _source = '';
+  final _urlCtrl = TextEditingController();
+  String _msg = '';
+  String _busy = '';
+  Map<String, dynamic>? _preview;
+  final Map<String, bool> _checked = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSources();
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSources() async {
+    try {
+      final res = await widget.api.scrapeSources();
+      if (!mounted) return;
+      setState(() {
+        _sources = (res is Map && res['items'] is List)
+            ? res['items'] as List
+            : const [];
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _run({required bool useUrl}) async {
+    setState(() {
+      _busy = 'apply';
+      _msg = '刮削中…';
+    });
+    try {
+      final res = await widget.api.scrapeWork(
+        widget.workId,
+        url: useUrl ? _urlCtrl.text.trim() : '',
+      );
+      if (!mounted) return;
+      setState(() {
+        _msg = '完成：${res is Map ? asStr(res['status']) : res}';
+      });
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = '');
+    }
+  }
+
+  Future<void> _previewRun() async {
+    setState(() {
+      _busy = 'preview';
+      _msg = '预览中…';
+    });
+    try {
+      final res = await widget.api.scrapePreview(
+        widget.workId,
+        source: _source,
+        url: _urlCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      final p = asMap(res);
+      setState(() {
+        _preview = p;
+        _checked.clear();
+        for (final f in asMapList(p['fields'])) {
+          final key = asStr(f['key']);
+          if (asBool(f['changed'])) _checked[key] = true;
+        }
+        _msg = asStr(p['status']) == 'ok'
+            ? '预览完成：${asMapList(p['fields']).length} 个字段'
+            : asStr(p['message']).isNotEmpty
+            ? asStr(p['message'])
+            : '预览状态：${asStr(p['status'])}';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _msg = '预览失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = '');
+    }
+  }
+
+  Future<void> _applyPreview() async {
+    final p = _preview;
+    if (p == null || asStr(p['token']).isEmpty) return;
+    final fields = <String>[];
+    for (final f in asMapList(p['fields'])) {
+      final key = asStr(f['key']);
+      if (_checked[key] == true) fields.add(key);
+    }
+    if (fields.isEmpty) {
+      setState(() => _msg = '至少勾选一个字段');
+      return;
+    }
+    setState(() {
+      _busy = 'apply';
+      _msg = '应用中…';
+    });
+    try {
+      final res = await widget.api.scrapeApply(
+        widget.workId,
+        asStr(p['token']),
+        fields,
+      );
+      if (!mounted) return;
+      final count = res is Map && res['fields'] is List
+          ? (res['fields'] as List).length
+          : fields.length;
+      setState(() => _msg = '已应用 $count 个字段');
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '应用失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = '');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewFields = _preview == null
+        ? const <Map<String, dynamic>>[]
+        : asMapList(_preview!['fields']);
+    final previewSources = _preview == null
+        ? const <Map<String, dynamic>>[]
+        : asMapList(_preview!['sources']);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                '刮削记录',
+                style: TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+              for (final r in widget.records)
+                VelaTag('${r.source}: ${r.status}'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              DropdownButton<String>(
+                value: _source,
+                dropdownColor: VelaColors.surface2,
+                underline: const SizedBox.shrink(),
+                style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('自动路由')),
+                  for (final s in _sources)
+                    DropdownMenuItem(
+                      value: asStr(s['name']),
+                      child: Text(asStr(s['name'])),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _source = v ?? ''),
+              ),
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  controller: _urlCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'JavDB / JavBus 作品页 URL（可选）',
+                  ),
+                ),
+              ),
+              FilledButton(
+                onPressed: _busy.isNotEmpty ? null : _previewRun,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(_busy == 'preview' ? '预览中…' : '预览字段'),
+              ),
+              OutlinedButton(
+                onPressed: _busy.isNotEmpty || _urlCtrl.text.trim().isEmpty
+                    ? null
+                    : () => _run(useUrl: true),
+                child: const Text('链接刮削'),
+              ),
+              OutlinedButton(
+                onPressed: _busy.isNotEmpty ? null : () => _run(useUrl: false),
+                child: const Text('重新刮削'),
+              ),
+              if (_msg.isNotEmpty)
+                Text(
+                  _msg,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+            ],
+          ),
+          if (_preview != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: VelaColors.bg.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        '手动刮削预览',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      for (final s in previewSources)
+                        VelaTag('${asStr(s['source'])}: ${asStr(s['status'])}'),
+                      if (asStr(_preview!['token']).isNotEmpty) ...[
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _checked.clear();
+                            for (final f in previewFields) {
+                              _checked[asStr(f['key'])] = asBool(f['changed']);
+                            }
+                          }),
+                          child: const Text('只勾变更'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            for (final f in previewFields) {
+                              _checked[asStr(f['key'])] = true;
+                            }
+                          }),
+                          child: const Text('全选'),
+                        ),
+                        FilledButton(
+                          onPressed: _busy.isNotEmpty ? null : _applyPreview,
+                          child: Text(
+                            '应用勾选（${previewFields.where((f) => _checked[asStr(f['key'])] == true).length}）',
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (previewFields.isEmpty)
+                    Text(
+                      asStr(_preview!['message']).isNotEmpty
+                          ? asStr(_preview!['message'])
+                          : '没有可预览的字段',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.muted,
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            for (final f in previewFields)
+                              InkWell(
+                                onTap: () => setState(() {
+                                  final k = asStr(f['key']);
+                                  _checked[k] = !(_checked[k] == true);
+                                }),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Checkbox(
+                                        value:
+                                            _checked[asStr(f['key'])] == true,
+                                        onChanged: (v) => setState(() {
+                                          _checked[asStr(f['key'])] =
+                                              v == true;
+                                        }),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      SizedBox(
+                                        width: 110,
+                                        child: Text(
+                                          asStr(f['key']),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: VelaColors.muted,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _fmtPreview(f['current']),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: VelaColors.dim,
+                                            decoration:
+                                                TextDecoration.lineThrough,
+                                          ),
+                                        ),
+                                      ),
+                                      const Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        child: Text('→'),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          _fmtPreview(f['proposed']),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: asBool(f['changed'])
+                                                ? VelaColors.fg
+                                                : VelaColors.muted,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _fmtPreview(dynamic v) {
+    if (v == null || '$v'.isEmpty) return '（空）';
+    if (v is List) {
+      return v.isEmpty ? '（空）' : v.map((e) => '$e').join('、');
+    }
+    if (v is Map) return '$v';
+    return '$v';
+  }
+}
+
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.api, required this.file});
+  final ApiClient api;
+  final MediaFileRef file;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final TextEditingController _ctrl;
+  bool _busy = false;
+  String _err = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.file.fileName);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final next = _ctrl.text.trim();
+    if (next.isEmpty) {
+      setState(() => _err = '文件名不能为空');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _err = '';
+    });
+    try {
+      await widget.api.renameFile(widget.file.id, next);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) setState(() => _err = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: VelaColors.surface,
+      title: const Text('重命名媒体文件', style: TextStyle(fontSize: 16)),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${widget.file.relativePath} · 扩展名不可修改',
+              style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _ctrl,
+              autofocus: true,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(labelText: '文件名'),
+            ),
+            if (_err.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _err,
+                  style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: Text(_busy ? '保存中…' : '确认改名'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteDialog extends StatefulWidget {
+  const _DeleteDialog({required this.api, required this.file});
+  final ApiClient api;
+  final MediaFileRef file;
+
+  @override
+  State<_DeleteDialog> createState() => _DeleteDialogState();
+}
+
+class _DeleteDialogState extends State<_DeleteDialog> {
+  bool _busy = false;
+  String _err = '';
+
+  Future<void> _submit() async {
+    setState(() {
+      _busy = true;
+      _err = '';
+    });
+    try {
+      await widget.api.deleteFile(widget.file.id);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) setState(() => _err = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: VelaColors.surface,
+      title: const Text('删除媒体文件', style: TextStyle(fontSize: 16)),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.file.relativePath,
+              style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '将删除「${widget.file.fileName}」（${formatBytes(widget.file.sizeBytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；作品记录保留。',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.6,
+                color: Colors.red.shade200,
+              ),
+            ),
+            if (_err.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _err,
+                  style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+          onPressed: _busy ? null : _submit,
+          child: Text(_busy ? '删除中…' : '确认删除'),
+        ),
+      ],
+    );
+  }
+}
+
+class _MoveDialog extends StatefulWidget {
+  const _MoveDialog({required this.api, required this.file});
+  final ApiClient api;
+  final MediaFileRef file;
+
+  @override
+  State<_MoveDialog> createState() => _MoveDialogState();
+}
+
+class _MoveDialogState extends State<_MoveDialog> {
+  List<Library> _all = const [];
+  int _targetId = 0;
+  bool _loadingLibs = true;
+  List<Map<String, dynamic>> _dirs = const [];
+  bool _browseLoading = false;
+  String? _browseErr;
+  final List<({String cid, String name})> _cidStack = [];
+  String _path = '';
+  final _newNameCtrl = TextEditingController();
+  bool _busy = false;
+  String _err = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _targetId = widget.file.libraryId;
+    _loadLibs();
+  }
+
+  @override
+  void dispose() {
+    _newNameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadLibs() async {
+    try {
+      final libs = await widget.api.libraries();
+      if (!mounted) return;
+      setState(() {
+        _all = libs;
+        _loadingLibs = false;
+      });
+      _resetTarget();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingLibs = false;
+        _err = friendlyError(e);
+      });
+    }
+  }
+
+  Library? get _target {
+    for (final l in _all) {
+      if (l.id == _targetId) return l;
+    }
+    return null;
+  }
+
+  void _resetTarget() {
+    final t = _target;
+    _cidStack.clear();
+    _path = '';
+    _dirs = const [];
+    if (t != null && t.source == '115' && t.rootCid.isNotEmpty) {
+      _cidStack.add((cid: t.rootCid, name: t.name));
+      _browse();
+    } else if (t != null) {
+      _browse();
+    }
+  }
+
+  Future<void> _browse() async {
+    final t = _target;
+    if (t == null) return;
+    setState(() {
+      _browseLoading = true;
+      _browseErr = null;
+    });
+    try {
+      dynamic res;
+      if (t.source == '115') {
+        final cid = _cidStack.isEmpty ? '' : _cidStack.last.cid;
+        if (cid.isEmpty) {
+          setState(() {
+            _browseLoading = false;
+            _dirs = const [];
+          });
+          return;
+        }
+        res = await widget.api.browse115(cid);
+      } else {
+        res = await widget.api.browseFs(t.id, _path);
+      }
+      if (!mounted) return;
+      final map = asMap(res);
+      final raw = map['dirs'];
+      final dirs = <Map<String, dynamic>>[];
+      if (raw is List) {
+        for (final d in raw) {
+          if (d is Map) {
+            dirs.add({
+              'key': t.source == '115' ? asStr(d['id']) : asStr(d),
+              'name': t.source == '115' ? asStr(d['name']) : asStr(d),
+            });
+          } else {
+            dirs.add({'key': asStr(d), 'name': asStr(d)});
+          }
+        }
+      }
+      setState(() {
+        _dirs = dirs;
+        _browseLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _browseErr = friendlyError(e);
+        _browseLoading = false;
+      });
+    }
+  }
+
+  Future<void> _createFolder() async {
+    final name = _newNameCtrl.text.trim();
+    final t = _target;
+    if (name.isEmpty || t == null) return;
+    try {
+      await widget.api.createFolder(
+        libraryId: t.id,
+        parentCid: t.source == '115'
+            ? (_cidStack.isEmpty ? null : _cidStack.last.cid)
+            : null,
+        parentPath: t.source == '115' ? null : _path,
+        name: name,
+      );
+      _newNameCtrl.clear();
+      await _browse();
+    } catch (e) {
+      if (mounted) setState(() => _err = '新建文件夹失败：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _submit() async {
+    final t = _target;
+    if (t == null) {
+      setState(() => _err = '请选择目标媒体库');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _err = '';
+    });
+    try {
+      if (t.source == '115') {
+        if (_cidStack.isEmpty) throw ApiException(0, '115 媒体库缺少 root_cid');
+        await widget.api.moveFile(
+          widget.file.id,
+          targetLibraryId: t.id,
+          targetCid: _cidStack.last.cid,
+        );
+      } else {
+        await widget.api.moveFile(
+          widget.file.id,
+          targetLibraryId: t.id,
+          targetPath: _path,
+        );
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) setState(() => _err = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sourceLib = _all
+        .where((l) => l.id == widget.file.libraryId)
+        .firstOrNull;
+    final targets = sourceLib == null
+        ? _all
+        : _all.where((l) => l.source == sourceLib.source).toList();
+    final t = _target;
+    final crumbs = t == null
+        ? <({String cid, String name})>[]
+        : t.source == '115'
+        ? _cidStack
+        : [
+            (cid: '', name: t.name),
+            ..._path
+                .split('/')
+                .where((e) => e.isNotEmpty)
+                .toList()
+                .asMap()
+                .entries
+                .map((e) => (cid: e.value, name: e.value)),
+          ];
+    return AlertDialog(
+      backgroundColor: VelaColors.surface,
+      title: const Text('移动媒体文件', style: TextStyle(fontSize: 16)),
+      content: SizedBox(
+        width: 560,
+        child: _loadingLibs
+            ? const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${widget.file.fileName} · ${formatBytes(widget.file.sizeBytes)}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    initialValue: _targetId == 0 ? null : _targetId,
+                    decoration: const InputDecoration(labelText: '目标媒体库'),
+                    dropdownColor: VelaColors.surface2,
+                    items: [
+                      for (final l in targets)
+                        DropdownMenuItem(
+                          value: l.id,
+                          child: Text('${l.name}（${l.source}）'),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() => _targetId = v);
+                      _resetTarget();
+                    },
+                  ),
+                  if (t != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: VelaColors.bg.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              for (var i = 0; i < crumbs.length; i++) ...[
+                                if (i > 0)
+                                  const Icon(
+                                    Icons.chevron_right,
+                                    size: 13,
+                                    color: VelaColors.dim,
+                                  ),
+                                InkWell(
+                                  onTap: () {
+                                    if (t.source == '115') {
+                                      setState(
+                                        () => _cidStack.removeRange(
+                                          i + 1,
+                                          _cidStack.length,
+                                        ),
+                                      );
+                                    } else if (i == 0) {
+                                      setState(() => _path = '');
+                                    } else {
+                                      final parts = _path.split('/');
+                                      setState(
+                                        () => _path = parts.take(i).join('/'),
+                                      );
+                                    }
+                                    _browse();
+                                  },
+                                  child: Text(
+                                    crumbs[i].name,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: i == crumbs.length - 1
+                                          ? VelaColors.fg
+                                          : VelaColors.muted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (t.source == '115' && t.rootCid.isEmpty)
+                                Text(
+                                  '该库没有 root_cid',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.red.shade300,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            height: 180,
+                            decoration: BoxDecoration(
+                              color: VelaColors.surface,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.white10),
+                            ),
+                            child: _browseLoading
+                                ? const Center(
+                                    child: SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : _browseErr != null
+                                ? Center(
+                                    child: Text(
+                                      _browseErr!,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.red.shade300,
+                                      ),
+                                    ),
+                                  )
+                                : _dirs.isEmpty
+                                ? const Center(
+                                    child: Text(
+                                      '当前文件夹内没有子文件夹',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: VelaColors.dim,
+                                      ),
+                                    ),
+                                  )
+                                : ListView(
+                                    children: [
+                                      for (final d in _dirs)
+                                        ListTile(
+                                          dense: true,
+                                          leading: const Icon(
+                                            Icons.folder,
+                                            size: 18,
+                                            color: Colors.amber,
+                                          ),
+                                          title: Text(
+                                            asStr(d['name']),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                          onTap: () {
+                                            if (t.source == '115') {
+                                              setState(
+                                                () => _cidStack.add(
+                                                  (
+                                                    cid: asStr(d['key']),
+                                                    name: asStr(d['name']),
+                                                  ),
+                                                ),
+                                              );
+                                            } else {
+                                              setState(
+                                                () => _path = _path.isEmpty
+                                                    ? asStr(d['name'])
+                                                    : '$_path/${asStr(d['name'])}',
+                                              );
+                                            }
+                                            _browse();
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _newNameCtrl,
+                                  style: const TextStyle(fontSize: 12),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    hintText: '新建子文件夹…',
+                                  ),
+                                  onSubmitted: (_) => _createFolder(),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              OutlinedButton(
+                                onPressed: _createFolder,
+                                child: const Text('新建'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_err.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        _err,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.red.shade300,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy || t == null ? null : _submit,
+          child: Text(_busy ? '移动中…' : '移动到此处'),
+        ),
       ],
     );
   }

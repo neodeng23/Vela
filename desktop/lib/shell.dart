@@ -5,7 +5,10 @@ import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'config.dart';
+import 'desktop_state.dart';
 import 'library_scope.dart';
+import 'pages/admin_page.dart';
+import 'pages/folders_page.dart';
 import 'pages/home_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
@@ -57,6 +60,7 @@ class _ShellPageState extends State<ShellPage> {
     super.initState();
     windowManager.addListener(_closeGuard);
     unawaited(windowManager.setPreventClose(true));
+    unawaited(_loadUiState());
     _start();
   }
 
@@ -67,6 +71,15 @@ class _ShellPageState extends State<ShellPage> {
     _scope?.dispose();
     _api?.close();
     super.dispose();
+  }
+
+  Future<void> _loadUiState() async {
+    final state = await DesktopStateStore.read();
+    if (!mounted) return;
+    final collapsed = state['sidebar_collapsed'] == true;
+    if (collapsed != _sidebarCollapsed) {
+      setState(() => _sidebarCollapsed = collapsed);
+    }
   }
 
   Future<void> _start() async {
@@ -188,7 +201,9 @@ class _ShellPageState extends State<ShellPage> {
       index: _tab,
       children: [
         HomePage(api: api, scope: scope),
+        FoldersPage(api: api, scope: scope),
         SearchPage(api: api, scope: scope),
+        AdminPage(api: api),
         SettingsPage(
           api: api,
           config: widget.config,
@@ -216,9 +231,16 @@ class _ShellPageState extends State<ShellPage> {
                         child: _SideLibraryRail(
                           scope: scope,
                           expanded: !_sidebarCollapsed,
-                          onToggleExpand: () => setState(
-                            () => _sidebarCollapsed = !_sidebarCollapsed,
-                          ),
+                          onToggleExpand: () {
+                            setState(
+                              () => _sidebarCollapsed = !_sidebarCollapsed,
+                            );
+                            unawaited(
+                              DesktopStateStore.patch({
+                                'sidebar_collapsed': _sidebarCollapsed,
+                              }),
+                            );
+                          },
                         ),
                       ),
                       const VerticalDivider(
@@ -255,7 +277,9 @@ class _TopBar extends StatelessWidget {
 
   static const _tabs = [
     (Icons.home_outlined, '首页'),
+    (Icons.folder_open, '目录'),
     (Icons.search, '搜索'),
+    (Icons.dashboard_customize_outlined, '管理'),
     (Icons.settings_outlined, '设置'),
   ];
 

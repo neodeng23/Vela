@@ -5,6 +5,8 @@ import '../library_scope.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'entity_page.dart';
+import 'series_page.dart';
 import 'work_page.dart';
 
 class SearchPage extends StatefulWidget {
@@ -23,6 +25,10 @@ class _SearchPageState extends State<SearchPage> {
   bool _searched = false;
   String? _error;
   List<WorkCard> _items = const [];
+  List<Person> _persons = const [];
+  List<Tag> _tags = const [];
+  List<Person>? _allPersons;
+  List<Tag>? _allTags;
 
   @override
   void initState() {
@@ -43,6 +49,24 @@ class _SearchPageState extends State<SearchPage> {
     if (_searched && _ctrl.text.trim().isNotEmpty) _search();
   }
 
+  Future<void> _loadDirs() async {
+    if (_allPersons == null) {
+      try {
+        final p = await widget.api.persons();
+        _allPersons = p.items;
+      } catch (_) {
+        _allPersons = const [];
+      }
+    }
+    if (_allTags == null) {
+      try {
+        _allTags = await widget.api.tags(limit: 2000);
+      } catch (_) {
+        _allTags = const [];
+      }
+    }
+  }
+
   Future<void> _search() async {
     final q = _ctrl.text.trim();
     if (q.isEmpty) return;
@@ -52,14 +76,28 @@ class _SearchPageState extends State<SearchPage> {
       _searched = true;
     });
     try {
+      await _loadDirs();
       final res = await widget.api.works(
         q: q,
         limit: 120,
         libraryIds: widget.scope.selected,
         noLibraries: widget.scope.isNone,
       );
+      final lower = q.toLowerCase();
+      final persons = (_allPersons ?? const <Person>[])
+          .where((p) => p.name.toLowerCase().contains(lower))
+          .take(30)
+          .toList();
+      final tags = (_allTags ?? const <Tag>[])
+          .where((t) => t.name.toLowerCase().contains(lower))
+          .take(30)
+          .toList();
       if (!mounted) return;
-      setState(() => _items = res.items);
+      setState(() {
+        _items = res.items;
+        _persons = persons;
+        _tags = tags;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = friendlyError(e));
     } finally {
@@ -80,7 +118,7 @@ class _SearchPageState extends State<SearchPage> {
                   controller: _ctrl,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: '搜索标题 / 番号',
+                    hintText: '搜索标题 / 番号 / 演员 / 标签',
                     prefixIcon: Icon(Icons.search, size: 20),
                   ),
                   onSubmitted: (_) => _search(),
@@ -118,30 +156,108 @@ class _SearchPageState extends State<SearchPage> {
     if (!_searched) {
       return const Center(
         child: Text(
-          '输入片名或番号开始搜索',
+          '输入片名、番号、演员或标签开始搜索',
           style: TextStyle(color: VelaColors.muted, fontSize: 13),
         ),
       );
     }
-    if (_items.isEmpty) {
+    if (_items.isEmpty && _persons.isEmpty && _tags.isEmpty) {
       return const Center(
         child: Text('没有找到结果', style: TextStyle(color: VelaColors.muted)),
       );
     }
-    return PosterGrid(
-      api: widget.api,
-      items: _items,
-      onTap: (item) {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => WorkDetailPage(
-              api: widget.api,
-              workId: item.id,
-              title: item.title,
-            ),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+      children: [
+        if (_persons.isNotEmpty) ...[
+          SectionTitle('演员', hint: '${_persons.length} 位'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final p in _persons)
+                InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => EntityPage(
+                        api: widget.api,
+                        kind: 'person',
+                        id: p.id,
+                      ),
+                    ),
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: VelaColors.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: VelaColors.line),
+                    ),
+                    child: Text(
+                      '${p.name} · ${p.workCount} 部',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        );
-      },
+        ],
+        if (_tags.isNotEmpty) ...[
+          SectionTitle('标签', hint: '${_tags.length} 个'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final t in _tags)
+                InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          EntityPage(api: widget.api, kind: 'tag', id: t.id),
+                    ),
+                  ),
+                  child: VelaTag(t.name),
+                ),
+            ],
+          ),
+        ],
+        if (_items.isNotEmpty) ...[
+          SectionTitle('影片', hint: '${_items.length} 条结果'),
+          PosterGrid(
+            api: widget.api,
+            items: _items,
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            onTap: (item) {
+              if (item.isSeries) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SeriesPage(
+                      api: widget.api,
+                      seriesId: item.id,
+                      title: item.title,
+                    ),
+                  ),
+                );
+                return;
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => WorkDetailPage(
+                    api: widget.api,
+                    workId: item.id,
+                    title: item.title,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
     );
   }
 }

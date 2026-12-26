@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'desktop_state.dart';
 import 'models.dart';
 
 /// Shared library filter for the desktop client. `disabled` stores libraries
 /// toggled off; every library is enabled by default. Mirrors the web sidebar:
 /// clicking a library icon/checkbox toggles that library, selectOnly enables
-/// only one, clear enables all.
+/// only one, clear enables all. Persisted to vela-data/desktop_state.json.
 class LibraryScope extends ChangeNotifier {
   LibraryScope(this.api);
 
@@ -35,6 +36,14 @@ class LibraryScope extends ChangeNotifier {
     try {
       final libs = await api.libraries();
       libraries = libs;
+      final state = await DesktopStateStore.read();
+      final saved = state['libraryDisabled'];
+      if (saved is List) {
+        final ids = saved.map((e) => asInt(e)).toSet();
+        disabled
+          ..clear()
+          ..addAll(ids);
+      }
       disabled.removeWhere((id) => !libs.any((l) => l.id == id));
     } catch (e) {
       error = friendlyError(e);
@@ -44,6 +53,10 @@ class LibraryScope extends ChangeNotifier {
     }
   }
 
+  Future<void> _persist() async {
+    await DesktopStateStore.patch({'libraryDisabled': disabled.toList()});
+  }
+
   void selectOnly(int id) {
     final next = libraries.where((l) => l.id != id).map((l) => l.id).toSet();
     if (disabled.length == next.length && disabled.containsAll(next)) return;
@@ -51,16 +64,19 @@ class LibraryScope extends ChangeNotifier {
       ..clear()
       ..addAll(next);
     notifyListeners();
+    _persist();
   }
 
   void toggle(int id) {
     if (!disabled.remove(id)) disabled.add(id);
     notifyListeners();
+    _persist();
   }
 
   void clear() {
     if (disabled.isEmpty) return;
     disabled.clear();
     notifyListeners();
+    _persist();
   }
 }

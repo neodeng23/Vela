@@ -20,6 +20,11 @@ bool asBool(dynamic v) => v == true || v == 1 || v == '1' || v == 'true';
 Map<String, dynamic> asMap(dynamic v) =>
     v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
 
+List<Map<String, dynamic>> asMapList(dynamic v) => (v is List ? v : const [])
+    .whereType<Map>()
+    .map((e) => Map<String, dynamic>.from(e))
+    .toList();
+
 class Library {
   Library({
     required this.id,
@@ -29,6 +34,9 @@ class Library {
     required this.videoCount,
     required this.matchedCount,
     required this.unmatchedCount,
+    this.rootCid = '',
+    this.rootPath = '',
+    this.scanSettings = const {},
   });
 
   final int id;
@@ -38,6 +46,11 @@ class Library {
   final int videoCount;
   final int matchedCount;
   final int unmatchedCount;
+  final String rootCid;
+  final String rootPath;
+  final Map<String, dynamic> scanSettings;
+
+  int get scanIntervalMinutes => asInt(scanSettings['scan_interval_minutes']);
 
   factory Library.fromJson(Map<String, dynamic> j) => Library(
     id: asInt(j['id']),
@@ -47,6 +60,9 @@ class Library {
     videoCount: asInt(j['video_count']),
     matchedCount: asInt(j['matched_count']),
     unmatchedCount: asInt(j['unmatched_count']),
+    rootCid: asStr(j['root_cid']),
+    rootPath: asStr(j['root_path']),
+    scanSettings: asMap(j['scan_settings']),
   );
 }
 
@@ -65,6 +81,8 @@ class WorkCard {
     required this.positionSec,
     required this.progressDuration,
     required this.finished,
+    this.episodeCount = 0,
+    this.seasonCount = 0,
   });
 
   final int id;
@@ -80,6 +98,10 @@ class WorkCard {
   final int positionSec;
   final int progressDuration;
   final bool finished;
+  final int episodeCount;
+  final int seasonCount;
+
+  bool get isSeries => kind == 'series';
 
   factory WorkCard.fromJson(Map<String, dynamic> j) => WorkCard(
     id: asInt(j['id']),
@@ -95,6 +117,8 @@ class WorkCard {
     positionSec: asInt(j['position_sec']),
     progressDuration: asInt(j['progress_duration']),
     finished: asBool(j['finished']),
+    episodeCount: asInt(j['episode_count']),
+    seasonCount: asInt(j['season_count']),
   );
 }
 
@@ -112,10 +136,7 @@ class WorkPage {
   final int limit;
 
   factory WorkPage.fromJson(Map<String, dynamic> j) => WorkPage(
-    items: (j['items'] as List? ?? const [])
-        .whereType<Map>()
-        .map((e) => WorkCard.fromJson(Map<String, dynamic>.from(e)))
-        .toList(),
+    items: asMapList(j['items']).map(WorkCard.fromJson).toList(),
     total: asInt(j['total']),
     page: asInt(j['page']),
     limit: asInt(j['limit']),
@@ -195,22 +216,33 @@ class MediaFileRef {
     required this.fileName,
     required this.sizeBytes,
     required this.valid,
+    this.libraryId = 0,
+    this.libraryName = '',
+    this.projection = 'flat',
   });
 
   final int id;
+  final int libraryId;
+  final String libraryName;
   final String fileKind;
   final String relativePath;
   final String fileName;
   final int sizeBytes;
   final int valid;
+  final String projection;
 
   factory MediaFileRef.fromJson(Map<String, dynamic> j) => MediaFileRef(
     id: asInt(j['id']),
+    libraryId: asInt(j['library_id']),
+    libraryName: asStr(j['library_name']),
     fileKind: asStr(j['file_kind']),
     relativePath: asStr(j['relative_path']),
     fileName: asStr(j['file_name']),
     sizeBytes: asInt(j['size_bytes']),
     valid: asInt(j['valid']),
+    projection: asStr(j['projection']).isEmpty
+        ? 'flat'
+        : asStr(j['projection']),
   );
 }
 
@@ -219,16 +251,46 @@ class ProgressInfo {
     required this.positionSec,
     required this.durationSec,
     required this.finished,
+    this.audioStreamIndex,
+    this.subtitleStreamIndex,
   });
 
   final int positionSec;
   final int durationSec;
   final bool finished;
+  final int? audioStreamIndex;
+  final int? subtitleStreamIndex;
 
   factory ProgressInfo.fromJson(Map<String, dynamic> j) => ProgressInfo(
     positionSec: asInt(j['position_sec']),
     durationSec: asInt(j['duration_sec']),
     finished: asBool(j['finished']),
+    audioStreamIndex: j['audio_stream_index'] == null
+        ? null
+        : asInt(j['audio_stream_index']),
+    subtitleStreamIndex: j['subtitle_stream_index'] == null
+        ? null
+        : asInt(j['subtitle_stream_index']),
+  );
+}
+
+class ScrapeRecordRef {
+  ScrapeRecordRef({
+    required this.source,
+    required this.status,
+    required this.scrapedAt,
+    this.sourceId = '',
+  });
+  final String source;
+  final String status;
+  final String scrapedAt;
+  final String sourceId;
+
+  factory ScrapeRecordRef.fromJson(Map<String, dynamic> j) => ScrapeRecordRef(
+    source: asStr(j['source']),
+    status: asStr(j['status']),
+    scrapedAt: asStr(j['scraped_at']),
+    sourceId: asStr(j['source_id']),
   );
 }
 
@@ -255,6 +317,15 @@ class WorkDetail {
     required this.images,
     required this.files,
     required this.progress,
+    this.seriesId = 0,
+    this.seasonNumber = 0,
+    this.episodeNumber = 0,
+    this.seriesTitle = '',
+    this.categoryPath = '',
+    this.categoryLabel = '',
+    this.libraryId = 0,
+    this.libraryName = '',
+    this.scrapeRecords = const [],
   });
 
   final int id;
@@ -278,12 +349,28 @@ class WorkDetail {
   final List<ImageRef> images;
   final List<MediaFileRef> files;
   final ProgressInfo? progress;
+  final int seriesId;
+  final int seasonNumber;
+  final int episodeNumber;
+  final String seriesTitle;
+  final String categoryPath;
+  final String categoryLabel;
+  final int libraryId;
+  final String libraryName;
+  final List<ScrapeRecordRef> scrapeRecords;
 
   int get posterImageId {
     for (final im in images) {
       if (im.kind == 'poster') return im.id;
     }
     return images.isEmpty ? 0 : images.first.id;
+  }
+
+  int get backdropImageId {
+    for (final im in images) {
+      if (im.kind == 'backdrop') return im.id;
+    }
+    return 0;
   }
 
   factory WorkDetail.fromJson(Map<String, dynamic> j) {
@@ -305,25 +392,24 @@ class WorkDetail {
       seriesName: asStr(j['series_name']),
       releaseFamily: asStr(j['release_family']),
       coverShape: asStr(j['cover_shape']),
-      persons: (j['persons'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => PersonRef.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      tags: (j['tags'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => TagRef.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      images: (j['images'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => ImageRef.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      files: (j['files'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => MediaFileRef.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
+      persons: asMapList(j['persons']).map(PersonRef.fromJson).toList(),
+      tags: asMapList(j['tags']).map(TagRef.fromJson).toList(),
+      images: asMapList(j['images']).map(ImageRef.fromJson).toList(),
+      files: asMapList(j['files']).map(MediaFileRef.fromJson).toList(),
       progress: prog is Map
           ? ProgressInfo.fromJson(Map<String, dynamic>.from(prog))
           : null,
+      seriesId: asInt(j['series_id']),
+      seasonNumber: asInt(j['season_number']),
+      episodeNumber: asInt(j['episode_number']),
+      seriesTitle: asStr(j['series_title']),
+      categoryPath: asStr(j['category_path']),
+      categoryLabel: asStr(j['category_label']),
+      libraryId: asInt(j['library_id']),
+      libraryName: asStr(j['library_name']),
+      scrapeRecords: asMapList(
+        j['scrape_records'],
+      ).map(ScrapeRecordRef.fromJson).toList(),
     );
   }
 }
@@ -352,5 +438,583 @@ class PlayPlan {
     fallbackSrc: asStr(j['fallbackSrc']),
     processing: asBool(j['processing']),
     reason: asStr(j['reason']),
+  );
+}
+
+class LibraryCategory {
+  LibraryCategory({
+    required this.path,
+    required this.label,
+    required this.kind,
+    required this.workCount,
+    required this.videoCount,
+    this.episodeCount = 0,
+    this.seriesCount = 0,
+    this.movieCount = 0,
+    this.posterId = 0,
+    this.poster = '',
+  });
+
+  final String path;
+  final String label;
+  final String kind;
+  final int workCount;
+  final int videoCount;
+  final int episodeCount;
+  final int seriesCount;
+  final int movieCount;
+  final int posterId;
+  final String poster;
+
+  factory LibraryCategory.fromJson(Map<String, dynamic> j) =>
+      LibraryCategory(
+        path: asStr(j['path']),
+        label: asStr(j['label']),
+        kind: asStr(j['kind']),
+        workCount: asInt(j['work_count']),
+        videoCount: asInt(j['video_count']),
+        episodeCount: asInt(j['episode_count']),
+        seriesCount: asInt(j['series_count']),
+        movieCount: asInt(j['movie_count']),
+        posterId: asInt(j['poster_id']),
+        poster: asStr(j['poster']),
+      );
+}
+
+class CategoryResult {
+  CategoryResult({
+    required this.category,
+    required this.series,
+    required this.movies,
+    required this.total,
+  });
+
+  final LibraryCategory? category;
+  final List<SeriesCard> series;
+  final List<WorkCard> movies;
+  final int total;
+
+  factory CategoryResult.fromJson(Map<String, dynamic> j) {
+    final cat = j['category'];
+    final series = <SeriesCard>[];
+    final movies = <WorkCard>[];
+    for (final item in asMapList(j['items'])) {
+      if (item['type'] == 'series' || item['kind'] == 'series') {
+        series.add(SeriesCard.fromJson(item));
+      } else {
+        movies.add(WorkCard.fromJson(item));
+      }
+    }
+    return CategoryResult(
+      category: cat is Map
+          ? LibraryCategory.fromJson(Map<String, dynamic>.from(cat))
+          : null,
+      series: series,
+      movies: movies,
+      total: asInt(j['total']),
+    );
+  }
+}
+
+class SeriesCard {
+  SeriesCard({
+    required this.id,
+    required this.title,
+    required this.year,
+    required this.rating,
+    required this.posterId,
+    required this.poster,
+    required this.episodeCount,
+    required this.seasonCount,
+  });
+
+  final int id;
+  final String title;
+  final int year;
+  final double rating;
+  final int posterId;
+  final String poster;
+  final int episodeCount;
+  final int seasonCount;
+
+  factory SeriesCard.fromJson(Map<String, dynamic> j) => SeriesCard(
+    id: asInt(j['id']),
+    title: asStr(j['title']),
+    year: asInt(j['year']),
+    rating: asDouble(j['rating']),
+    posterId: asInt(j['poster_id']),
+    poster: asStr(j['poster']),
+    episodeCount: asInt(j['episode_count']),
+    seasonCount: asInt(j['season_count']),
+  );
+}
+
+class SeriesEpisode {
+  SeriesEpisode({
+    required this.id,
+    required this.title,
+    required this.episodeNumber,
+    this.durationSec = 0,
+    this.positionSec = 0,
+    this.progressDuration = 0,
+    this.finished = false,
+    this.fileId = 0,
+    this.relativePath = '',
+  });
+
+  final int id;
+  final String title;
+  final int episodeNumber;
+  final int durationSec;
+  final int positionSec;
+  final int progressDuration;
+  final bool finished;
+  final int fileId;
+  final String relativePath;
+
+  factory SeriesEpisode.fromJson(Map<String, dynamic> j) => SeriesEpisode(
+    id: asInt(j['id']),
+    title: asStr(j['title']),
+    episodeNumber: asInt(j['episode_number']),
+    durationSec: asInt(j['duration_sec']),
+    positionSec: asInt(j['position_sec']),
+    progressDuration: asInt(j['progress_duration']),
+    finished: asBool(j['finished']),
+    fileId: asInt(j['file_id']),
+    relativePath: asStr(j['relative_path']),
+  );
+}
+
+class SeriesSeason {
+  SeriesSeason({
+    required this.id,
+    required this.seasonNumber,
+    required this.name,
+    required this.episodes,
+  });
+
+  final int id;
+  final int seasonNumber;
+  final String name;
+  final List<SeriesEpisode> episodes;
+
+  factory SeriesSeason.fromJson(Map<String, dynamic> j) => SeriesSeason(
+    id: asInt(j['id']),
+    seasonNumber: asInt(j['season_number']),
+    name: asStr(j['name']),
+    episodes: asMapList(j['episodes']).map(SeriesEpisode.fromJson).toList(),
+  );
+}
+
+class SeriesDetail {
+  SeriesDetail({
+    required this.id,
+    required this.title,
+    required this.originalTitle,
+    required this.year,
+    required this.releaseDate,
+    required this.endDate,
+    required this.synopsis,
+    required this.rating,
+    required this.genres,
+    required this.countries,
+    required this.tmdbId,
+    required this.posterId,
+    required this.backdropId,
+    required this.libraryId,
+    required this.libraryName,
+    required this.categoryPath,
+    required this.categoryLabel,
+    required this.episodeCount,
+    required this.seasons,
+    required this.scrapeRecords,
+  });
+
+  final int id;
+  final String title;
+  final String originalTitle;
+  final int year;
+  final String releaseDate;
+  final String endDate;
+  final String synopsis;
+  final double rating;
+  final List<String> genres;
+  final List<String> countries;
+  final String tmdbId;
+  final int posterId;
+  final int backdropId;
+  final int libraryId;
+  final String libraryName;
+  final String categoryPath;
+  final String categoryLabel;
+  final int episodeCount;
+  final List<SeriesSeason> seasons;
+  final List<ScrapeRecordRef> scrapeRecords;
+
+  factory SeriesDetail.fromJson(Map<String, dynamic> j) {
+    List<String> strings(dynamic v) {
+      if (v is List) return v.map((e) => '$e').toList();
+      return const [];
+    }
+
+    return SeriesDetail(
+      id: asInt(j['id']),
+      title: asStr(j['title']),
+      originalTitle: asStr(j['original_title']),
+      year: asInt(j['year']),
+      releaseDate: asStr(j['release_date']),
+      endDate: asStr(j['end_date']),
+      synopsis: asStr(j['synopsis']),
+      rating: asDouble(j['critic_rating']),
+      genres: strings(j['genres']),
+      countries: strings(j['production_countries']),
+      tmdbId: asStr(j['tmdb_id']),
+      posterId: asInt(j['poster_id']),
+      backdropId: asInt(j['backdrop_id']),
+      libraryId: asInt(j['library_id']),
+      libraryName: asStr(j['library_name']),
+      categoryPath: asStr(j['category_path']),
+      categoryLabel: asStr(j['category_label']),
+      episodeCount: asInt(j['episode_count']),
+      seasons: asMapList(j['seasons']).map(SeriesSeason.fromJson).toList(),
+      scrapeRecords: asMapList(
+        j['scrape_records'],
+      ).map(ScrapeRecordRef.fromJson).toList(),
+    );
+  }
+}
+
+class FolderSegment {
+  FolderSegment({required this.name, required this.path});
+  final String name;
+  final String path;
+
+  factory FolderSegment.fromJson(Map<String, dynamic> j) =>
+      FolderSegment(name: asStr(j['name']), path: asStr(j['path']));
+}
+
+class FolderDir {
+  FolderDir({
+    required this.name,
+    required this.path,
+    required this.count,
+    required this.workCount,
+    this.cover = '',
+    this.coverMode = '',
+    this.coverWorkId = 0,
+  });
+
+  final String name;
+  final String path;
+  final int count;
+  final int workCount;
+  final String cover;
+  final String coverMode;
+  final int coverWorkId;
+
+  factory FolderDir.fromJson(Map<String, dynamic> j) => FolderDir(
+    name: asStr(j['name']),
+    path: asStr(j['path']),
+    count: asInt(j['count']),
+    workCount: asInt(j['work_count']),
+    cover: asStr(j['cover']),
+    coverMode: asStr(j['cover_mode']),
+    coverWorkId: asInt(j['cover_work_id']),
+  );
+}
+
+class FolderFile {
+  FolderFile({
+    required this.fileId,
+    required this.workId,
+    required this.fileName,
+    required this.title,
+    required this.kind,
+    required this.relativePath,
+    this.posterId = 0,
+    this.poster = '',
+    this.coverShape = 'portrait',
+    this.year = 0,
+    this.durationSec = 0,
+    this.seriesTitle = '',
+    this.episodeNumber = 0,
+  });
+
+  final int fileId;
+  final int workId;
+  final String fileName;
+  final String title;
+  final String kind;
+  final String relativePath;
+  final int posterId;
+  final String poster;
+  final String coverShape;
+  final int year;
+  final int durationSec;
+  final String seriesTitle;
+  final int episodeNumber;
+
+  String get displayTitle =>
+      seriesTitle.isNotEmpty ? '$seriesTitle · $title' : title;
+
+  factory FolderFile.fromJson(Map<String, dynamic> j) => FolderFile(
+    fileId: asInt(j['file_id']),
+    workId: asInt(j['work_id']),
+    fileName: asStr(j['file_name']),
+    title: asStr(j['title']),
+    kind: asStr(j['kind']),
+    relativePath: asStr(j['relative_path']),
+    posterId: asInt(j['poster_id']),
+    poster: asStr(j['poster']),
+    coverShape: asStr(j['cover_shape']).isEmpty
+        ? 'portrait'
+        : asStr(j['cover_shape']),
+    year: asInt(j['year']),
+    durationSec: asInt(j['duration_sec']),
+    seriesTitle: asStr(j['series_title']),
+    episodeNumber: asInt(j['episode_number']),
+  );
+}
+
+class FolderBrowse {
+  FolderBrowse({
+    required this.libraryId,
+    required this.libraryName,
+    required this.path,
+    required this.segments,
+    required this.dirs,
+    required this.files,
+  });
+
+  final int libraryId;
+  final String libraryName;
+  final String path;
+  final List<FolderSegment> segments;
+  final List<FolderDir> dirs;
+  final List<FolderFile> files;
+
+  factory FolderBrowse.fromJson(Map<String, dynamic> j) => FolderBrowse(
+    libraryId: asInt(j['library_id']),
+    libraryName: asStr(j['library_name']),
+    path: asStr(j['path']),
+    segments: asMapList(j['segments']).map(FolderSegment.fromJson).toList(),
+    dirs: asMapList(j['dirs']).map(FolderDir.fromJson).toList(),
+    files: asMapList(j['files']).map(FolderFile.fromJson).toList(),
+  );
+}
+
+class FolderCoverCandidate {
+  FolderCoverCandidate({
+    required this.workId,
+    required this.title,
+    required this.kind,
+    required this.posterId,
+    required this.poster,
+    this.year = 0,
+  });
+  final int workId;
+  final String title;
+  final String kind;
+  final int posterId;
+  final String poster;
+  final int year;
+
+  factory FolderCoverCandidate.fromJson(Map<String, dynamic> j) =>
+      FolderCoverCandidate(
+        workId: asInt(j['work_id']),
+        title: asStr(j['title']),
+        kind: asStr(j['kind']),
+        posterId: asInt(j['poster_id']),
+        poster: asStr(j['poster']),
+        year: asInt(j['year']),
+      );
+}
+
+class Person {
+  Person({
+    required this.id,
+    required this.name,
+    this.kind = '',
+    this.category = '',
+    this.imageId = 0,
+    this.workCount = 0,
+  });
+
+  final int id;
+  final String name;
+  final String kind;
+  final String category;
+  final int imageId;
+  final int workCount;
+
+  factory Person.fromJson(Map<String, dynamic> j) => Person(
+    id: asInt(j['id']),
+    name: asStr(j['name']),
+    kind: asStr(j['kind']),
+    category: asStr(j['category']),
+    imageId: asInt(j['image_id']),
+    workCount: asInt(j['work_count']),
+  );
+}
+
+class Tag {
+  Tag({required this.id, required this.name, this.workCount = 0});
+  final int id;
+  final String name;
+  final int workCount;
+
+  factory Tag.fromJson(Map<String, dynamic> j) => Tag(
+    id: asInt(j['id']),
+    name: asStr(j['name']),
+    workCount: asInt(j['work_count']),
+  );
+}
+
+class MergeCandidate {
+  MergeCandidate({
+    required this.person,
+    required this.score,
+    required this.reasons,
+  });
+  final Person person;
+  final int score;
+  final List<String> reasons;
+
+  factory MergeCandidate.fromJson(Map<String, dynamic> j) => MergeCandidate(
+    person: Person.fromJson(asMap(j['person'])),
+    score: asInt(j['score']),
+    reasons: (j['reasons'] is List)
+        ? (j['reasons'] as List).map((e) => '$e').toList()
+        : const [],
+  );
+}
+
+class GfriendsItem {
+  GfriendsItem({
+    required this.category,
+    required this.file,
+    required this.display,
+    required this.url,
+  });
+  final String category;
+  final String file;
+  final String display;
+  final String url;
+
+  factory GfriendsItem.fromJson(Map<String, dynamic> j) => GfriendsItem(
+    category: asStr(j['category']),
+    file: asStr(j['file']),
+    display: asStr(j['display']),
+    url: asStr(j['url']),
+  );
+}
+
+class AudioTrackInfo {
+  AudioTrackInfo({
+    required this.ordinal,
+    required this.index,
+    required this.codec,
+    this.language = '',
+    this.title = '',
+    this.channels = 0,
+    this.isDefault = false,
+  });
+  final int ordinal;
+  final int index;
+  final String codec;
+  final String language;
+  final String title;
+  final int channels;
+  final bool isDefault;
+
+  String get label => [
+    if (language.isNotEmpty) language,
+    if (title.isNotEmpty) title,
+    if (codec.isNotEmpty) codec,
+    if (channels > 0) '$channels 声道',
+  ].join(' · ');
+
+  factory AudioTrackInfo.fromJson(Map<String, dynamic> j) => AudioTrackInfo(
+    ordinal: asInt(j['ordinal']),
+    index: asInt(j['index']),
+    codec: asStr(j['codec']),
+    language: asStr(j['language']),
+    title: asStr(j['title']),
+    channels: asInt(j['channels']),
+    isDefault: asBool(j['default']),
+  );
+}
+
+class SubtitleTrackInfo {
+  SubtitleTrackInfo({
+    required this.key,
+    required this.source,
+    required this.ordinal,
+    required this.codec,
+    this.index = 0,
+    this.language = '',
+    this.title = '',
+    this.fileName = '',
+    this.isDefault = false,
+    this.convertible = false,
+    this.chunked = false,
+    this.url = '',
+  });
+  final String key;
+  final String source;
+  final int ordinal;
+  final int index;
+  final String codec;
+  final String language;
+  final String title;
+  final String fileName;
+  final bool isDefault;
+  final bool convertible;
+  final bool chunked;
+  final String url;
+
+  String get label => title.isNotEmpty
+      ? title
+      : fileName.isNotEmpty
+      ? fileName
+      : language.isNotEmpty
+      ? language
+      : codec;
+
+  bool get isBitmap {
+    final c = codec.toLowerCase();
+    return c.contains('pgs') ||
+        c.contains('dvd_sub') ||
+        c.contains('dvb_sub') ||
+        c.contains('xsub');
+  }
+
+  factory SubtitleTrackInfo.fromJson(Map<String, dynamic> j) =>
+      SubtitleTrackInfo(
+        key: asStr(j['key']),
+        source: asStr(j['source']),
+        ordinal: asInt(j['ordinal']),
+        index: asInt(j['index']),
+        codec: asStr(j['codec']),
+        language: asStr(j['language']),
+        title: asStr(j['title']),
+        fileName: asStr(j['file_name']),
+        isDefault: asBool(j['default']),
+        convertible: asBool(j['convertible']),
+        chunked: asBool(j['chunked']),
+        url: asStr(j['url']),
+      );
+}
+
+class TracksInfo {
+  TracksInfo({required this.audio, required this.subtitles});
+  final List<AudioTrackInfo> audio;
+  final List<SubtitleTrackInfo> subtitles;
+
+  factory TracksInfo.fromJson(Map<String, dynamic> j) => TracksInfo(
+    audio: asMapList(j['audio']).map(AudioTrackInfo.fromJson).toList(),
+    subtitles: asMapList(
+      j['subtitles'],
+    ).map(SubtitleTrackInfo.fromJson).toList(),
   );
 }

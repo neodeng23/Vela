@@ -1,0 +1,183 @@
+import { Link } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { History, Play, Star } from 'lucide-react'
+import { fmtDuration, type WorkDetail, type WorkFile } from '../../api'
+import { ratingScale, ratingSourceLabel } from '../../format'
+import { resolvePlaybackResumePosition } from '../../resume'
+import { DecrackToggle, DECRACK_TAG } from './DecrackToggle'
+import { UserDims } from './UserDims'
+
+const KIND_LABELS: Record<string, string> = { movie: '电影', series: '剧集', episode: '单集' }
+
+/** 作品详情页头部：封面/背景、标题与元信息、播放与编辑入口、收藏评分、标签与演员。 */
+export function WorkHero({
+  work,
+  videos,
+  editing,
+  onToggleEdit,
+  onPlay,
+}: {
+  work: WorkDetail
+  videos: WorkFile[]
+  editing: boolean
+  onToggleEdit: () => void
+  onPlay: (fileId?: number) => void
+}) {
+  const qc = useQueryClient()
+  const coverShape = work.cover_shape === 'landscape' ? 'landscape' : 'portrait'
+  const coverFrame = coverShape === 'landscape' ? 'w-full max-w-[28rem] shrink-0 md:w-[26rem]' : 'w-32 shrink-0 md:w-48'
+  const poster = work.images?.find((i) => i.kind === 'poster')
+  const persons = (work.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
+  const resumePosition = work.progress && !work.progress.finished
+    ? resolvePlaybackResumePosition(
+        work.progress.position_sec,
+        work.progress.duration_sec || work.duration_sec || 0,
+      )
+    : null
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
+      {(work.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
+        <div className="absolute inset-0" aria-hidden>
+          <img
+            src={`/image/${(work.images?.find((i) => i.kind === 'backdrop') ?? poster)!.id}?w=1280`}
+            alt=""
+            className="h-full w-full object-cover opacity-30"
+            loading="eager"
+            decoding="async"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/75 to-bg/20" />
+        </div>
+      ) : null}
+      <div className="relative flex flex-col gap-5 p-4 md:flex-row md:gap-7 md:p-7">
+        <div className={coverFrame}>
+          {poster ? (
+            <img
+              src={`/image/${poster.id}?w=800`}
+              alt={work.title}
+              data-shape={coverShape}
+              className="poster-cover rounded-md"
+            />
+          ) : (
+            <div
+              data-shape={coverShape}
+              className="poster-cover flex items-center justify-center rounded-md bg-surface p-2 text-center text-xs text-muted"
+            >
+              {work.title}
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-fg/60">
+            {work.kind && work.kind !== 'jav' ? <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{KIND_LABELS[work.kind] ?? work.kind}</span> : null}
+            {work.jav_number ? <span className="font-mono tracking-normal">{work.jav_number}</span> : null}
+            {work.region_label ? <span>{work.region_label}</span> : null}
+          </div>
+          <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">
+            {work.kind === 'episode' && work.series_title ? `${work.series_title} · ${work.title}` : work.title}
+          </h1>
+          {work.original_title ? <div className="mt-1 text-sm text-muted">{work.original_title}</div> : null}
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+            {work.release_date ? <span>{work.release_date}</span> : work.year ? <span>{work.year}</span> : null}
+            {work.critic_rating ? (
+              <span
+                className="flex cursor-help items-center gap-1 text-amber-400"
+                title={`${ratingSourceLabel(work.critic_rating_source)} · 当前 ${work.critic_rating.toFixed(1)} / ${ratingScale(work.critic_rating_source)}`}
+              >
+                <Star className="h-3.5 w-3.5 fill-current" /> {work.critic_rating.toFixed(1)}
+                {ratingScale(work.critic_rating_source) === 5 ? <span className="text-[11px] text-muted">/5 · JavDB</span> : null}
+              </span>
+            ) : null}
+            {work.duration_sec ? <span>{fmtDuration(work.duration_sec)}</span> : null}
+            {work.maker ? <span>{work.maker}</span> : null}
+            {work.series_name ? <span>{work.series_name}</span> : null}
+            {work.director ? <span>导演 {work.director}</span> : null}
+          </div>
+          {work.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{work.synopsis}</p> : null}
+          {videos.length > 0 ? (
+            <div className="mt-3 space-y-0.5 text-xs leading-relaxed text-dim">
+              {videos.map((f) => {
+                const libName = f.library_name || work.library_name
+                return (
+                  <div key={f.id} className="break-all">
+                    <span className="mr-1.5">实际路径</span>
+                    <span className="text-muted">{libName ? `${libName} / ` : ''}{f.relative_path}</span>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            {videos.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onPlay(videos[0].id)}
+                className="flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
+              >
+                {resumePosition != null ? (
+                  <>
+                    <History className="h-4 w-4" /> 继续播放
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4 fill-current" /> 播放
+                  </>
+                )}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onToggleEdit}
+              className="flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10"
+            >
+              {editing ? '取消编辑' : '编辑字段'}
+            </button>
+          </div>
+          <UserDims work={work} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(work.id)] })} />
+          {work.kind === 'jav' || (work.tags && work.tags.length > 0) ? (
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-dim">标签</span>
+              {work.kind === 'jav' ? (
+                <DecrackToggle work={work} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(work.id)] })} />
+              ) : null}
+              {(work.tags ?? [])
+                .filter((t) => t.name !== DECRACK_TAG)
+                .map((t) => (
+                  <Link key={t.id} to="/tag/$id" params={{ id: String(t.id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
+                    {t.name}
+                  </Link>
+                ))}
+            </div>
+          ) : null}
+          {persons.length > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-xs text-dim">演员</span>
+              {persons.map((p) => (
+                <Link
+                  key={p.person_id + p.role}
+                  to="/person/$id"
+                  params={{ id: String(p.person_id) }}
+                  className="flex items-center gap-2 rounded-full bg-white/[0.06] py-1 pl-1 pr-3.5 text-sm text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
+                >
+                  {p.image_id ? (
+                    <img
+                      src={`/image/${p.image_id}?w=96`}
+                      alt=""
+                      className="h-11 w-11 rounded-full object-cover"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-xs text-dim">
+                      {p.name.slice(0, 1)}
+                    </span>
+                  )}
+                  {p.name}
+                </Link>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}

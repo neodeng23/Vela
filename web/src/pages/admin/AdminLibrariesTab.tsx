@@ -1,0 +1,227 @@
+import { useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine } from 'lucide-react'
+import { api, type Job, type Library } from '../../api'
+import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint, progressPct } from './shared'
+
+const KIND_LABELS: Record<string, string> = {
+  jav: 'JAV 有码',
+  jav_western: 'JAV 欧美',
+  jav_fc2: 'FC2',
+  mixed: '混合',
+  movie: '电影',
+  series: '剧集',
+}
+
+const libraryKinds = Object.keys(KIND_LABELS)
+const REGION_OPTIONS: [string, string][] = [['', '未设置'], ['jp', '日本'], ['kr', '韩国'], ['cn', '国产'], ['west', '欧美'], ['other', '其他']]
+
+export function LibrariesTab() {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState('')
+  const [showCreate, setShowCreate] = useState(false)
+  const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 4000 })
+  const libraries = libs.data?.items ?? []
+  const runningScanLibs = useMemo(
+    () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scan' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
+    [jobs.data],
+  )
+  const scan = async (l: Library) => {
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scan`, { method: 'POST' })
+      setMsg(`已启动「${l.name}」扫描任务 #${res.job_id}（进度看任务中心）`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('扫描失败：' + (e as Error).message)
+    }
+  }
+  return (
+    <div>
+      <PageHead
+        title="媒体库"
+        desc="管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录。"
+        actions={
+          <button type="button" onClick={() => setShowCreate((v) => !v)} className={showCreate ? btn : btnPrimary}>
+            {showCreate ? '取消新增' : <><Plus className="h-3.5 w-3.5" /> 新增媒体库</>}
+          </button>
+        }
+      />
+      <Notice text={msg} />
+      {showCreate ? <CreateLibraryForm onCreated={(m) => { setMsg(m); setShowCreate(false); qc.invalidateQueries({ queryKey: ['libraries'] }) }} /> : null}
+      {libs.isLoading ? <LoadingBox /> : libs.error ? <ErrorBox error={libs.error} /> : libraries.length === 0 ? (
+        <EmptyHint>还没有媒体库，点右上角「新增媒体库」。</EmptyHint>
+      ) : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {libraries.map((l) => (
+            <LibraryCard key={l.id} l={l} scanning={runningScanLibs.has(l.id)} onScan={() => scan(l)} onMsg={setMsg} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) {
+  const [name, setName] = useState('')
+  const [kind, setKind] = useState('jav')
+  const [source, setSource] = useState<'115' | 'local'>('115')
+  const [rootCid, setRootCid] = useState('')
+  const [rootPath, setRootPath] = useState('')
+  const [interval, setInterval] = useState('0')
+  const [region, setRegion] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const submit = async () => {
+    setErr('')
+    if (!name.trim()) return setErr('填库名称')
+    if (source === '115' && !rootCid.trim()) return setErr('115 库需要 root_cid')
+    if (source === 'local' && !rootPath.trim()) return setErr('本地库需要 root_path（服务器上的绝对路径）')
+    const minutes = Number(interval)
+    if (!Number.isFinite(minutes) || minutes < 0) return setErr('定时扫描间隔必须是非负数字（0 = 关闭）')
+    const body: Record<string, unknown> = {
+      name: name.trim(),
+      kind,
+      source,
+      scan_settings: { scan_interval_minutes: Math.floor(minutes) },
+      region,
+    }
+    if (source === '115') body.root_cid = rootCid.trim()
+    else body.root_path = rootPath.trim()
+    setBusy(true)
+    try {
+      const created = await api<Library>('/api/libraries', { method: 'POST', body: JSON.stringify(body) })
+      onCreated(`已创建媒体库「${created.name}」#${created.id}；可点「扫描」开始入库`)
+    } catch (e) {
+      setErr('创建失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`${panel} mb-4 p-4`}>
+      <div className="mb-3 text-sm font-semibold">新增媒体库</div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="block text-xs text-muted">名称
+          <input value={name} onChange={(e) => setName(e.target.value)} className={`${input} mt-1 w-full`} placeholder="例如 J 或 P/new" />
+        </label>
+        <label className="block text-xs text-muted">类型
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} mt-1 w-full`}>
+            {libraryKinds.map((k) => <option key={k} value={k}>{KIND_LABELS[k]}（{k}）</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-muted">来源
+          <select value={source} onChange={(e) => setSource(e.target.value as '115' | 'local')} className={`${input} mt-1 w-full`}>
+            <option value="115">115 网盘</option>
+            <option value="local">本地目录（含 NAS/PVR 挂载）</option>
+          </select>
+        </label>
+        <label className="block text-xs text-muted">定时扫描（分钟，0=关）
+          <input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} />
+        </label>
+        <label className="block text-xs text-muted">内容产地（库内作品默认产地）
+          <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${input} mt-1 w-full`}>
+            {REGION_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        {source === '115' ? (
+          <label className="block text-xs text-muted sm:col-span-2 lg:col-span-3">115 根目录 CID
+            <input value={rootCid} onChange={(e) => setRootCid(e.target.value)} className={`${input} mt-1 w-full font-mono`} placeholder="例如 3368614887171294840" />
+          </label>
+        ) : (
+          <label className="block text-xs text-muted sm:col-span-2 lg:col-span-3">本地根目录（服务器路径）
+            <input value={rootPath} onChange={(e) => setRootPath(e.target.value)} className={`${input} mt-1 w-full font-mono`} placeholder="/Volumes/Media/PVR 或 D:\\Media\\Movies" />
+          </label>
+        )}
+        <div className="flex items-end">
+          <button type="button" onClick={submit} disabled={busy} className={`${btnPrimary} w-full`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} 创建
+          </button>
+        </div>
+      </div>
+      {err ? <div className="mt-2 text-xs text-red-400">{err}</div> : null}
+    </div>
+  )
+}
+
+function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boolean; onScan: () => void; onMsg: (m: string) => void }) {
+  const qc = useQueryClient()
+  const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
+  const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
+  const [region, setRegion] = useState(l.region ?? '')
+  const [saving, setSaving] = useState(false)
+  const pct = progressPct(l.matched_count, l.video_count)
+  const save = async () => {
+    const n = Number(intervalMin)
+    if (!Number.isFinite(n) || n < 0) {
+      onMsg('定时扫描间隔必须是非负数字（分钟）')
+      return
+    }
+    setSaving(true)
+    try {
+      await api(`/api/libraries/${l.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ scan_settings: { scan_interval_minutes: Math.floor(n) }, region }),
+      })
+      await qc.invalidateQueries({ queryKey: ['libraries'] })
+      onMsg(`已保存「${l.name}」的扫描设置`)
+    } catch (e) {
+      onMsg('保存失败：' + (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className={`${panel} p-4`}>
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-muted"><LibraryIcon className="h-4 w-4" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-semibold">{l.name}</span>
+            <span className="text-[11px] text-dim">#{l.id}</span>
+            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase text-muted">{l.source}</span>
+            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-muted">{KIND_LABELS[l.kind] ?? l.kind}</span>
+          </div>
+          <div className="mt-1 truncate font-mono text-[11px] text-dim" title={l.root_path || l.root_cid}>
+            {l.root_path || (l.root_cid ? `cid ${l.root_cid}` : '—')}
+          </div>
+        </div>
+        <Link to="/library/$libraryId" params={{ libraryId: String(l.id) }} className={`${btn} h-8 shrink-0 px-3`}>
+          打开 <ExternalLink className="h-3 w-3" />
+        </Link>
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-bg/60 p-2.5 text-center">
+        <div><div className="text-base font-semibold">{l.video_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">视频</div></div>
+        <div><div className="text-base font-semibold">{l.matched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">已匹配</div></div>
+        <div><div className={`text-base font-semibold ${l.unmatched_count > 0 ? 'text-amber-300' : ''}`}>{l.unmatched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">未匹配</div></div>
+      </div>
+      <div className="mt-2.5 flex items-center gap-2">
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>
+        <span className="text-[11px] text-dim">{pct}%</span>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-xs text-muted" title="每隔多少分钟自动扫描一次（0 = 关闭）">
+          定时
+          <input value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} inputMode="numeric" className="h-8 w-14 rounded-lg border border-white/10 bg-bg px-2 text-right text-xs outline-none focus:border-white/30" />
+          分钟
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted" title="库内新入库作品的默认内容产地（欧美/国产/日本…）">
+          产地
+          <select value={region} onChange={(e) => setRegion(e.target.value)} className="h-8 rounded-lg border border-white/10 bg-bg px-2 text-xs outline-none focus:border-white/30">
+            {REGION_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
+        </button>
+        <button type="button" onClick={onScan} disabled={scanning} className={`${btn} ml-auto h-8 border-white/20 text-fg`}>
+          {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
+          {scanning ? '扫描中…' : '扫描'}
+        </button>
+      </div>
+    </div>
+  )
+}

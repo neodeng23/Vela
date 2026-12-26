@@ -18,14 +18,25 @@ import 'widgets.dart';
 
 /// Closes the bundled server (if we started it) before the window dies.
 class _CloseGuard extends WindowListener {
+  bool _closing = false;
+
   @override
   void onWindowClose() {
+    if (_closing) return;
+    _closing = true;
     unawaited(_shutdown());
   }
 
   Future<void> _shutdown() async {
     await StandaloneServer.stop();
-    await windowManager.destroy();
+    // Let the window close through the normal WM_CLOSE → DestroyWindow →
+    // WM_DESTROY path. windowManager.destroy() posts WM_QUIT without
+    // destroying the window, so the Flutter engine is torn down after the
+    // message loop already stopped and the process hangs for a long time.
+    // Releasing preventClose and closing again runs the runner's own
+    // shutdown (WM_DESTROY → FlutterWindow::OnDestroy → PostQuitMessage).
+    await windowManager.setPreventClose(false);
+    await windowManager.close();
   }
 }
 
@@ -450,6 +461,14 @@ double _railExpandedWidth(BuildContext context, LibraryScope scope) {
         _measureRailText('全部显示', const TextStyle(fontSize: 11), scaler);
     if (reset > content) content = reset;
   }
+  if (!scope.isNone) {
+    final none =
+        24 +
+        15 +
+        6 +
+        _measureRailText('全不选', const TextStyle(fontSize: 11), scaler);
+    if (none > content) content = none;
+  }
   for (final l in scope.libraries) {
     final glyph = _libraryGlyph(l.name);
     double row =
@@ -566,6 +585,34 @@ class _SideLibraryRail extends StatelessWidget {
                         const SizedBox(width: 6),
                         const Text(
                           '全部显示',
+                          style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
+              if (!scope.isNone) ...[
+                _RailButton(
+                  expanded: expanded,
+                  height: 32,
+                  onTap: scope.selectNone,
+                  tooltip: '全不选（隐藏全部媒体库）',
+                  background: VelaColors.surface.withValues(alpha: 0.5),
+                  borderColor: VelaColors.line,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.deselect,
+                        size: 15,
+                        color: VelaColors.dim,
+                      ),
+                      if (expanded) ...[
+                        const SizedBox(width: 6),
+                        const Text(
+                          '全不选',
                           style: TextStyle(fontSize: 11, color: VelaColors.dim),
                         ),
                       ],

@@ -72,56 +72,68 @@ func (b *Babepedia) profileURL(q PersonQuery) (string, error) {
 	return b.base() + "/babe/" + url.PathEscape(strings.ReplaceAll(name, " ", "_")), nil
 }
 
-func (b *Babepedia) get(ctx context.Context, u string) (string, error) {
+func (b *Babepedia) get(ctx context.Context, u string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	if err := spendRequest(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if b.slot != nil {
 		if err := b.slot.Wait(ctx); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	resp, err := b.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
-	if resp.Request != nil && resp.Request.URL != nil && resp.Request.URL.Path != req.URL.Path {
-		// login / verification redirects are refusals, not "no such person"
-		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia redirected to " + resp.Request.URL.Path}
+	if resp.Request != nil && resp.Request.URL != nil {
+		final := resp.Request.URL
+		host := strings.ToLower(final.Hostname())
+		baseHost := strings.ToLower(req.URL.Hostname())
+		if (host != "babepedia.com" && host != "www.babepedia.com" && host != baseHost) ||
+			!strings.HasPrefix(final.Path, "/babe/") {
+			// login / verification / off-site redirects are refusals, not
+			// "no such person"; another /babe/<name> page is a canonical
+			// redirect and goes through the identity check below.
+			return "", "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia redirected to " + final.Path}
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	text := string(body)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	case http.StatusUnauthorized:
-		return "", &RateLimitError{Status: http.StatusUnauthorized, Reason: "babepedia login required"}
+		return "", "", &RateLimitError{Status: http.StatusUnauthorized, Reason: "babepedia login required"}
 	case http.StatusForbidden, http.StatusTooManyRequests:
-		return "", &RateLimitError{
+		return "", "", &RateLimitError{
 			Status:     resp.StatusCode,
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
 			Reason:     fmt.Sprintf("babepedia HTTP %d", resp.StatusCode),
 		}
 	case http.StatusOK:
 	default:
-		return "", fmt.Errorf("babepedia HTTP %d", resp.StatusCode)
+		return "", "", fmt.Errorf("babepedia HTTP %d", resp.StatusCode)
 	}
 	if strings.Contains(text, "Just a moment") || strings.Contains(text, "cf-challenge") ||
 		strings.Contains(text, "challenge-platform") || strings.Contains(text, "__cf_chl") {
-		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia cloudflare challenge"}
+		return "", "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia cloudflare challenge"}
 	}
-	return text, nil
+	final := u
+	if resp.Request != nil && resp.Request.URL != nil {
+		final = resp.Request.URL.String()
+	}
+	return text, final, nil
 }
 
 // babeNameKey folds a performer name for identity comparison (Peach's
@@ -172,7 +184,7 @@ func (b *Babepedia) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraf
 	if err != nil {
 		return nil, err
 	}
-	page, err := b.get(ctx, u)
+	page, finalURL, err := b.get(ctx, u)
 	if err != nil {
 		return nil, err
 	}
@@ -204,12 +216,15 @@ func (b *Babepedia) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraf
 		}
 	}
 	if !matched && !listed {
+		if found != "" && babeNameKey(found) != babeNameKey(q.Name) && finalURL != u {
+			return nil, fmt.Errorf("babepedia redirects to a different performer (%q); identity not verified", found)
+		}
 		return nil, fmt.Errorf("babepedia profile identity mismatch: %q", found)
 	}
 	d := &PersonDraft{
 		Source:      "babepedia",
-		SourceID:    strings.TrimPrefix(babepediaURLRe.FindString(u), b.base()+"/babe/"),
-		URL:         u,
+		SourceID:    strings.TrimPrefix(babepediaURLRe.FindString(finalURL), b.base()+"/babe/"),
+		URL:         finalURL,
 		MatchedName: found,
 		Aliases:     aka,
 	}

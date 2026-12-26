@@ -18,7 +18,6 @@ import (
 
 	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
-	"github.com/neodeng23/Vela/core/transcode"
 )
 
 const avatarMaxBytes = 16 << 20
@@ -132,7 +131,7 @@ func (s *server) handlePersonAvatar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unsupported or corrupt image")
 		return
 	}
-	out, oerr := renderSquareAvatar(ctx, s.dataDir, data, wpx, hpx, req.Crop)
+	out, oerr := s.renderSquareAvatar(ctx, data, wpx, hpx, req.Crop)
 	if oerr != nil {
 		writeError(w, http.StatusBadRequest, oerr.Error())
 		return
@@ -226,7 +225,8 @@ func fetchAvatarImage(ctx context.Context, rawURL string) ([]byte, error) {
 
 // renderSquareAvatar converts any supported image into a 512x512 JPEG using
 // ffmpeg (EXIF autorotate is on by default).
-func renderSquareAvatar(ctx context.Context, dataDir string, data []byte, wpx, hpx int, crop *avatarCrop) ([]byte, error) {
+func (s *server) renderSquareAvatar(ctx context.Context, data []byte, wpx, hpx int, crop *avatarCrop) ([]byte, error) {
+	dataDir := s.dataDir
 	x, y, w, h := 0.0, 0.0, 1.0, 1.0
 	if crop != nil {
 		x, y, w, h = crop.X, crop.Y, crop.W, crop.H
@@ -299,7 +299,7 @@ func renderSquareAvatar(ctx context.Context, dataDir string, data []byte, wpx, h
 	filter := fmt.Sprintf("crop=%d:%d:%d:%d,scale=512:512:flags=lanczos", side, side, cx, cy)
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", inPath,
 		"-vf", filter, "-frames:v", "1", "-q:v", "2", outPath}
-	cmd := exec.CommandContext(ctx, transcode.NewManager("").FFmpegPath, args...)
+	cmd := exec.CommandContext(ctx, s.ffmpegPath(), args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

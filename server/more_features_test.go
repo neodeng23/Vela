@@ -200,6 +200,64 @@ func TestBatchWorksLocalMoveAndDelete(t *testing.T) {
 	}
 }
 
+func TestBatchWorksSeriesExpandsEpisodes(t *testing.T) {
+	s, db := newTestServer(t)
+	rootA, rootB := t.TempDir(), t.TempDir()
+	now := model.Now()
+	libA := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('A','series','local',?,?)`, rootA, now)
+	libB := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('B','series','local',?,?)`, rootB, now)
+	seriesID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','S',?,?)`, now, now)
+	seasonID := mustInsert(t, db, `INSERT INTO season (series_id, season_number) VALUES (?, 1)`, seriesID)
+	ep1 := mustInsert(t, db, `INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','E1',?,?,1,?,?)`, seriesID, seasonID, now, now)
+	ep2 := mustInsert(t, db, `INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at) VALUES ('episode','E2',?,?,2,?,?)`, seriesID, seasonID, now, now)
+	for i, name := range []string{"e1.mp4", "e2.mp4"} {
+		if err := os.WriteFile(filepath.Join(rootA, name), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		epID := ep1
+		if i == 1 {
+			epID = ep2
+		}
+		mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at)
+		                    VALUES (?, ?, 'video', 4, ?, ?, 'matched', 1, ?)`, libA, epID, name, name, now)
+	}
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"move","work_ids":[`+strconv.FormatInt(seriesID, 10)+`],"target_library_id":`+strconv.FormatInt(libB, 10)+`}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) || !strings.Contains(rec.Body.String(), `"total":2`) {
+		t.Fatalf("series batch move = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, name := range []string{"e1.mp4", "e2.mp4"} {
+		if _, err := os.Stat(filepath.Join(rootB, name)); err != nil {
+			t.Fatalf("moved episode file %s missing: %v", name, err)
+		}
+	}
+	var inLibB int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM media_file WHERE library_id=? AND valid=1`, libB).Scan(&inLibB)
+	if inLibB != 2 {
+		t.Fatalf("files in libB = %d, want 2", inLibB)
+	}
+	rec = doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"delete","work_ids":[`+strconv.FormatInt(seriesID, 10)+`]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) || !strings.Contains(rec.Body.String(), `"total":2`) {
+		t.Fatalf("series batch delete = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, name := range []string{"e1.mp4", "e2.mp4"} {
+		if _, err := os.Stat(filepath.Join(rootB, name)); !os.IsNotExist(err) {
+			t.Fatalf("deleted episode file %s still exists", name)
+		}
+	}
+	var valid int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM media_file WHERE valid=1`).Scan(&valid)
+	if valid != 0 {
+		t.Fatalf("valid files left = %d", valid)
+	}
+	// A series with no valid episode files still reports the missing-files error.
+	emptyID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('series','Empty',?,?)`, now, now)
+	rec = doRequest(h, http.MethodPost, "/api/works/batch", `{"action":"delete","work_ids":[`+strconv.FormatInt(emptyID, 10)+`]}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `no valid media files`) {
+		t.Fatalf("empty series batch = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestThumbsLayoutAndCache(t *testing.T) {
 	l := computeThumbsLayout(60)
 	if l.Count != 6 || l.Cols != 6 || l.Rows != 1 || l.Width != 960 || l.Height != 90 {

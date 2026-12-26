@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+
+	"github.com/neodeng23/Vela/core/model"
 )
 
 type batchWorksRequest struct {
@@ -48,7 +50,8 @@ func (s *server) handleBatchWorks(w http.ResponseWriter, r *http.Request) {
 		if wid <= 0 {
 			continue
 		}
-		if _, err := s.q.GetWork(ctx, wid); err != nil {
+		work, err := s.q.GetWork(ctx, wid)
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				results = append(results, batchWorksItem{WorkID: wid, OK: false, Error: "work not found"})
 				failed++
@@ -57,7 +60,14 @@ func (s *server) handleBatchWorks(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		files, err := s.q.ListMediaFilesByWork(ctx, sql.NullInt64{Int64: wid, Valid: true})
+		// A series work carries no media_file rows of its own: batch actions
+		// apply to every valid file of the series' episode works.
+		var files []model.MediaFile
+		if work.Kind == "series" {
+			files, err = s.q.ListSeriesValidMediaFiles(ctx, sql.NullInt64{Int64: wid, Valid: true})
+		} else {
+			files, err = s.q.ListMediaFilesByWork(ctx, sql.NullInt64{Int64: wid, Valid: true})
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return

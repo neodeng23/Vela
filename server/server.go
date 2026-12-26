@@ -79,7 +79,8 @@ type server struct {
 	thumbMu sync.Mutex
 	thumbs  map[int64]*thumbState
 
-	imageMu sync.Mutex
+	imageMu  sync.RWMutex    // image cleanup takes Lock; lazy thumbnail generation takes RLock
+	imageGen *keyedSemaphore // serializes lazy thumbnail generation per image+size
 
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
@@ -93,6 +94,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 		qrSessions:    map[string]*qrSession{},
 		relayGate:     newKeyedSemaphore(2),
 		hlsSourceGate: newKeyedSemaphore(1),
+		imageGen:      newKeyedSemaphore(1),
 	}
 }
 

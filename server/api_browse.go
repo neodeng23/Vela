@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
-	"github.com/neodeng23/Vela/core/transcode"
 )
 
 type workCardJSON struct {
@@ -218,47 +217,18 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := im.Path
 	wv, _ := strconv.Atoi(r.URL.Query().Get("w"))
-	if wv > 0 && wv <= 480 {
+	switch {
+	case wv > 0 && wv <= 480:
 		if im.ThumbPath.Valid && im.ThumbPath.String != "" {
 			rel = im.ThumbPath.String
-		} else {
-			thumbRel := "images/thumbs/" + strconv.FormatInt(id, 10) + ".jpg"
-			thumbFull := filepath.Join(root, filepath.FromSlash(thumbRel))
-			s.imageMu.Lock()
-			if _, err := os.Stat(thumbFull); err != nil {
-				if err := os.MkdirAll(filepath.Dir(thumbFull), 0o755); err == nil {
-					if gerr := generateImageThumb(r.Context(), origFull, thumbFull, wv); gerr == nil {
-						rel = thumbRel
-						_ = s.q.SetImageThumbPath(r.Context(), model.SetImageThumbPathParams{
-							ThumbPath: sql.NullString{String: thumbRel, Valid: true}, ID: id,
-						})
-					}
-				}
-			} else {
-				rel = thumbRel
-			}
-			s.imageMu.Unlock()
+		} else if got, ok := s.ensureImageDerivative(r.Context(), im, id, "thumbs", wv); ok {
+			rel = got
 		}
-	} else if wv > 480 && wv <= 1280 {
+	case wv > 480 && wv <= 1280:
 		if im.MidPath.Valid && im.MidPath.String != "" {
 			rel = im.MidPath.String
-		} else {
-			midRel := "images/mid/" + strconv.FormatInt(id, 10) + ".jpg"
-			midFull := filepath.Join(root, filepath.FromSlash(midRel))
-			s.imageMu.Lock()
-			if _, err := os.Stat(midFull); err != nil {
-				if err := os.MkdirAll(filepath.Dir(midFull), 0o755); err == nil {
-					if gerr := generateImageThumb(r.Context(), origFull, midFull, 800); gerr == nil {
-						rel = midRel
-						_ = s.q.SetImageMidPath(r.Context(), model.SetImageMidPathParams{
-							MidPath: sql.NullString{String: midRel, Valid: true}, ID: id,
-						})
-					}
-				}
-			} else {
-				rel = midRel
-			}
-			s.imageMu.Unlock()
+		} else if got, ok := s.ensureImageDerivative(r.Context(), im, id, "mid", 800); ok {
+			rel = got
 		}
 	}
 	full := filepath.Join(root, filepath.FromSlash(rel))
@@ -284,13 +254,51 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
 }
 
+// ensureImageDerivative lazily generates a smaller copy of an image (dir
+// "thumbs" for ?w<=480, "mid" for ?w<=1280) and records its path. Generation
+// is serialized per image+size so one target never runs two ffmpeg processes,
+// and holds imageMu.RLock so image cleanup (imageMu.Lock) waits for it while
+// different images generate in parallel.
+func (s *server) ensureImageDerivative(ctx context.Context, im model.Image, id int64, dir string, width int) (string, bool) {
+	rel := "images/" + dir + "/" + strconv.FormatInt(id, 10) + ".jpg"
+	release, err := s.imageGen.acquire(ctx, dir+":"+strconv.FormatInt(id, 10))
+	if err != nil {
+		return "", false
+	}
+	defer release()
+	s.imageMu.RLock()
+	defer s.imageMu.RUnlock()
+	full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
+	if _, err := os.Stat(full); err == nil {
+		return rel, true
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return "", false
+	}
+	origFull := filepath.Join(s.dataDir, filepath.FromSlash(im.Path))
+	if err := s.generateImageThumb(ctx, origFull, full, width); err != nil {
+		return "", false
+	}
+	switch dir {
+	case "thumbs":
+		_ = s.q.SetImageThumbPath(ctx, model.SetImageThumbPathParams{
+			ThumbPath: sql.NullString{String: rel, Valid: true}, ID: id,
+		})
+	case "mid":
+		_ = s.q.SetImageMidPath(ctx, model.SetImageMidPathParams{
+			MidPath: sql.NullString{String: rel, Valid: true}, ID: id,
+		})
+	}
+	return rel, true
+}
+
 // generateImageThumb lazily scales a poster down to width px via ffmpeg.
-func generateImageThumb(ctx context.Context, src, dst string, width int) error {
+func (s *server) generateImageThumb(ctx context.Context, src, dst string, width int) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
 		"-vf", fmt.Sprintf("scale=%d:-2", width), "-frames:v", "1", "-q:v", "4", dst}
-	cmd := exec.CommandContext(ctx, transcode.NewManager("").FFmpegPath, args...)
+	cmd := exec.CommandContext(ctx, s.ffmpegPath(), args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

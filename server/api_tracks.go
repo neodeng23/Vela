@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
-	"github.com/neodeng23/Vela/core/transcode"
 )
 
 type audioTrackJSON struct {
@@ -531,10 +530,7 @@ func writeVTT(w http.ResponseWriter, data []byte) {
 // runFFmpegCapture converts a subtitle source to WebVTT on stdout. When extra
 // args are nil, the whole input (a sidecar subtitle file) is converted.
 func (s *server) runFFmpegCapture(ctx context.Context, input string, extra []string) ([]byte, error) {
-	ffmpeg := transcode.NewManager("").FFmpegPath
-	if s.trans != nil {
-		ffmpeg = s.trans.FFmpegPath
-	}
+	ffmpeg := s.ffmpegPath()
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-i", input}
 	if len(extra) > 0 {
 		args = append(args, extra...)

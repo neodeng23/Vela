@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
-	"github.com/neodeng23/Vela/core/transcode"
 )
 
 const (
@@ -236,10 +235,7 @@ func (s *server) generateThumbs(f model.MediaFile, lib model.Library, l thumbsLa
 	tmp := dst + ".tmp.jpg"
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	ffmpeg := transcode.NewManager("").FFmpegPath
-	if s.trans != nil {
-		ffmpeg = s.trans.FFmpegPath
-	}
+	ffmpeg := s.ffmpegPath()
 	vf := fmt.Sprintf("fps=1/%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,tile=%dx%d,format=yuvj420p",
 		l.IntervalSec, l.TileWidth, l.TileHeight, l.TileWidth, l.TileHeight, l.Cols, l.Rows)
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y",

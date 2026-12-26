@@ -254,13 +254,19 @@ func (s *server) handleVRDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := vrDetailData{ID: wk.ID, Title: wk.Title, Projection: "flat"}
-	var mp, ms string
+	var javNumber string
+	var year int64
 	if err := s.db.QueryRowContext(r.Context(),
 		`SELECT COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-		        COALESCE(w.jav_number,''), COALESCE(w.year,0) FROM work w WHERE w.id = ?`, id).Scan(&data.PosterID, &mp, &ms); err == nil {
-		if mp != "" || ms != "" {
-			data.Meta = strings.TrimSpace(strings.Join([]string{mp, ms}, " · "))
+		        COALESCE(w.jav_number,''), COALESCE(w.year,0) FROM work w WHERE w.id = ?`, id).Scan(&data.PosterID, &javNumber, &year); err == nil {
+		var parts []string
+		if javNumber != "" {
+			parts = append(parts, javNumber)
 		}
+		if year > 0 {
+			parts = append(parts, strconv.FormatInt(year, 10))
+		}
+		data.Meta = strings.Join(parts, " · ")
 	}
 	rows, err := s.db.QueryContext(r.Context(),
 		`SELECT id, file_name, projection FROM media_file WHERE work_id = ? AND valid = 1 AND file_kind = 'video' ORDER BY id`, id)

@@ -387,22 +387,158 @@ class ErrorRetry extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key});
+  const SectionTitle(this.text, {super.key, this.hint, this.action});
 
   final String text;
+  final String? hint;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 20, 0, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: VelaColors.fg,
+            ),
+          ),
+          if (hint != null && hint!.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                hint!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+          ] else
+            const Spacer(),
+          if (action != null) action!,
+        ],
+      ),
+    );
+  }
+}
+
+class VelaImage extends StatelessWidget {
+  const VelaImage({
+    super.key,
+    required this.api,
+    required this.url,
+    this.width,
+    this.fit = BoxFit.cover,
+    this.placeholderIcon = Icons.movie_outlined,
+  });
+
+  final ApiClient api;
+  final String url;
+  final int? width;
+  final BoxFit fit;
+  final IconData placeholderIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) {
+      return Container(
+        color: VelaColors.surface2,
+        alignment: Alignment.center,
+        child: Icon(placeholderIcon, color: VelaColors.dim, size: 28),
+      );
+    }
+    return Image.network(
+      api.urlForPath(url, width: width),
+      fit: fit,
+      width: double.infinity,
+      height: double.infinity,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (_, _, _) => Container(
+        color: VelaColors.surface2,
+        alignment: Alignment.center,
+        child: Icon(placeholderIcon, color: VelaColors.dim, size: 28),
+      ),
+    );
+  }
+}
+
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = '确认',
+  bool destructive = false,
+}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: VelaColors.surface,
+      title: Text(title, style: const TextStyle(fontSize: 16)),
+      content: Text(
+        message,
+        style: const TextStyle(fontSize: 13, color: VelaColors.muted, height: 1.6),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('取消', style: TextStyle(color: VelaColors.muted)),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: destructive ? Colors.red.shade700 : VelaColors.accent,
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return res == true;
+}
+
+void showSnack(BuildContext context, String message) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+String fmtCount(int n) {
+  if (n >= 10000) {
+    final s = (n / 10000).toStringAsFixed(1);
+    return '${s.endsWith('.0') ? s.substring(0, s.length - 2) : s} 万';
+  }
+  return n.toString();
+}
+
+class VelaTag extends StatelessWidget {
+  const VelaTag(this.text, {super.key, this.onTap});
+  final String text;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: VelaColors.surface2,
+        borderRadius: BorderRadius.circular(999),
+      ),
       child: Text(
         text,
-        style: const TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w700,
-          color: VelaColors.fg,
-        ),
+        style: const TextStyle(fontSize: 12, color: VelaColors.muted),
       ),
+    );
+    if (onTap == null) return child;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: child,
     );
   }
 }

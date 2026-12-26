@@ -6,6 +6,7 @@ import '../app_paths.dart';
 import '../config.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'settings_playback_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
@@ -74,17 +75,25 @@ class SettingsPage extends StatelessWidget {
                     onPressed: () => _openExternal(context, '$base/vr'),
                     child: const Text('打开 VR 页（浏览器）'),
                   ),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsPlaybackPage(),
+                      ),
+                    ),
+                    child: const Text('播放设置'),
+                  ),
                 ],
               ),
             ],
           ),
         ),
         const SectionTitle('说明'),
-        const Text(
-          '• 管理区（库、扫描、任务、未匹配、刮削源等）在系统浏览器里打开，桌面端只做浏览与播放。\n'
+        Text(
+          '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在顶部「管理」标签内；也可在浏览器打开 $base/admin。\n'
           '• 连接模式若用 https://<Mac>:7789，浏览器/客户端使用 Mac 的自签证书；VR 入口由系统默认浏览器打开。\n'
-          '• 进度每 5 秒及退出时自动保存，续播从上次位置开始。',
-          style: TextStyle(fontSize: 13, height: 1.7, color: VelaColors.muted),
+          '• 进度每 5 秒及退出时自动保存；续播时播放器左下角会弹出「继续播放 / 从头播放」，8 秒不选则从头播放。',
+          style: const TextStyle(fontSize: 13, height: 1.7, color: VelaColors.muted),
         ),
       ],
     );

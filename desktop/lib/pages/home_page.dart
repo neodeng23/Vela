@@ -5,7 +5,7 @@ import '../library_scope.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'library_page.dart';
+import 'category_page.dart';
 import 'work_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -22,22 +22,38 @@ class _HomePageState extends State<HomePage> {
   bool _loading = true;
   String? _error;
   List<ContinueItem> _continue = const [];
-  List<WorkCard> _recent = const [];
+  WorkPage? _works;
+  WorkDetail? _hero;
+  List<LibraryCategory> _categories = const [];
+  int _refreshSeed = 0;
+
+  Library? get _singleLib {
+    final scope = widget.scope;
+    if (!scope.filtered || scope.selected.length != 1) return null;
+    final id = scope.selected.first;
+    return scope.libraries.where((l) => l.id == id).firstOrNull;
+  }
+
+  bool get _isMixed => _singleLib?.kind == 'mixed';
+  bool get _randomMode {
+    final s = _singleLib;
+    return s != null && !_isMixed;
+  }
 
   @override
   void initState() {
     super.initState();
-    widget.scope.addListener(_onScopeChanged);
+    widget.scope.addListener(_onScope);
     _load();
   }
 
   @override
   void dispose() {
-    widget.scope.removeListener(_onScopeChanged);
+    widget.scope.removeListener(_onScope);
     super.dispose();
   }
 
-  void _onScopeChanged() {
+  void _onScope() {
     if (!mounted) return;
     setState(() {});
     _load(silent: true);
@@ -51,21 +67,52 @@ class _HomePageState extends State<HomePage> {
       });
     }
     try {
-      final contF = widget.api.continueWatching(
-        libraryIds: widget.scope.selected,
-        noLibraries: widget.scope.isNone,
+      final scope = widget.scope;
+      final libIds = scope.selected;
+      final noLibs = scope.isNone;
+      final single = _singleLib;
+      final mixed = single != null && single.kind == 'mixed';
+      if (mixed) {
+        final cats = await widget.api.categories(single.id);
+        final cont = await widget.api.continueWatching(
+          libraryIds: {single.id},
+        );
+        if (!mounted) return;
+        setState(() {
+          _categories = cats;
+          _continue = cont;
+          _works = null;
+          _hero = null;
+          _error = null;
+          _loading = false;
+        });
+        return;
+      }
+      final random = single != null;
+      final worksFuture = widget.api.works(
+        libraryIds: libIds,
+        noLibraries: noLibs,
+        sort: random ? 'random' : 'recent',
+        limit: random ? 60 : 24,
       );
-      final worksF = widget.api.works(
-        libraryIds: widget.scope.selected,
-        noLibraries: widget.scope.isNone,
-        limit: 30,
+      final contFuture = widget.api.continueWatching(
+        libraryIds: libIds,
+        noLibraries: noLibs,
       );
-      final cont = await contF;
-      final works = await worksF;
+      final works = await worksFuture;
+      final cont = await contFuture;
+      WorkDetail? hero;
+      if (works.items.isNotEmpty) {
+        try {
+          hero = await widget.api.work(works.items.first.id);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
+        _works = works;
         _continue = cont;
-        _recent = works.items;
+        _hero = hero;
+        _categories = const [];
         _error = null;
         _loading = false;
       });
@@ -95,86 +142,427 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    if (_loading && _works == null && _categories.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null && widget.scope.libraries.isEmpty && _recent.isEmpty) {
+    if (_error != null &&
+        _works == null &&
+        _categories.isEmpty &&
+        _continue.isEmpty) {
       return ErrorRetry(message: _error!, onRetry: _load);
     }
+    if (_isMixed && _singleLib != null) {
+      return _buildMixed(_singleLib!);
+    }
+    return _buildMain();
+  }
+
+  Widget _buildMixed(Library lib) {
     return RefreshIndicator(
       onRefresh: () => _load(silent: true),
       child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
         children: [
-          if (_continue.isNotEmpty) ...[
-            const SectionTitle('继续观看'),
-            SizedBox(
-              height: 225,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _continue.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
-                itemBuilder: (context, i) {
-                  final c = _continue[i];
-                  return SizedBox(
-                    width: 140,
-                    child: _ContinueCard(
-                      api: widget.api,
-                      item: c,
-                      onTap: () => _openWork(c.workId, c.title, autoplay: true),
-                    ),
-                  );
-                },
+          const Text(
+            '媒体库 · 分类',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 1.4,
+              color: VelaColors.dim,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            lib.name,
+            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '按分类浏览电影与电视剧；电视剧已按剧集/季/集归组',
+            style: TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 14),
+          if (_categories.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white12),
               ),
+              child: const Text(
+                '这个库下面还没有按文件夹分类的内容。',
+                style: TextStyle(fontSize: 13, color: VelaColors.muted),
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 900 ? 3 : 2;
+                const spacing = 12.0;
+                final width =
+                    (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                return Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: [
+                    for (final c in _categories)
+                      SizedBox(
+                        width: width,
+                        child: _CategoryCard(
+                          api: widget.api,
+                          category: c,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CategoryPage(
+                                  api: widget.api,
+                                  libraryId: lib.id,
+                                  categoryPath: c.path,
+                                  libraryName: lib.name,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          if (_continue.isNotEmpty) ...[
+            SectionTitle('继续观看', hint: '${_continue.length} 部待续播'),
+            _ContinueRow(
+              api: widget.api,
+              items: _continue,
+              onTap: (c) => _openWork(c.workId, c.title, autoplay: true),
             ),
           ],
-          if (!widget.scope.isAll)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                widget.scope.isNone
-                    ? '已隐藏全部媒体库'
-                    : '已显示 ${widget.scope.selected.length} 个媒体库：'
-                          '${widget.scope.libraries.where((l) => widget.scope.contains(l.id)).map((l) => l.name).join('、')}',
-                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMain() {
+    final scope = widget.scope;
+    final activeLibs = scope.libraries
+        .where((l) => scope.contains(l.id))
+        .toList();
+    final totalVideos = activeLibs.fold<int>(0, (n, l) => n + l.videoCount);
+    final matched = activeLibs.fold<int>(0, (n, l) => n + l.matchedCount);
+    final unmatched = activeLibs.fold<int>(0, (n, l) => n + l.unmatchedCount);
+    final pct = totalVideos > 0 ? (matched * 100 / totalVideos).round() : 0;
+    final works = _works;
+    final featured = works?.items.isNotEmpty == true
+        ? works!.items.first
+        : null;
+    final hero = _hero;
+    final heroUrl = hero != null
+        ? (hero.backdropImageId > 0
+              ? '/image/${hero.backdropImageId}'
+              : hero.posterImageId > 0
+              ? '/image/${hero.posterImageId}'
+              : '')
+        : featured != null
+        ? featured.poster
+        : '';
+    return RefreshIndicator(
+      onRefresh: () => _load(silent: true),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+        children: [
+          if (featured != null)
+            Container(
+              height: 360,
+              decoration: BoxDecoration(
+                color: VelaColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (heroUrl.isNotEmpty)
+                    VelaImage(api: widget.api, url: heroUrl, width: 1280),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          VelaColors.bg.withValues(alpha: 0.95),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            VelaTag(_randomMode ? '随机推荐' : '最近入库'),
+                            if (hero?.kind.isNotEmpty == true)
+                              Text(
+                                hero!.kind,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            if (hero?.javNumber.isNotEmpty == true)
+                              Text(
+                                hero!.javNumber,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          hero?.title ?? featured.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (hero != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              [
+                                if (hero.year > 0) '${hero.year}',
+                                if (hero.rating > 0)
+                                  '★ ${hero.rating.toStringAsFixed(1)}',
+                                if (hero.durationSec > 0)
+                                  formatDuration(hero.durationSec),
+                                if (hero.maker.isNotEmpty) hero.maker,
+                              ].join(' · '),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
+                        if (hero?.synopsis.isNotEmpty == true)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              hero!.synopsis,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                height: 1.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          children: [
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: VelaColors.bg,
+                              ),
+                              onPressed: () => _openWork(
+                                featured.id,
+                                featured.title,
+                                autoplay: true,
+                              ),
+                              icon: const Icon(Icons.play_arrow, size: 18),
+                              label: const Text('立即播放'),
+                            ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white24),
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.1,
+                                ),
+                              ),
+                              onPressed: () =>
+                                  _openWork(featured.id, featured.title),
+                              icon: const Icon(Icons.info_outline, size: 16),
+                              label: const Text('查看详情'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              height: 220,
+              padding: const EdgeInsets.all(24),
+              alignment: Alignment.bottomLeft,
+              decoration: BoxDecoration(
+                color: VelaColors.surface,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Vela',
+                    style: TextStyle(
+                      fontSize: 12,
+                      letterSpacing: 2,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    '你的媒体库',
+                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    '汇总 115 网盘与本地目录，自动扫描入库、刮削元数据、支持多音轨/字幕与 WebXR 播放。',
+                    style: TextStyle(fontSize: 13, color: VelaColors.muted),
+                  ),
+                ],
               ),
             ),
-          const SectionTitle('媒体库'),
-          if (widget.scope.libraries.isEmpty)
-            const Text('还没有媒体库', style: TextStyle(color: VelaColors.muted))
-          else
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final lib in widget.scope.libraries)
-                  _LibraryTile(
-                    library: lib,
-                    selected: widget.scope.contains(lib.id),
-                    onTap: () {
-                      Navigator.of(context)
-                          .push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  LibraryPage(api: widget.api, library: lib),
-                            ),
-                          )
-                          .then((_) => _load(silent: true));
-                    },
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 900 ? 4 : 2;
+              const spacing = 12.0;
+              final width =
+                  (constraints.maxWidth - spacing * (cols - 1)) / cols;
+              Widget stat(String label, String value, String sub) => Container(
+                width: width,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: VelaColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.06),
                   ),
-              ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      value,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      sub,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: VelaColors.dim,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  stat(
+                    '作品',
+                    works != null ? fmtCount(works.total) : '—',
+                    '已入库影片 / 条目',
+                  ),
+                  stat(
+                    '媒体库',
+                    scope.loading
+                        ? '—'
+                        : '${activeLibs.length}${scope.filtered ? ' / ${scope.libraries.length}' : ''}',
+                    '${fmtCount(totalVideos)} 个视频文件',
+                  ),
+                  stat('匹配率', scope.loading ? '—' : '$pct%', '已匹配视频比例'),
+                  stat(
+                    '待处理',
+                    scope.loading ? '—' : fmtCount(unmatched),
+                    '未匹配文件 · ${fmtCount(matched)} 已匹配',
+                  ),
+                ],
+              );
+            },
+          ),
+          if (_continue.isNotEmpty) ...[
+            SectionTitle('继续观看', hint: '${_continue.length} 部待续播'),
+            _ContinueRow(
+              api: widget.api,
+              items: _continue,
+              onTap: (c) => _openWork(c.workId, c.title, autoplay: true),
             ),
-          const SectionTitle('最近添加'),
-          if (_recent.isEmpty)
-            const Text('还没有内容', style: TextStyle(color: VelaColors.muted))
-          else
+          ],
+          SectionTitle(
+            _randomMode ? '影片' : '最近添加',
+            hint: works != null
+                ? (_randomMode
+                      ? '共 ${fmtCount(works.total)} 部 · 随机展示 ${works.items.length} 部'
+                      : '共 ${fmtCount(works.total)} 部')
+                : null,
+            action: _randomMode
+                ? OutlinedButton.icon(
+                    onPressed: () {
+                      setState(() => _refreshSeed++);
+                      _load(silent: true);
+                    },
+                    icon: const Icon(Icons.refresh, size: 14),
+                    label: const Text('刷新'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                  )
+                : null,
+          ),
+          if (works != null)
             PosterGrid(
               api: widget.api,
-              items: _recent,
+              items: works.items,
               shrinkWrap: true,
               padding: EdgeInsets.zero,
-              onTap: (item) => _openWork(item.id, item.title),
+              onTap: (w) {
+                if (w.isSeries) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SeriesPage(
+                        api: widget.api,
+                        seriesId: w.id,
+                        title: w.title,
+                      ),
+                    ),
+                  );
+                } else {
+                  _openWork(w.id, w.title);
+                }
+              },
             ),
         ],
       ),
@@ -182,118 +570,165 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({
+class _CategoryCard extends StatelessWidget {
+  const _CategoryCard({
     required this.api,
-    required this.item,
+    required this.category,
     required this.onTap,
   });
-
   final ApiClient api;
-  final ContinueItem item;
+  final LibraryCategory category;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final poster = item.poster.isEmpty
-        ? null
-        : api.resolveUri(item.poster, {'w': '300'}).toString();
-    final progress = item.durationSec > 0
-        ? (item.positionSec / item.durationSec).clamp(0.0, 1.0)
-        : 0.0;
+    final c = category;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AspectRatio(
-            aspectRatio: 2 / 3,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: Stack(
-                fit: StackFit.expand,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        height: 150,
+        decoration: BoxDecoration(
+          color: VelaColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (c.poster.isNotEmpty)
+              Opacity(
+                opacity: 0.25,
+                child: VelaImage(api: api, url: c.poster, width: 480),
+              ),
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    VelaColors.bg.withValues(alpha: 0.9),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (poster != null)
-                    Image.network(
-                      poster,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          Container(color: VelaColors.surface2),
-                    )
-                  else
-                    Container(color: VelaColors.surface2),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 3,
-                      backgroundColor: VelaColors.surface2,
+                  Row(
+                    children: [
+                      VelaTag(
+                        c.kind == 'series'
+                            ? '电视剧'
+                            : c.kind == 'mixed'
+                            ? '混合'
+                            : '电影',
+                      ),
+                      const Spacer(),
+                      Icon(
+                        c.kind == 'series' ? Icons.tv : Icons.movie_outlined,
+                        size: 18,
+                        color: VelaColors.muted,
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Text(
+                    c.label,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    c.kind == 'series'
+                        ? '${c.workCount} 部剧集 · ${c.episodeCount} 集'
+                        : c.kind == 'mixed'
+                        ? '${c.seriesCount} 部剧集 · ${c.episodeCount} 集 + ${c.movieCount} 部电影'
+                        : '${c.workCount} 部影片',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            item.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, height: 1.25),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _LibraryTile extends StatelessWidget {
-  const _LibraryTile({
-    required this.library,
+class _ContinueRow extends StatelessWidget {
+  const _ContinueRow({
+    required this.api,
+    required this.items,
     required this.onTap,
-    this.selected = false,
   });
-
-  final Library library;
-  final VoidCallback onTap;
-  final bool selected;
+  final ApiClient api;
+  final List<ContinueItem> items;
+  final ValueChanged<ContinueItem> onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 196,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: VelaColors.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? VelaColors.accent : VelaColors.line,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              library.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: VelaColors.fg,
+    return SizedBox(
+      height: 225,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final c = items[i];
+          final progress = c.durationSec > 0
+              ? (c.positionSec / c.durationSec).clamp(0.0, 1.0)
+              : 0.0;
+          return SizedBox(
+            width: 140,
+            child: InkWell(
+              onTap: () => onTap(c),
+              borderRadius: BorderRadius.circular(4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          VelaImage(api: api, url: c.poster, width: 300),
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              backgroundColor: VelaColors.surface2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    c.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, height: 1.25),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              '${library.videoCount} 部 · ${library.source}',
-              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

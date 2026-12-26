@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'models.dart';
 
@@ -55,22 +56,15 @@ class ApiClient {
     return '$baseUrl/image/$id?w=$width';
   }
 
-  Future<dynamic> _request(
-    String method,
-    String path, {
-    Map<String, String>? query,
-    Object? body,
-  }) async {
-    final req = await _http
-        .openUrl(method, resolveUri(path, query))
-        .timeout(const Duration(seconds: 10));
-    req.headers.set('Accept', 'application/json');
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
-    }
-    final resp = await req.close().timeout(const Duration(seconds: 40));
-    final text = await resp.transform(utf8.decoder).join();
+  String urlForPath(String path, {int? width}) {
+    if (path.isEmpty) return '';
+    final full = resolveUrl(path);
+    if (width == null || width <= 0) return full;
+    final sep = full.contains('?') ? '&' : '?';
+    return '$full${sep}w=$width';
+  }
+
+  Future<dynamic> _decodeResponse(HttpClientResponse resp, String text) async {
     dynamic decoded;
     if (text.isNotEmpty) {
       try {
@@ -88,14 +82,85 @@ class ApiClient {
     return decoded;
   }
 
+  Future<dynamic> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+  }) async {
+    final req = await _http
+        .openUrl(method, resolveUri(path, query))
+        .timeout(const Duration(seconds: 10));
+    req.headers.set('Accept', 'application/json');
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+    }
+    final resp = await req.close().timeout(const Duration(seconds: 40));
+    final text = await resp.transform(utf8.decoder).join();
+    return _decodeResponse(resp, text);
+  }
+
+  Future<dynamic> _multipart(
+    String method,
+    String path, {
+    Map<String, String> fields = const {},
+    String fileField = 'file',
+    required String filePath,
+    String? fileName,
+  }) async {
+    final boundary =
+        '----vela${DateTime.now().microsecondsSinceEpoch}${DateTime.now().hashCode}';
+    final bytes = await File(filePath).readAsBytes();
+    final name = fileName ?? filePath.split(RegExp(r'[\\/]')).last;
+    final lower = name.toLowerCase();
+    final contentType = lower.endsWith('.png')
+        ? 'image/png'
+        : lower.endsWith('.webp')
+        ? 'image/webp'
+        : lower.endsWith('.gif')
+        ? 'image/gif'
+        : 'image/jpeg';
+    final b = BytesBuilder();
+    void write(String s) => b.add(utf8.encode(s));
+    for (final e in fields.entries) {
+      write('--$boundary\r\n');
+      write('Content-Disposition: form-data; name="${e.key}"\r\n\r\n');
+      write('${e.value}\r\n');
+    }
+    write('--$boundary\r\n');
+    write(
+      'Content-Disposition: form-data; name="$fileField"; filename="$name"\r\n',
+    );
+    write('Content-Type: $contentType\r\n\r\n');
+    b.add(bytes);
+    write('\r\n--$boundary--\r\n');
+    final req = await _http
+        .openUrl(method, resolveUri(path))
+        .timeout(const Duration(seconds: 15));
+    req.headers.set('Accept', 'application/json');
+    req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
+    req.add(b.takeBytes());
+    final resp = await req.close().timeout(const Duration(seconds: 90));
+    final text = await resp.transform(utf8.decoder).join();
+    return _decodeResponse(resp, text);
+  }
+
+  Future<dynamic> get(String path, {Map<String, String>? query}) =>
+      _request('GET', path, query: query);
+  Future<dynamic> post(String path, {Object? body}) =>
+      _request('POST', path, body: body ?? const {});
+  Future<dynamic> put(String path, {Object? body}) =>
+      _request('PUT', path, body: body ?? const {});
+  Future<dynamic> patch(String path, {Object? body}) =>
+      _request('PATCH', path, body: body ?? const {});
+  Future<dynamic> delete(String path, {Map<String, String>? query}) =>
+      _request('DELETE', path, query: query);
+
   Future<List<Library>> libraries() async {
     final j = await _request('GET', '/api/libraries');
-    final items = j is Map && j['items'] is List
-        ? j['items'] as List
-        : const [];
-    return items
-        .whereType<Map>()
-        .map((e) => Library.fromJson(Map<String, dynamic>.from(e)))
+    return asMapList(j is Map ? j['items'] : null)
+        .map(Library.fromJson)
         .toList();
   }
 
@@ -106,6 +171,8 @@ class ApiClient {
     String sort = 'recent',
     int page = 1,
     int limit = 60,
+    int? personId,
+    int? tagId,
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -118,6 +185,8 @@ class ApiClient {
       query['library'] = libraryIds.join(',');
     }
     if (q != null && q.trim().isNotEmpty) query['q'] = q.trim();
+    if (personId != null && personId > 0) query['person_id'] = '$personId';
+    if (tagId != null && tagId > 0) query['tag_id'] = '$tagId';
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -138,12 +207,8 @@ class ApiClient {
           ? {'library': '0'}
           : (libraryIds.isEmpty ? null : {'library': libraryIds.join(',')}),
     );
-    final items = j is Map && j['items'] is List
-        ? j['items'] as List
-        : const [];
-    return items
-        .whereType<Map>()
-        .map((e) => ContinueItem.fromJson(Map<String, dynamic>.from(e)))
+    return asMapList(j is Map ? j['items'] : null)
+        .map(ContinueItem.fromJson)
         .toList();
   }
 
@@ -167,12 +232,415 @@ class ApiClient {
     );
   }
 
-  Future<PlayPlan> plan(int fileId, {String? decode}) async {
+  Future<void> saveTrackPrefs(
+    int workId, {
+    required int audioOrdinal,
+    required int subtitleOrdinal,
+  }) async {
+    await _request(
+      'PUT',
+      '/api/progress/$workId/tracks',
+      body: {
+        'audio_stream_index': audioOrdinal,
+        'subtitle_stream_index': subtitleOrdinal,
+      },
+    );
+  }
+
+  Future<PlayPlan> plan(
+    int fileId, {
+    String? decode,
+    int? audio,
+    bool forceTranscode = false,
+  }) async {
     final query = <String, String>{};
     if (decode != null && decode.isNotEmpty) query['decode'] = decode;
+    if (audio != null && audio > 0) query['audio'] = '$audio';
+    if (forceTranscode) query['force'] = 'transcode';
     final j = await _request('GET', '/api/files/$fileId/plan', query: query);
     return PlayPlan.fromJson(asMap(j));
   }
+
+  Future<TracksInfo> tracks(int fileId) async {
+    final j = await _request('GET', '/api/files/$fileId/tracks');
+    return TracksInfo.fromJson(asMap(j));
+  }
+
+  Future<List<LibraryCategory>> categories(int libraryId) async {
+    final j = await _request('GET', '/api/libraries/$libraryId/categories');
+    return asMapList(j is Map ? j['items'] : null)
+        .map(LibraryCategory.fromJson)
+        .toList();
+  }
+
+  Future<CategoryResult> category(int libraryId, String path) async {
+    final j = await _request(
+      'GET',
+      '/api/libraries/$libraryId/category',
+      query: {'path': path},
+    );
+    return CategoryResult.fromJson(asMap(j));
+  }
+
+  Future<SeriesDetail> series(int id) async {
+    final j = await _request('GET', '/api/series/$id');
+    return SeriesDetail.fromJson(asMap(j));
+  }
+
+  Future<FolderBrowse> folders(int libraryId, {String path = ''}) async {
+    final j = await _request(
+      'GET',
+      '/api/libraries/$libraryId/folders',
+      query: {'path': path},
+    );
+    return FolderBrowse.fromJson(asMap(j));
+  }
+
+  Future<List<FolderCoverCandidate>> folderCoverCandidates(
+    int libraryId,
+    String path,
+  ) async {
+    final j = await _request(
+      'GET',
+      '/api/libraries/$libraryId/folders/media',
+      query: {'path': path},
+    );
+    return asMapList(j is Map ? j['items'] : null)
+        .map(FolderCoverCandidate.fromJson)
+        .toList();
+  }
+
+  Future<void> setFolderCoverWork(
+    int libraryId,
+    String path,
+    int workId,
+  ) async {
+    await _request(
+      'PUT',
+      '/api/libraries/$libraryId/folder-cover',
+      body: {'path': path, 'work_id': workId},
+    );
+  }
+
+  Future<void> uploadFolderCover(
+    int libraryId,
+    String path,
+    String filePath,
+  ) async {
+    await _multipart(
+      'POST',
+      '/api/libraries/$libraryId/folder-cover',
+      fields: {'path': path},
+      filePath: filePath,
+    );
+  }
+
+  Future<void> deleteFolderCover(int libraryId, String path) async {
+    await _request(
+      'DELETE',
+      '/api/libraries/$libraryId/folder-cover',
+      query: {'path': path},
+    );
+  }
+
+  Future<Person> person(int id) async {
+    final j = await _request('GET', '/api/persons/$id');
+    return Person.fromJson(asMap(j));
+  }
+
+  Future<({List<Person> items, Map<String, int> categories})> persons({
+    String category = '',
+    int limit = 2000,
+  }) async {
+    final j = await _request(
+      'GET',
+      '/api/persons',
+      query: {
+        'limit': '$limit',
+        if (category.isNotEmpty) 'category': category,
+      },
+    );
+    final map = asMap(j);
+    final cats = <String, int>{};
+    final rawCats = asMap(map['categories']);
+    for (final e in rawCats.entries) {
+      cats[e.key] = asInt(e.value);
+    }
+    return (
+      items: asMapList(map['items']).map(Person.fromJson).toList(),
+      categories: cats,
+    );
+  }
+
+  Future<void> patchPersonCategory(int id, String category) async {
+    await _request(
+      'PATCH',
+      '/api/persons/$id',
+      body: {'category': category},
+    );
+  }
+
+  Future<List<MergeCandidate>> mergeCandidates(int id) async {
+    final j = await _request('GET', '/api/persons/$id/merge-candidates');
+    return asMapList(j is Map ? j['items'] : null)
+        .map(MergeCandidate.fromJson)
+        .toList();
+  }
+
+  Future<void> mergePerson({required int sourceId, required int targetId}) async {
+    await _request(
+      'POST',
+      '/api/persons/merge',
+      body: {'source_id': sourceId, 'target_id': targetId},
+    );
+  }
+
+  Future<List<GfriendsItem>> gfriends(int id) async {
+    final j = await _request('GET', '/api/persons/$id/gfriends');
+    return asMapList(j is Map ? j['items'] : null)
+        .map(GfriendsItem.fromJson)
+        .toList();
+  }
+
+  Future<void> setAvatarUrl(
+    int personId,
+    String url, {
+    Map<String, double>? crop,
+    String source = 'url',
+    String category = '',
+    String file = '',
+  }) async {
+    await _request(
+      'POST',
+      '/api/persons/$personId/avatar',
+      body: {
+        'url': url,
+        if (crop != null) 'crop': crop,
+        'source': source,
+        if (category.isNotEmpty) 'category': category,
+        if (file.isNotEmpty) 'file': file,
+      },
+    );
+  }
+
+  Future<void> uploadAvatar(
+    int personId,
+    String filePath, {
+    Map<String, double>? crop,
+  }) async {
+    await _multipart(
+      'POST',
+      '/api/persons/$personId/avatar',
+      fields: {
+        'source': 'upload',
+        if (crop != null) 'crop': jsonEncode(crop),
+      },
+      filePath: filePath,
+    );
+  }
+
+  Future<Tag> tag(int id) async {
+    final j = await _request('GET', '/api/tags/$id');
+    return Tag.fromJson(asMap(j));
+  }
+
+  Future<List<Tag>> tags({int limit = 500}) async {
+    final j = await _request('GET', '/api/tags', query: {'limit': '$limit'});
+    return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
+  }
+
+  Future<void> patchWork(int id, Map<String, dynamic> body) async {
+    await _request('PATCH', '/api/works/$id', body: body);
+  }
+
+  Future<dynamic> scrapeWork(int id, {String url = ''}) async {
+    return _request(
+      'POST',
+      '/api/works/$id/scrape',
+      body: url.isEmpty ? const {} : {'url': url},
+    );
+  }
+
+  Future<dynamic> scrapePreview(
+    int id, {
+    String source = '',
+    String url = '',
+  }) async {
+    return _request(
+      'POST',
+      '/api/works/$id/scrape/preview',
+      body: {
+        if (source.isNotEmpty) 'source': source,
+        if (url.isNotEmpty) 'url': url,
+      },
+    );
+  }
+
+  Future<dynamic> scrapeApply(int id, String token, List<String> fields) async {
+    return _request(
+      'POST',
+      '/api/works/$id/scrape/apply',
+      body: {'token': token, 'fields': fields},
+    );
+  }
+
+  Future<void> patchProjection(int fileId, String projection) async {
+    await _request(
+      'PATCH',
+      '/api/files/$fileId/projection',
+      body: {'projection': projection},
+    );
+  }
+
+  Future<void> renameFile(int fileId, String name) async {
+    await _request('POST', '/api/files/$fileId/rename', body: {'name': name});
+  }
+
+  Future<void> moveFile(
+    int fileId, {
+    required int targetLibraryId,
+    String? targetCid,
+    String? targetPath,
+  }) async {
+    await _request(
+      'POST',
+      '/api/files/$fileId/move',
+      body: {
+        'target_library_id': targetLibraryId,
+        if (targetCid != null) 'target_cid': targetCid,
+        if (targetPath != null) 'target_path': targetPath,
+      },
+    );
+  }
+
+  Future<void> deleteFile(int fileId) async {
+    await _request('DELETE', '/api/files/$fileId');
+  }
+
+  Future<dynamic> browse115(String cid) async {
+    return _request('GET', '/api/115/browse', query: {'cid': cid});
+  }
+
+  Future<dynamic> browseFs(int libraryId, String path) async {
+    return _request(
+      'GET',
+      '/api/fs/browse',
+      query: {'library_id': '$libraryId', 'path': path},
+    );
+  }
+
+  Future<dynamic> createFolder({
+    required int libraryId,
+    String? parentCid,
+    String? parentPath,
+    required String name,
+  }) async {
+    return _request(
+      'POST',
+      '/api/folders',
+      body: {
+        'library_id': libraryId,
+        if (parentCid != null) 'parent_cid': parentCid,
+        if (parentPath != null) 'parent_path': parentPath,
+        'name': name,
+      },
+    );
+  }
+
+  Future<dynamic> batchWorks({
+    required String action,
+    required List<int> workIds,
+    int? targetLibraryId,
+  }) async {
+    return _request(
+      'POST',
+      '/api/works/batch',
+      body: {
+        'action': action,
+        'work_ids': workIds,
+        if (targetLibraryId != null) 'target_library_id': targetLibraryId,
+      },
+    );
+  }
+
+  Future<Library> createLibrary(Map<String, dynamic> body) async {
+    final j = await _request('POST', '/api/libraries', body: body);
+    return Library.fromJson(asMap(j));
+  }
+
+  Future<void> patchLibrary(int id, Map<String, dynamic> body) async {
+    await _request('PATCH', '/api/libraries/$id', body: body);
+  }
+
+  Future<int> scanLibrary(int id, {bool skipProbe = false}) async {
+    final j = await _request(
+      'POST',
+      '/api/libraries/$id/scan',
+      body: {if (skipProbe) 'skip_probe': true},
+    );
+    return asInt(asMap(j)['job_id']);
+  }
+
+  Future<int> scrapeLibrary(
+    int id, {
+    int limit = 0,
+    bool all = false,
+    String kind = '',
+  }) async {
+    final j = await _request(
+      'POST',
+      '/api/libraries/$id/scrape',
+      body: {
+        if (limit > 0) 'limit': limit,
+        if (all) 'all': true,
+        if (kind.isNotEmpty) 'kind': kind,
+      },
+    );
+    return asInt(asMap(j)['job_id']);
+  }
+
+  Future<dynamic> jobs({int limit = 50}) =>
+      _request('GET', '/api/jobs', query: {'limit': '$limit'});
+
+  Future<dynamic> job(int id) => _request('GET', '/api/jobs/$id');
+
+  Future<dynamic> unmatched({int limit = 300}) =>
+      _request('GET', '/api/unmatched', query: {'limit': '$limit'});
+
+  Future<dynamic> duplicates() => _request('GET', '/api/duplicates/media');
+
+  Future<dynamic> resolveDuplicates({
+    required int keepFileId,
+    required List<int> deleteFileIds,
+  }) async {
+    return _request(
+      'POST',
+      '/api/duplicates/media/resolve',
+      body: {'keep_file_id': keepFileId, 'delete_file_ids': deleteFileIds},
+    );
+  }
+
+  Future<dynamic> scrapeSources() => _request('GET', '/api/scrape/sources');
+
+  Future<void> clearCooldown(String source) async {
+    await _request('DELETE', '/api/scrape/sources/$source/cooldown');
+  }
+
+  Future<dynamic> scrapeRouting() => _request('GET', '/api/scrape/routing');
+
+  Future<void> putScrapeRouting(Object body) async {
+    await _request('PUT', '/api/scrape/routing', body: body);
+  }
+
+  Future<dynamic> status115() => _request('GET', '/api/115/status');
+
+  Future<dynamic> startQr() => _request('GET', '/api/115/qr');
+
+  Future<dynamic> pollQr(String uid) =>
+      _request('POST', '/api/115/qr/poll', body: {'uid': uid});
+
+  Future<dynamic> cleanupImages() =>
+      _request('POST', '/api/images/cleanup', body: const {});
 
   /// GET /api/libraries without throwing: used to probe that a server is up.
   Future<bool> ping() async {

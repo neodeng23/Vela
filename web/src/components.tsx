@@ -59,7 +59,7 @@ function libraryGlyph(name: string): string {
 
 // 在影片详情页改变左侧媒体库显示状态时回到首页（详情页不属于任何单个库的列表）。
 function useLibraryToggleOnDetail() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const pathname = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })
   const router = useRouter()
   return (fn: () => void) => {
     fn()
@@ -252,7 +252,7 @@ function readSidebarCollapsed(): boolean {
 }
 
 export function Shell() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const pathname = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
   const toggleSidebar = () =>
     setSidebarCollapsed((v) => {

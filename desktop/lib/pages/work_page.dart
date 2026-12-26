@@ -541,8 +541,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         children: [
                           ClipOval(
                             child: SizedBox(
-                              width: 32,
-                              height: 32,
+                              width: 40,
+                              height: 40,
                               child: p.imageId > 0
                                   ? VelaImage(
                                       api: widget.api,

@@ -121,7 +121,7 @@ func (j *JavDB) get(ctx context.Context, path string, search bool) (string, erro
 	// A real page carries its structure: search results live in .movie-list,
 	// work pages have .panel-block / .current-title. Anything else is an
 	// anti-bot interstitial, not a legitimately empty result.
-	if search && !strings.Contains(text, `class="movie-list"`) {
+	if search && !strings.Contains(text, `class="movie-list`) && !strings.Contains(text, `class='movie-list`) {
 		return "", &RateLimitError{Status: http.StatusForbidden, Reason: "javdb search page without results list"}
 	}
 	if !search && !strings.Contains(text, "panel-block") && !strings.Contains(text, "current-title") {

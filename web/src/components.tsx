@@ -253,7 +253,7 @@ export function Shell() {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-bg/95">
-        <div className="mx-auto flex h-16 w-full max-w-[1760px] items-center gap-3 px-4 md:gap-8 md:px-8">
+        <div className="flex h-16 w-full items-center gap-3 px-4 md:gap-8 md:px-8">
           <Link to="/" className="flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight">
             <span className="flex h-8 w-8 items-center justify-center rounded-md bg-accent/15">
               <Clapperboard className="h-4.5 w-4.5 text-accent" />
@@ -290,11 +290,11 @@ export function Shell() {
         </div>
       </header>
       {pathname.startsWith('/admin') ? (
-        <main className="mx-auto w-full max-w-[1760px] flex-1 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
+        <main className="w-full flex-1 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
           <Outlet />
         </main>
       ) : (
-        <div className="mx-auto flex w-full max-w-[1900px] flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
+        <div className="flex w-full flex-1 gap-6 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">
           <aside
             className={`hidden shrink-0 lg:block ${sidebarCollapsed ? 'w-12' : 'w-max'}`}
           >
@@ -362,19 +362,27 @@ export function EmptyState({
   )
 }
 
+const FRAME_ASPECT: Record<string, number> = { portrait: 2 / 3, landscape: 3 / 2 }
+
 export function PosterCard({
   work,
   selectable = false,
   selected = false,
   onToggle,
+  shape,
 }: {
   work: WorkCard
   selectable?: boolean
   selected?: boolean
   onToggle?: () => void
+  shape?: 'portrait' | 'landscape'
 }) {
   const posterW = getDeviceProfile().posterWidth
-  const coverShape = work.cover_shape === 'landscape' ? 'landscape' : 'portrait'
+  const coverShape = shape ?? (work.cover_shape === 'landscape' ? 'landscape' : 'portrait')
+  // 图片比例和卡片框差太多（超过 ~1.35 倍）时用 contain 显示整图 + 模糊底，避免硬裁或卡片高矮不齐
+  const aspect = work.poster_aspect ?? 0
+  const frame = FRAME_ASPECT[coverShape]
+  const fit = aspect > 0 && (aspect / frame > 1.35 || frame / aspect > 1.35) ? 'contain' : 'cover'
   const progress =
     work.position_sec && work.progress_duration && work.progress_duration > 0
       ? Math.min(100, Math.round((work.position_sec / work.progress_duration) * 100))
@@ -383,14 +391,20 @@ export function PosterCard({
     <>
       <div className={`relative overflow-hidden rounded-[4px] bg-surface2 ${selected ? 'ring-2 ring-accent' : ''}`}>
         {work.poster ? (
-          <img
-            src={work.poster + '?w=' + posterW}
-            alt={work.title}
-            loading="lazy"
-            decoding="async"
-            data-shape={coverShape}
-            className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
-          />
+          <>
+            {fit === 'contain' ? (
+              <img src={work.poster + '?w=' + posterW} alt="" aria-hidden className="poster-fill-blur" loading="lazy" decoding="async" />
+            ) : null}
+            <img
+              src={work.poster + '?w=' + posterW}
+              alt={work.title}
+              loading="lazy"
+              decoding="async"
+              data-shape={coverShape}
+              data-fit={fit}
+              className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            />
+          </>
         ) : (
           <div data-shape={coverShape} className="poster-cover flex items-center justify-center bg-surface2 p-2 text-center text-xs text-dim">
             {work.title.slice(0, 18)}
@@ -464,10 +478,18 @@ export function PosterGrid({ works }: { works: WorkCard[] }) {
   if (!works.length) {
     return <EmptyState icon={<PlayCircle className="h-7 w-7" />} title="这里还没有内容" hint="换个媒体库或搜索其他关键词试试" />
   }
+  // 整个网格统一一种卡片形状（按多数封面形状决定），竖屏/横屏异形封面在框内 contain 显示
+  let landscape = 0
+  let portrait = 0
+  for (const w of works) {
+    if (w.cover_shape === 'landscape') landscape++
+    else portrait++
+  }
+  const shape: 'portrait' | 'landscape' = landscape > portrait ? 'landscape' : 'portrait'
   return (
     <div className="poster-grid">
       {works.map((w) => (
-        <PosterCard key={w.id} work={w} />
+        <PosterCard key={w.id} work={w} shape={shape} />
       ))}
     </div>
   )

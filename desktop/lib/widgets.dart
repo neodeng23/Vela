@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -200,11 +201,13 @@ class PosterCard extends StatelessWidget {
     required this.api,
     required this.item,
     required this.onTap,
+    this.shape,
   });
 
   final ApiClient api;
   final WorkCard item;
   final VoidCallback onTap;
+  final String? shape;
 
   @override
   Widget build(BuildContext context) {
@@ -212,6 +215,11 @@ class PosterCard extends StatelessWidget {
       if (item.year > 0) '${item.year}',
       if (item.javNumber.isNotEmpty) item.javNumber,
     ].join(' · ');
+    final frameShape = shape ?? item.coverShape;
+    final frameAspect = frameShape == 'landscape' ? 3 / 2 : 2 / 3;
+    final aspect = item.posterAspect;
+    final contain = aspect > 0 && (aspect / frameAspect > 1.35 || frameAspect / aspect > 1.35);
+    final imgUrl = item.posterId > 0 ? api.imageUrl(item.posterId, width: 300) : '';
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
@@ -219,16 +227,34 @@ class PosterCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AspectRatio(
-            aspectRatio: item.coverShape == 'landscape' ? 3 / 2 : 2 / 3,
+            aspectRatio: frameAspect,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: item.posterId > 0
-                  ? Image.network(
-                      api.imageUrl(item.posterId, width: 300),
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      filterQuality: FilterQuality.medium,
-                      errorBuilder: (_, _, _) => const _PosterPlaceholder(),
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (contain)
+                          ImageFiltered(
+                            imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                            child: Opacity(
+                              opacity: 0.55,
+                              child: Image.network(
+                                imgUrl,
+                                fit: BoxFit.cover,
+                                filterQuality: FilterQuality.low,
+                                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        Image.network(
+                          imgUrl,
+                          fit: contain ? BoxFit.contain : BoxFit.cover,
+                          width: double.infinity,
+                          filterQuality: FilterQuality.medium,
+                          errorBuilder: (_, _, _) => const _PosterPlaceholder(),
+                        ),
+                      ],
                     )
                   : const _PosterPlaceholder(),
             ),
@@ -306,6 +332,16 @@ class PosterGrid extends StatelessWidget {
           2,
           12,
         );
+        var landscape = 0;
+        var portrait = 0;
+        for (final w in items) {
+          if (w.coverShape == 'landscape') {
+            landscape++;
+          } else {
+            portrait++;
+          }
+        }
+        final gridShape = landscape > portrait ? 'landscape' : 'portrait';
         final rows = <Widget>[];
         for (var start = 0; start < items.length; start += cols) {
           final chunk = items.sublist(
@@ -325,6 +361,7 @@ class PosterGrid extends StatelessWidget {
                           ? PosterCard(
                               api: api,
                               item: chunk[c],
+                              shape: gridShape,
                               onTap: () => onTap(chunk[c]),
                             )
                           : const SizedBox.shrink(),

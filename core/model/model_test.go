@@ -84,7 +84,7 @@ func TestSchemaTables(t *testing.T) {
 		names = append(names, n)
 	}
 	want := []string{
-		"collection", "file_episode", "image", "job", "library", "media_file", "media_stream",
+		"collection", "file_episode", "folder_cover", "image", "job", "library", "media_file", "media_stream",
 		"person", "person_alias", "play_progress", "scrape_record", "season", "setting",
 		"source_cooldown", "tag", "work", "work_person", "work_tag",
 	}

@@ -39,6 +39,7 @@ type imageRefJSON struct {
 type fileRefJSON struct {
 	ID           int64  `json:"id"`
 	LibraryID    int64  `json:"library_id"`
+	LibraryName  string `json:"library_name,omitempty"`
 	FileKind     string `json:"file_kind"`
 	RelativePath string `json:"relative_path"`
 	FileName     string `json:"file_name"`
@@ -222,8 +223,16 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	libNames := map[int64]string{}
 	for _, f := range files {
-		out.Files = append(out.Files, fileRefJSON{ID: f.ID, LibraryID: f.LibraryID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
+		name := libNames[f.LibraryID]
+		if name == "" {
+			if l, lerr := s.q.GetLibrary(ctx, f.LibraryID); lerr == nil {
+				name = l.Name
+				libNames[f.LibraryID] = name
+			}
+		}
+		out.Files = append(out.Files, fileRefJSON{ID: f.ID, LibraryID: f.LibraryID, LibraryName: name, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
 	}
 	if wk.SeriesID.Valid {
 		var seriesTitle string

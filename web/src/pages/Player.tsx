@@ -213,10 +213,12 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
         hlsRef.current = hls
         hls.loadSource(p.src!)
         hls.attachMedia(v)
-        hls.on(Hls.Events.ERROR, (_evt, data) => {
-          if (data.fatal) setError('HLS 播放失败：' + data.type)
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (!cancelled) v.play().catch(() => {})
         })
-        v.play().catch(() => {})
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data.fatal) setError('HLS 播放失败：' + (data.details || data.type))
+        })
       })
     } else {
       v.src = p.src

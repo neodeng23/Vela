@@ -15,7 +15,7 @@ function fmtCount(n: number): string {
 }
 
 export default function HomePage() {
-  const { libraries, loading: libsLoading, selected, selectedParam } = useLibraryFilter()
+  const { libraries, loading: libsLoading, selected, filtered, selectedParam } = useLibraryFilter()
   const libQs = selectedParam ? `&library=${encodeURIComponent(selectedParam)}` : ''
   const cont = useQuery({
     queryKey: ['continue', selectedParam],
@@ -32,7 +32,7 @@ export default function HomePage() {
     queryFn: () => api<WorkDetail>(`/api/works/${featured!.id}`),
   })
 
-  const activeLibs = selected.length ? libraries.filter((l) => selected.includes(l.id)) : libraries
+  const activeLibs = libraries.filter((l) => selected.includes(l.id))
   const totalVideos = activeLibs.reduce((n, l) => n + l.video_count, 0)
   const matched = activeLibs.reduce((n, l) => n + l.matched_count, 0)
   const unmatched = activeLibs.reduce((n, l) => n + l.unmatched_count, 0)
@@ -130,7 +130,7 @@ export default function HomePage() {
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-surface p-4">
           <div className="flex items-center gap-1.5 text-xs text-muted"><Library className="h-3.5 w-3.5" />媒体库</div>
-          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libsLoading ? '—' : activeLibs.length}{selected.length ? <span className="text-sm font-normal text-muted"> / {libraries.length}</span> : null}</div>
+          <div className="mt-1.5 text-xl font-bold md:text-2xl">{libsLoading ? '—' : activeLibs.length}{filtered ? <span className="text-sm font-normal text-muted"> / {libraries.length}</span> : null}</div>
           <div className="mt-0.5 text-[11px] text-dim">{libsLoading ? '加载中…' : `${fmtCount(totalVideos)} 个视频文件`}</div>
         </div>
         <div className="rounded-xl border border-white/[0.06] bg-surface p-4">
@@ -160,7 +160,7 @@ export default function HomePage() {
 
       <section>
         <SectionTitle
-          hint={selected.length ? `已筛选 ${selected.length} 个媒体库` : undefined}
+          hint={filtered ? `已显示 ${selected.length} / ${libraries.length} 个媒体库` : undefined}
           action={
             <Link to="/admin" className="flex items-center gap-0.5 text-xs text-muted hover:text-fg">
               管理媒体库 <ChevronRight className="h-3.5 w-3.5" />
@@ -184,7 +184,7 @@ export default function HomePage() {
                   key={lib.id}
                   to="/library/$libraryId"
                   params={{ libraryId: String(lib.id) }}
-                  className={`group rounded-xl border bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2 ${selected.includes(lib.id) ? 'border-accent/50' : 'border-white/[0.06]'}`}
+                  className={`group rounded-xl border bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2 ${filtered && selected.includes(lib.id) ? 'border-accent/50' : 'border-white/[0.06]'}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

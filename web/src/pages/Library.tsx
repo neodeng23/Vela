@@ -27,7 +27,7 @@ export default function LibraryPage() {
   const [targetLib, setTargetLib] = useState(0)
   const [batchMsg, setBatchMsg] = useState('')
   const [busy, setBusy] = useState(false)
-  const { libraries: allLibs, selected: picked, selectedParam, selectOnly, loading: libsLoading } = useLibraryFilter()
+  const { libraries: allLibs, selected: picked, filtered, selectedParam, selectOnly, loading: libsLoading } = useLibraryFilter()
 
   useEffect(() => {
     const id = Number(libraryId || 0)
@@ -51,9 +51,9 @@ export default function LibraryPage() {
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
-  const activeLibs = picked.length ? allLibs.filter((l) => picked.includes(l.id)) : allLibs
+  const activeLibs = allLibs.filter((l) => picked.includes(l.id))
   const single = picked.length === 1 ? allLibs.find((l) => l.id === picked[0]) : undefined
-  const title = single ? single.name : picked.length > 1 ? `已选 ${picked.length} 个媒体库` : '全部媒体库'
+  const title = !filtered ? '全部媒体库' : picked.length === 0 ? '未显示任何媒体库' : single ? single.name : `已选 ${picked.length} 个媒体库`
   const videoCount = activeLibs.reduce((n, l) => n + l.video_count, 0)
   const matchedCount = activeLibs.reduce((n, l) => n + l.matched_count, 0)
   const unmatchedCount = activeLibs.reduce((n, l) => n + l.unmatched_count, 0)

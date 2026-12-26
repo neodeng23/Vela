@@ -49,6 +49,10 @@ func posterURL(id int64) string {
 // parseLibraryCSV accepts a comma-separated list of positive library ids
 // (single id stays compatible: "library=3"; multi: "library=3,5").
 func parseLibraryCSV(raw string) []int64 {
+	if strings.TrimSpace(raw) == "0" {
+		// Frontend sentinel for "all libraries hidden": match no real library.
+		return []int64{0}
+	}
 	var ids []int64
 	seen := map[int64]bool{}
 	for _, part := range strings.Split(raw, ",") {

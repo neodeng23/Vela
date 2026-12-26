@@ -131,11 +131,11 @@ func Decide(p Profile, c Capabilities) Plan {
 	case !exceeded && p.containerDirectPlayable() && videoOK && audioOK && !p.HasBframesNoCtts:
 		return Plan{Level: 1, Protocol: "range", Reason: "original playable"}
 	case !exceeded && p.isHEVC() && videoOK && !audioOK:
-		return Plan{Level: 2, Protocol: "hls", Processing: true, Reason: "HEVC decodable, audio incompatible: remux to fMP4"}
+		return Plan{Level: 2, Protocol: "hls", Processing: true, Reason: "HEVC decodable, audio incompatible"}
 	case !exceeded && p.HasBframesNoCtts:
 		return Plan{Level: 3, Protocol: "hls", Processing: true, Reason: "B-frames without ctts: rebuild header"}
 	case !exceeded && p.isH264() && !p.tenBit():
-		return Plan{Level: 4, Protocol: "hls", Processing: true, Reason: "H.264 8-bit: HLS copy"}
+		return Plan{Level: 4, Protocol: "hls", Processing: true, Reason: "H.264 8-bit: HLS"}
 	}
 	reason := "transcode"
 	switch {

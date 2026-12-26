@@ -13,7 +13,7 @@ export default function SearchPage() {
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
   const [q, setQ] = useState(initial)
   const [query, setQuery] = useState(initial.trim())
-  const { selected, selectedParam, libraries } = useLibraryFilter()
+  const { selected, filtered, selectedParam, libraries } = useLibraryFilter()
   const list = useQuery({
     queryKey: ['works', 'search', query, selectedParam],
     enabled: query !== '',
@@ -59,9 +59,9 @@ export default function SearchPage() {
         </form>
         {query === '' ? (
           <div className="mt-3 text-xs text-dim">例如：番号 SSIS-164，或演员名字</div>
-        ) : selected.length ? (
+        ) : filtered ? (
           <div className="mt-3 text-xs text-muted">
-            媒体库筛选：{libraries.filter((l) => selected.includes(l.id)).map((l) => l.name).join('、')}
+            媒体库筛选：{selected.length ? libraries.filter((l) => selected.includes(l.id)).map((l) => l.name).join('、') : '全部已隐藏'}
           </div>
         ) : null}
       </section>

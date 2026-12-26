@@ -153,11 +153,6 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		MaxBitrate: maxBitrate,
 		MaxWidth:   maxWidth,
 	}
-	lib, libErr := s.q.GetLibrary(r.Context(), f.LibraryID)
-	if libErr != nil {
-		writeError(w, http.StatusInternalServerError, libErr.Error())
-		return
-	}
 	plan := media.Decide(mediaProfile(f), caps)
 	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
 	audioOrd, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("audio")))
@@ -215,22 +210,23 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		plan.Src = streamSrc
 		plan.OriginalSrc = streamSrc
 	case 2, 4:
-		ready, rerr := s.ensureRemux(f, lib)
-		if rerr != nil {
-			plan.Protocol = "hls"
-			plan.Src = hlsSrc(audioOrd)
-			plan.Processing = false
-			plan.Reason += "; remux unavailable: " + rerr.Error()
-		} else {
-			plan.Protocol = "range"
-			plan.Src = streamSrc + "?remux=1"
-			plan.Processing = !ready
-			if ready {
+		// Never block playback on a whole-file remux: for 115-hosted media that
+		// means downloading the entire multi-GB movie before the first frame,
+		// which looks stuck on tablets. Serve HLS segments on demand (like
+		// Peach) unless a remuxed fMP4 cache already exists.
+		if s.dataDir != "" {
+			if st, statErr := os.Stat(s.remuxPath(f)); statErr == nil && st.Size() > 0 {
+				plan.Protocol = "range"
+				plan.Src = streamSrc + "?remux=1"
+				plan.Processing = false
 				plan.Reason = "remuxed fMP4 cached"
-			} else {
-				plan.Reason += "; remux processing"
+				break
 			}
 		}
+		plan.Protocol = "hls"
+		plan.Src = hlsSrc(audioOrd)
+		plan.Processing = false
+		plan.Reason = strings.TrimSpace(plan.Reason + "; hls on demand")
 	default:
 		// level 3 (rebuild-header) shares the transcode pipeline; level 5 too.
 		plan.Protocol = "hls"
@@ -429,43 +425,9 @@ func (s *server) remuxPath(f model.MediaFile) string {
 	return filepath.Join(s.dataDir, "cache", "remux", fmt.Sprintf("f%d_%d.mp4", f.ID, f.SizeBytes))
 }
 
-// ensureRemux starts (once) the whole-file fMP4 remux and reports whether the
-// cached result is ready. Video is stream-copied; incompatible audio becomes AAC.
-func (s *server) ensureRemux(f model.MediaFile, lib model.Library) (bool, error) {
-	if s.dataDir == "" {
-		return false, errors.New("data dir unavailable")
-	}
-	target := s.remuxPath(f)
-	if st, err := os.Stat(target); err == nil && st.Size() > 0 {
-		return true, nil
-	}
-	input := s.mediaInput(f, lib)
-	m := s.transcodeManager()
-	key := fmt.Sprintf("remux:%d:%d", f.ID, f.SizeBytes)
-	done, err := m.Start(key, func() error {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		tmp := target + ".tmp"
-		ctx, cancel := context.WithTimeout(context.Background(), transcode.RemuxTimeout)
-		defer cancel()
-		if err := m.Exec(ctx, transcode.RemuxArgs(input, tmp, f.VideoCodec.String, f.AudioCodec.String)); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-		if err := os.Rename(tmp, target); err != nil {
-			return err
-		}
-		prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
-		return nil
-	})
-	if err != nil {
-		m.Reset(key)
-		return false, err
-	}
-	return done, nil
-}
-
+// serveRemux serves an already-cached whole-file fMP4 remux via Range; it is
+// only used when cache/remux already has the file. New playback goes through
+// on-demand HLS segments so 115-hosted movies start immediately.
 func (s *server) serveRemux(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
 	if s.dataDir == "" {
 		writeError(w, http.StatusConflict, "remux not ready")

@@ -651,10 +651,20 @@ type fakeFiles115 struct {
 	}
 	movedFID string
 	movedTo  string
+	// dirs, when set, is served page by page like 115's paginated listing.
+	dirs []c115.Entry
 }
 
 func (f *fakeFiles115) ListDir(ctx context.Context, cid string, offset, limit int) ([]c115.Entry, int, error) {
-	return nil, 0, nil
+	total := len(f.dirs)
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return f.dirs[offset:end], total, nil
 }
 func (f *fakeFiles115) Move(ctx context.Context, fids []string, parentCID string) error {
 	if len(fids) > 0 {
@@ -723,6 +733,40 @@ func TestWriteOriginGuardAndPlaybackCORS(t *testing.T) {
 	rec := doRequest(h, http.MethodGet, "/api/files/1/plan", "")
 	if rec.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "Content-Range") {
 		t.Fatalf("plan cors headers = %v", rec.Header())
+	}
+}
+
+func Test115BrowseReadsEveryPage(t *testing.T) {
+	s, _ := newTestServer(t)
+	dirs := make([]c115.Entry, 0, 300)
+	for i := 0; i < 299; i++ {
+		dirs = append(dirs, c115.Entry{ID: "cid-" + strconv.Itoa(i), Name: "folder-" + strconv.Itoa(i), IsDir: true})
+	}
+	dirs = append(dirs, c115.Entry{ID: "fid-1", Name: "video.mp4"})
+	s.fs = &fakeFiles115{dirs: dirs}
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/115/browse?cid=root", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("browse = %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Dirs []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"dirs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("browse json: %v", err)
+	}
+	if len(out.Dirs) != 299 {
+		t.Fatalf("browse returned %d dirs, want 299 (paging cuts big folders)", len(out.Dirs))
+	}
+	seen := map[string]bool{}
+	for _, d := range out.Dirs {
+		seen[d.Name] = true
+	}
+	if !seen["folder-298"] || seen["video.mp4"] {
+		t.Fatalf("browse content wrong: last=%v file=%v", seen["folder-298"], seen["video.mp4"])
 	}
 }
 

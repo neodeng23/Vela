@@ -13,6 +13,8 @@ export type WorkCard = {
   position_sec?: number
   progress_duration?: number
   finished?: boolean
+  episode_count?: number
+  season_count?: number
 }
 
 export type WorkList = {
@@ -62,6 +64,15 @@ export type WorkDetail = {
   label?: string
   director?: string
   series_name?: string
+  series_id?: number
+  season_id?: number
+  season_number?: number
+  episode_number?: number
+  series_title?: string
+  category_path?: string
+  category_label?: string
+  library_id?: number
+  library_name?: string
   release_family?: string
   cover_shape?: 'landscape' | 'portrait'
   images?: { id: number; kind: string; path: string; width?: number; height?: number }[]
@@ -77,6 +88,110 @@ export type WorkDetail = {
     subtitle_stream_index?: number
     updated_at: string
   }
+}
+
+export type LibraryCategory = {
+  path: string
+  label: string
+  kind: 'series' | 'movie' | 'mixed'
+  work_count: number
+  video_count: number
+  episode_count?: number
+  series_count?: number
+  movie_count?: number
+  poster_id?: number
+  poster?: string
+}
+
+export type SeriesCard = {
+  id: number
+  type: 'series'
+  kind: 'series'
+  title: string
+  year?: number
+  rating?: number
+  poster_id?: number
+  poster?: string
+  cover_shape?: 'portrait'
+  episode_count: number
+  season_count: number
+}
+
+export type CategoryResponse = {
+  category: {
+    path: string
+    label: string
+    kind: 'series' | 'movie' | 'mixed'
+    work_count: number
+    video_count: number
+    episode_count?: number
+    series_count?: number
+    movie_count?: number
+  }
+  items: (WorkCard | SeriesCard)[]
+  total: number
+}
+
+export type SeriesEpisode = {
+  id: number
+  title: string
+  episode_number: number
+  duration_sec?: number
+  position_sec?: number
+  progress_duration?: number
+  finished?: boolean
+  file_id?: number
+}
+
+export type SeriesSeason = {
+  id: number
+  season_number: number
+  name?: string
+  episodes: SeriesEpisode[]
+}
+
+export type SeriesDetail = {
+  id: number
+  kind: string
+  title: string
+  original_title?: string
+  year?: number
+  release_date?: string
+  end_date?: string
+  synopsis?: string
+  critic_rating?: number
+  genres?: string[]
+  production_countries?: string[]
+  tmdb_id?: string
+  poster_id?: number
+  poster?: string
+  backdrop_id?: number
+  backdrop?: string
+  library_id?: number
+  library_name?: string
+  category_path?: string
+  category_label?: string
+  episode_count: number
+  seasons: SeriesSeason[]
+  scrape_records?: { source: string; status: string; scraped_at: string; source_id?: string }[]
+}
+
+export type FolderDir = { name: string; path: string; count: number; work_count: number }
+export type FolderFile = {
+  file_id: number
+  work_id: number
+  file_name: string
+  title: string
+  kind: string
+  relative_path: string
+}
+export type FolderBrowse = {
+  library_id: number
+  library_name: string
+  path: string
+  segments: { name: string; path: string }[]
+  dirs: FolderDir[]
+  files: FolderFile[]
 }
 
 export type Plan = {

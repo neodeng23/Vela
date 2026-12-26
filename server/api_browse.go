@@ -34,6 +34,8 @@ type workCardJSON struct {
 	PositionSec   int64   `json:"position_sec,omitempty"`
 	ProgressDur   int64   `json:"progress_duration,omitempty"`
 	Finished      bool    `json:"finished,omitempty"`
+	EpisodeCount  int64   `json:"episode_count,omitempty"`
+	SeasonCount   int64   `json:"season_count,omitempty"`
 }
 
 func posterURL(id int64) string {
@@ -99,7 +101,10 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	var args []any
 	if len(libIDs) > 0 {
 		marks := strings.TrimSuffix(strings.Repeat("?,", len(libIDs)), ",")
-		where = append(where, "EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id IN ("+marks+"))")
+		where = append(where, "(EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id IN ("+marks+")) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 AND mf.library_id IN ("+marks+") WHERE ew.series_id = w.id)))")
+		for _, id := range libIDs {
+			args = append(args, id)
+		}
 		for _, id := range libIDs {
 			args = append(args, id)
 		}
@@ -107,6 +112,9 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	if kind != "" {
 		where = append(where, "w.kind = ?")
 		args = append(args, kind)
+	} else {
+		// Episodes are shown inside their series page, never as standalone cards.
+		where = append(where, "w.kind != 'episode'")
 	}
 	if search != "" {
 		where = append(where, "(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)")
@@ -128,6 +136,8 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		order = "COALESCE(w.year, 0) DESC, w.id DESC"
 	case "rating":
 		order = "COALESCE(w.critic_rating, 0) DESC, w.id DESC"
+	case "random":
+		order = "RANDOM()"
 	}
 	whereSQL := strings.Join(where, " AND ")
 	var total int64
@@ -138,10 +148,15 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	listArgs := append(append([]any{}, args...), limit, (page-1)*limit)
 	rows, err := s.db.QueryContext(r.Context(), `
 SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.duration_sec,
-       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
-       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_width,
-       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_height,
-       COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0)
+       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
+                (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE ew.series_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
+       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
+                (SELECT i.width FROM image i JOIN work ew ON ew.id = i.work_id WHERE ew.series_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_width,
+       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
+                (SELECT i.height FROM image i JOIN work ew ON ew.id = i.work_id WHERE ew.series_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_height,
+       COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0),
+       COALESCE((SELECT COUNT(*) FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id = w.id AND ew.kind = 'episode'), 0),
+       COALESCE((SELECT COUNT(DISTINCT ew.season_id) FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id = w.id AND ew.kind = 'episode'), 0)
 FROM work w LEFT JOIN play_progress p ON p.work_id = w.id
 WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 	if err != nil {
@@ -155,8 +170,8 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		var year, dur, pos, pdur, finished sql.NullInt64
 		var rating sql.NullFloat64
 		var jav, fam sql.NullString
-		var posterID, posterW, posterH int64
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished); err != nil {
+		var posterID, posterW, posterH, epCount, seasonCount int64
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished, &epCount, &seasonCount); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -171,6 +186,8 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		it.PositionSec = pos.Int64
 		it.ProgressDur = pdur.Int64
 		it.Finished = finished.Int64 != 0
+		it.EpisodeCount = epCount
+		it.SeasonCount = seasonCount
 		items = append(items, it)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page, "limit": limit})
@@ -348,11 +365,25 @@ func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) 
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		title := row.Title
+		posterID := row.PosterID
+		if row.Kind == "episode" {
+			var seriesID sql.NullInt64
+			if err := s.db.QueryRowContext(r.Context(), `SELECT series_id FROM work WHERE id = ?`, row.WorkID).Scan(&seriesID); err == nil && seriesID.Valid {
+				var seriesTitle string
+				if err := s.db.QueryRowContext(r.Context(), `SELECT title FROM work WHERE id = ?`, seriesID.Int64).Scan(&seriesTitle); err == nil && seriesTitle != "" {
+					title = seriesTitle + " · " + row.Title
+				}
+				if posterID == 0 {
+					_ = s.db.QueryRowContext(r.Context(), `SELECT id FROM image WHERE work_id = ? AND kind = 'poster' ORDER BY id LIMIT 1`, seriesID.Int64).Scan(&posterID)
+				}
+			}
+		}
 		item := map[string]any{
-			"work_id": row.WorkID, "title": row.Title, "kind": row.Kind,
+			"work_id": row.WorkID, "title": title, "kind": row.Kind,
 			"cover_shape":  coverShapeForKind(row.Kind),
 			"position_sec": row.PositionSec, "duration_sec": row.DurationSec.Int64,
-			"updated_at": row.UpdatedAt, "poster": posterURL(row.PosterID),
+			"updated_at": row.UpdatedAt, "poster": posterURL(posterID),
 		}
 		items = append(items, item)
 	}

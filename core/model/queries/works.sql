@@ -30,3 +30,7 @@ SELECT * FROM season WHERE series_id = ? AND season_number = ?;
 
 -- name: CreateSeason :execresult
 INSERT INTO season (series_id, season_number) VALUES (?, ?);
+
+-- name: UpdateSeasonMeta :exec
+UPDATE season SET name = ?, overview = ?, air_date = ?, episode_count = ?
+WHERE series_id = ? AND season_number = ?;

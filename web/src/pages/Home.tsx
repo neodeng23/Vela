@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, Clapperboard, Library, Play, Star } from 'lucide-react'
-import { api, fmtDuration, type Library as LibraryType, type WorkDetail, type WorkList } from '../api'
+import { Activity, Clapperboard, Film, Library, Play, RefreshCw, Star, Tv } from 'lucide-react'
+import { api, fmtDuration, type LibraryCategory, type WorkDetail, type WorkList } from '../api'
 import { ContinueCard, PosterGrid, PosterGridSkeleton, RowScroller, SectionTitle } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
 
@@ -16,19 +17,34 @@ function fmtCount(n: number): string {
 
 export default function HomePage() {
   const { libraries, loading: libsLoading, selected, filtered, selectedParam } = useLibraryFilter()
+  const [refreshSeed, setRefreshSeed] = useState(0)
+  const singleLib = filtered && selected.length === 1 ? libraries.find((l) => l.id === selected[0]) : undefined
+  const isMixed = singleLib?.kind === 'mixed'
+  const randomMode = !!singleLib && !isMixed
   const libQs = selectedParam ? `&library=${encodeURIComponent(selectedParam)}` : ''
   const cont = useQuery({
     queryKey: ['continue', selectedParam],
     queryFn: () => api<ContinueResponse>('/api/continue' + (selectedParam ? `?library=${encodeURIComponent(selectedParam)}` : '')),
   })
+  const categories = useQuery({
+    queryKey: ['categories', singleLib?.id],
+    enabled: !!singleLib && isMixed,
+    queryFn: () => api<{ items: LibraryCategory[] }>(`/api/libraries/${singleLib!.id}/categories`),
+  })
   const recent = useQuery({
-    queryKey: ['works', 'recent', selectedParam],
-    queryFn: () => api<WorkList>('/api/works?sort=recent&limit=24' + libQs),
+    queryKey: ['works', randomMode ? 'random' : 'recent', selectedParam, refreshSeed],
+    enabled: !isMixed,
+    queryFn: () =>
+      api<WorkList>(
+        randomMode
+          ? `/api/works?sort=random&limit=60${libQs}`
+          : `/api/works?sort=recent&limit=24${libQs}`,
+      ),
   })
   const featured = recent.data?.items?.[0]
   const heroDetail = useQuery({
     queryKey: ['work', featured?.id],
-    enabled: !!featured?.id,
+    enabled: !isMixed && !!featured?.id,
     queryFn: () => api<WorkDetail>(`/api/works/${featured!.id}`),
   })
 
@@ -44,6 +60,94 @@ export default function HomePage() {
     : featured?.poster
       ? featured.poster + '?w=1280'
       : undefined
+
+  if (isMixed && singleLib) {
+    const cats = categories.data?.items ?? []
+    return (
+      <div>
+        <div className="mb-5 flex flex-wrap items-end gap-x-3 gap-y-2">
+          <div className="mr-auto min-w-0">
+            <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-dim">媒体库 · 分类</div>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight md:text-[30px]">{singleLib.name}</h1>
+            <p className="mt-1 text-xs text-muted">按分类浏览电影与电视剧；电视剧已按剧集/季/集归组</p>
+          </div>
+          <Link
+            to="/folders"
+            className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
+          >
+            查看文件夹结构
+          </Link>
+        </div>
+        {categories.isLoading ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-36 animate-pulse rounded-2xl bg-surface" />
+            ))}
+          </div>
+        ) : categories.error ? (
+          <div className="rounded-xl border border-red-500/20 bg-surface p-4 text-sm text-red-400">
+            加载分类失败：{(categories.error as Error).message}
+          </div>
+        ) : cats.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/10 p-6 text-sm text-muted">
+            这个库下面还没有按文件夹分类的内容。
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {cats.map((c) => (
+              <Link
+                key={c.path}
+                to="/category/$libraryId/$categoryPath"
+                params={{ libraryId: String(singleLib.id), categoryPath: c.path }}
+                className="group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.06] bg-surface p-4 transition-colors hover:border-white/20 hover:bg-surface2"
+              >
+                {c.poster ? (
+                  <>
+                    <img
+                      src={c.poster + '?w=480'}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-transparent" />
+                  </>
+                ) : null}
+                <div className="relative flex items-center justify-between">
+                  <span className="rounded-md bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fg/80">
+                    {c.kind === 'series' ? '电视剧' : c.kind === 'mixed' ? '混合' : '电影'}
+                  </span>
+                  {c.kind === 'series' ? (
+                    <Tv className="h-4.5 w-4.5 text-muted" />
+                  ) : (
+                    <Film className="h-4.5 w-4.5 text-muted" />
+                  )}
+                </div>
+                <div className="relative mt-8">
+                  <div className="text-xl font-bold tracking-tight text-fg">{c.label}</div>
+                  <div className="mt-1 text-xs text-muted">
+                    {c.kind === 'series'
+                      ? `${c.work_count} 部剧集 · ${c.episode_count ?? 0} 集`
+                      : c.kind === 'mixed'
+                        ? `${c.series_count ?? 0} 部剧集 · ${c.episode_count ?? 0} 集 + ${c.movie_count ?? 0} 部电影`
+                        : `${c.work_count} 部影片`}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+        {cont.data && cont.data.items.length > 0 ? (
+          <section>
+            <SectionTitle hint={`${cont.data.items.length} 部待续播`}>继续观看</SectionTitle>
+            <RowScroller>
+              {cont.data.items.map((it) => (
+                <ContinueCard key={it.work_id} item={it} />
+              ))}
+            </RowScroller>
+          </section>
+        ) : null}
+      </div>
+    )
+  }
 
   return (
     <div>
@@ -65,7 +169,7 @@ export default function HomePage() {
             <div className="relative z-10 flex w-full flex-col justify-end p-5 md:p-10">
               <div className="max-w-3xl">
                 <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-fg/70">
-                  <span className="rounded bg-white/10 px-2 py-0.5 text-fg">最近入库</span>
+                  <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{randomMode ? '随机推荐' : '最近入库'}</span>
                   {hero?.kind ? <span>{hero.kind}</span> : null}
                   {hero?.jav_number ? <span>{hero.jav_number}</span> : null}
                 </div>
@@ -159,7 +263,30 @@ export default function HomePage() {
       ) : null}
 
       <section>
-        <SectionTitle hint={recent.data ? `共 ${fmtCount(recent.data.total)} 部` : undefined}>最近添加</SectionTitle>
+        <SectionTitle
+          hint={
+            recent.data
+              ? randomMode
+                ? `共 ${fmtCount(recent.data.total)} 部 · 随机展示 ${recent.data.items.length} 部`
+                : `共 ${fmtCount(recent.data.total)} 部`
+              : undefined
+          }
+          action={
+            randomMode ? (
+              <button
+                type="button"
+                onClick={() => setRefreshSeed((v) => v + 1)}
+                disabled={recent.isFetching}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-surface px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${recent.isFetching ? 'animate-spin' : ''}`} />
+                刷新
+              </button>
+            ) : undefined
+          }
+        >
+          {randomMode ? '影片' : '最近添加'}
+        </SectionTitle>
         {recent.isLoading ? <PosterGridSkeleton count={12} /> : <PosterGrid works={recent.data?.items ?? []} />}
       </section>
     </div>

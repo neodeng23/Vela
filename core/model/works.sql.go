@@ -433,3 +433,29 @@ func (q *Queries) GetWorkByJAVNumber(ctx context.Context, javNumber sql.NullStri
 	)
 	return i, err
 }
+
+const updateSeasonMeta = `-- name: UpdateSeasonMeta :exec
+UPDATE season SET name = ?, overview = ?, air_date = ?, episode_count = ?
+WHERE series_id = ? AND season_number = ?
+`
+
+type UpdateSeasonMetaParams struct {
+	Name         sql.NullString `json:"name"`
+	Overview     sql.NullString `json:"overview"`
+	AirDate      sql.NullString `json:"air_date"`
+	EpisodeCount sql.NullInt64  `json:"episode_count"`
+	SeriesID     int64          `json:"series_id"`
+	SeasonNumber int64          `json:"season_number"`
+}
+
+func (q *Queries) UpdateSeasonMeta(ctx context.Context, arg UpdateSeasonMetaParams) error {
+	_, err := q.db.ExecContext(ctx, updateSeasonMeta,
+		arg.Name,
+		arg.Overview,
+		arg.AirDate,
+		arg.EpisodeCount,
+		arg.SeriesID,
+		arg.SeasonNumber,
+	)
+	return err
+}

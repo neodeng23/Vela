@@ -776,6 +776,27 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		return err
 	}
 
+	// series seasons: persist TMDB season name/overview/air date/episode count
+	if kind == KindSeries {
+		if v, ok := val("seasons"); ok {
+			if seasons, ok := v.([]Season); ok {
+				for _, se := range seasons {
+					if se.Number <= 0 {
+						continue
+					}
+					_ = s.Q.UpdateSeasonMeta(ctx, model.UpdateSeasonMetaParams{
+						Name:         nsStr(se.Name),
+						Overview:     nsStr(se.Overview),
+						AirDate:      nsStr(se.AirDate),
+						EpisodeCount: sql.NullInt64{Int64: int64(se.EpisodeCount), Valid: se.EpisodeCount > 0},
+						SeriesID:     w.ID,
+						SeasonNumber: int64(se.Number),
+					})
+				}
+			}
+		}
+	}
+
 	// persons
 	if v, ok := val("actors"); ok {
 		actors := v.([]Actor)

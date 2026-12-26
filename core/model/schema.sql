@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS library (
   root_path     TEXT,
   scan_settings TEXT NOT NULL DEFAULT '{}',
   visibility    TEXT NOT NULL DEFAULT 'all',
+  region        TEXT NOT NULL DEFAULT '',
   created_at    TEXT NOT NULL,
   CHECK (
     (source = '115'   AND root_cid IS NOT NULL AND root_path IS NULL) OR
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS work (
   director             TEXT,
   series_name          TEXT,                 -- JAV 系列（文本，不建表）
   release_family       TEXT CHECK (release_family IN ('censored', 'amateur', 'uncensored', 'fc2', 'western') OR release_family IS NULL),
+  region               TEXT NOT NULL DEFAULT '',
   climax_count         INTEGER,              -- 用户维度：高潮次数（1-10，Peach 自定义 0009）
   is_decoded           INTEGER NOT NULL DEFAULT 0,  -- 无码破解（任一 file 为 leaked/uncensored）
   user_rating          INTEGER,              -- 用户 1-5 星

@@ -435,7 +435,7 @@ export function PosterCard({
         {work.title}
       </div>
       <div className="truncate text-xs text-muted">
-        {[work.jav_number, work.year ? String(work.year) : '', work.kind === 'series' ? '剧集' : ''].filter(Boolean).join(' · ') || work.release_family || ''}
+        {[work.jav_number, work.year ? String(work.year) : '', work.kind === 'series' ? '剧集' : ''].filter(Boolean).join(' · ') || work.region_label || ''}
       </div>
     </>
   )

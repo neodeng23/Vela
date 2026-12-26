@@ -163,7 +163,7 @@ func (q *Queries) GetTagByNormalizedName(ctx context.Context, normalizedName str
 }
 
 const getWork = `-- name: GetWork :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE id = ?
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE id = ?
 `
 
 func (q *Queries) GetWork(ctx context.Context, id int64) (Work, error) {
@@ -212,6 +212,7 @@ func (q *Queries) GetWork(ctx context.Context, id int64) (Work, error) {
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,

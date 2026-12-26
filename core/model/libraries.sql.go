@@ -11,8 +11,8 @@ import (
 )
 
 const createLibrary = `-- name: CreateLibrary :execresult
-INSERT INTO library (name, kind, source, root_cid, root_path, scan_settings, visibility, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO library (name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateLibraryParams struct {
@@ -23,6 +23,7 @@ type CreateLibraryParams struct {
 	RootPath     sql.NullString `json:"root_path"`
 	ScanSettings string         `json:"scan_settings"`
 	Visibility   string         `json:"visibility"`
+	Region       string         `json:"region"`
 	CreatedAt    string         `json:"created_at"`
 }
 
@@ -35,12 +36,13 @@ func (q *Queries) CreateLibrary(ctx context.Context, arg CreateLibraryParams) (s
 		arg.RootPath,
 		arg.ScanSettings,
 		arg.Visibility,
+		arg.Region,
 		arg.CreatedAt,
 	)
 }
 
 const getLibrary = `-- name: GetLibrary :one
-SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, created_at FROM library WHERE id = ?
+SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at FROM library WHERE id = ?
 `
 
 func (q *Queries) GetLibrary(ctx context.Context, id int64) (Library, error) {
@@ -55,13 +57,14 @@ func (q *Queries) GetLibrary(ctx context.Context, id int64) (Library, error) {
 		&i.RootPath,
 		&i.ScanSettings,
 		&i.Visibility,
+		&i.Region,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getLibraryByName = `-- name: GetLibraryByName :one
-SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, created_at FROM library WHERE name = ?
+SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at FROM library WHERE name = ?
 `
 
 func (q *Queries) GetLibraryByName(ctx context.Context, name string) (Library, error) {
@@ -76,13 +79,14 @@ func (q *Queries) GetLibraryByName(ctx context.Context, name string) (Library, e
 		&i.RootPath,
 		&i.ScanSettings,
 		&i.Visibility,
+		&i.Region,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const listLibraries = `-- name: ListLibraries :many
-SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, created_at FROM library ORDER BY id
+SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at FROM library ORDER BY id
 `
 
 func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
@@ -103,6 +107,7 @@ func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
 			&i.RootPath,
 			&i.ScanSettings,
 			&i.Visibility,
+			&i.Region,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -119,16 +124,22 @@ func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {
 }
 
 const updateLibraryScanSettings = `-- name: UpdateLibraryScanSettings :exec
-UPDATE library SET scan_settings = ?, visibility = ? WHERE id = ?
+UPDATE library SET scan_settings = ?, visibility = ?, region = ? WHERE id = ?
 `
 
 type UpdateLibraryScanSettingsParams struct {
 	ScanSettings string `json:"scan_settings"`
 	Visibility   string `json:"visibility"`
+	Region       string `json:"region"`
 	ID           int64  `json:"id"`
 }
 
 func (q *Queries) UpdateLibraryScanSettings(ctx context.Context, arg UpdateLibraryScanSettingsParams) error {
-	_, err := q.db.ExecContext(ctx, updateLibraryScanSettings, arg.ScanSettings, arg.Visibility, arg.ID)
+	_, err := q.db.ExecContext(ctx, updateLibraryScanSettings,
+		arg.ScanSettings,
+		arg.Visibility,
+		arg.Region,
+		arg.ID,
+	)
 	return err
 }

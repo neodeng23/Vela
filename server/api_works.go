@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/region"
 	"github.com/neodeng23/Vela/core/scrape"
 )
 
@@ -94,6 +95,8 @@ type workDetailJSON struct {
 	LibraryID           int64              `json:"library_id,omitempty"`
 	LibraryName         string             `json:"library_name,omitempty"`
 	ReleaseFamily       string             `json:"release_family,omitempty"`
+	Region              string             `json:"region,omitempty"`
+	RegionLabel         string             `json:"region_label,omitempty"`
 	CoverShape          string             `json:"cover_shape,omitempty"`
 	IsDecoded           int64              `json:"is_decoded"`
 	FieldOwners         json.RawMessage    `json:"field_owners,omitempty"`
@@ -135,7 +138,7 @@ func workToJSON(w model.Work) workDetailJSON {
 		TMDBID: w.TmdbID.String, IMDbID: w.ImdbID.String, ExternalIDs: rawOrEmpty(w.ExternalIds.String),
 		JavNumber: w.JavNumber.String, Maker: w.Maker.String, Label: w.Label.String,
 		Director: w.Director.String, SeriesName: w.SeriesName.String,
-		ReleaseFamily: w.ReleaseFamily.String, CoverShape: coverShapeForKind(w.Kind),
+		ReleaseFamily: w.ReleaseFamily.String, Region: w.Region, RegionLabel: region.Label(w.Region), CoverShape: coverShapeForKind(w.Kind),
 		IsDecoded:   w.IsDecoded,
 		FieldOwners: rawOrEmpty(w.FieldOwners), UpdatedAt: w.UpdatedAt, CreatedAt: w.CreatedAt,
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},

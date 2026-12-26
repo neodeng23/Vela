@@ -1,5 +1,5 @@
 -- name: ListLibrariesWithStats :many
-SELECT l.id, l.name, l.kind, l.source, l.root_cid, l.root_path, l.scan_settings, l.visibility, l.created_at,
+SELECT l.id, l.name, l.kind, l.source, l.root_cid, l.root_path, l.scan_settings, l.visibility, l.region, l.created_at,
   (SELECT COUNT(*) FROM media_file mf WHERE mf.library_id = l.id AND mf.valid = 1 AND mf.file_kind = 'video') AS video_count,
   (SELECT COUNT(*) FROM media_file mf WHERE mf.library_id = l.id AND mf.valid = 1 AND mf.file_kind = 'video' AND mf.match_status = 'matched') AS matched_count,
   (SELECT COUNT(*) FROM media_file mf WHERE mf.library_id = l.id AND mf.valid = 1 AND mf.file_kind = 'video' AND mf.match_status = 'unmatched') AS unmatched_count

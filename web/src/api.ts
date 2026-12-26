@@ -6,6 +6,8 @@ export type WorkCard = {
   jav_number?: string
   rating?: number
   release_family?: string
+  region?: string
+  region_label?: string
   duration_sec?: number
   cover_shape?: 'landscape' | 'portrait'
   poster_id?: number
@@ -33,6 +35,8 @@ export type Library = {
   root_path?: string
   scan_settings?: Record<string, unknown>
   visibility?: string
+  region?: string
+  region_label?: string
   video_count: number
   matched_count: number
   unmatched_count: number
@@ -75,6 +79,8 @@ export type WorkDetail = {
   library_id?: number
   library_name?: string
   release_family?: string
+  region?: string
+  region_label?: string
   cover_shape?: 'landscape' | 'portrait'
   images?: { id: number; kind: string; path: string; width?: number; height?: number }[]
   persons?: { person_id: number; name: string; role: string; character?: string }[]

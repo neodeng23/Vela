@@ -466,6 +466,7 @@ const KIND_LABELS: Record<string, string> = {
 }
 
 const libraryKinds = Object.keys(KIND_LABELS)
+const REGION_OPTIONS: [string, string][] = [['', '未设置'], ['jp', '日本'], ['kr', '韩国'], ['cn', '国产'], ['west', '欧美'], ['other', '其他']]
 
 function LibrariesTab() {
   const qc = useQueryClient()
@@ -520,6 +521,7 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
   const [rootCid, setRootCid] = useState('')
   const [rootPath, setRootPath] = useState('')
   const [interval, setInterval] = useState('0')
+  const [region, setRegion] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const submit = async () => {
@@ -534,6 +536,7 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
       kind,
       source,
       scan_settings: { scan_interval_minutes: Math.floor(minutes) },
+      region,
     }
     if (source === '115') body.root_cid = rootCid.trim()
     else body.root_path = rootPath.trim()
@@ -568,6 +571,11 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
         <label className="block text-xs text-muted">定时扫描（分钟，0=关）
           <input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} />
         </label>
+        <label className="block text-xs text-muted">内容产地（库内作品默认产地）
+          <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${input} mt-1 w-full`}>
+            {REGION_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
         {source === '115' ? (
           <label className="block text-xs text-muted sm:col-span-2 lg:col-span-3">115 根目录 CID
             <input value={rootCid} onChange={(e) => setRootCid(e.target.value)} className={`${input} mt-1 w-full font-mono`} placeholder="例如 3368614887171294840" />
@@ -592,6 +600,7 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
   const qc = useQueryClient()
   const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
+  const [region, setRegion] = useState(l.region ?? '')
   const [saving, setSaving] = useState(false)
   const pct = progressPct(l.matched_count, l.video_count)
   const save = async () => {
@@ -604,7 +613,7 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
     try {
       await api(`/api/libraries/${l.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ scan_settings: { scan_interval_minutes: Math.floor(n) } }),
+        body: JSON.stringify({ scan_settings: { scan_interval_minutes: Math.floor(n) }, region }),
       })
       await qc.invalidateQueries({ queryKey: ['libraries'] })
       onMsg(`已保存「${l.name}」的扫描设置`)
@@ -649,6 +658,12 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
           定时
           <input value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} inputMode="numeric" className="h-8 w-14 rounded-lg border border-white/10 bg-bg px-2 text-right text-xs outline-none focus:border-white/30" />
           分钟
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted" title="库内新入库作品的默认内容产地（欧美/国产/日本…）">
+          产地
+          <select value={region} onChange={(e) => setRegion(e.target.value)} className="h-8 rounded-lg border border-white/10 bg-bg px-2 text-xs outline-none focus:border-white/30">
+            {REGION_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
         </label>
         <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存

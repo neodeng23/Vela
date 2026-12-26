@@ -19,6 +19,7 @@ import (
 	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/personcat"
+	"github.com/neodeng23/Vela/core/region"
 )
 
 // Service runs the scrape pipeline against the DB.
@@ -797,6 +798,15 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 		owners[field] = owner
 	}
 	params.FieldOwners = jsonString(owners)
+	// Content region for movies/series follows TMDB production countries once
+	// (the column is only filled when still empty — never overrides a value).
+	if (w.Kind == "movie" || w.Kind == "series") && w.Region == "" {
+		if v, ok := val("production_countries"); ok {
+			if raw := jsonString(v); region.FromCountriesJSON(raw) != region.Unknown {
+				_ = s.Q.SetWorkRegion(ctx, model.SetWorkRegionParams{Region: region.FromCountriesJSON(raw), ID: w.ID})
+			}
+		}
+	}
 	if err := s.Q.UpdateWorkScrape(ctx, params); err != nil {
 		return err
 	}

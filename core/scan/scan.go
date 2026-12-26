@@ -888,6 +888,7 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 					Title:         p.Number,
 					ReleaseFamily: fam,
 					IsDecoded:     decoded,
+					Region:        lib.Region,
 					CreatedAt:     s.nowStr(),
 					UpdatedAt:     s.nowStr(),
 				})
@@ -912,6 +913,7 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 					Kind:          "jav",
 					Title:         p.TitleGuess,
 					ReleaseFamily: ns("western"),
+					Region:        lib.Region,
 					CreatedAt:     s.nowStr(),
 					UpdatedAt:     s.nowStr(),
 				})
@@ -936,7 +938,7 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 		return sql.NullInt64{}, false, pe, "", nil, nil
 
 	case naming.KindEpisode:
-		seriesID, err := s.ensureWork(ctx, "series", p.SeriesTitle, int64(p.Year), "", "series")
+		seriesID, err := s.ensureWork(ctx, "series", p.SeriesTitle, int64(p.Year), "", "series", lib.Region)
 		if err != nil {
 			return sql.NullInt64{}, false, "", "", nil, err
 		}
@@ -1004,7 +1006,7 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 		if p.TitleGuess == "" {
 			return sql.NullInt64{}, false, naming.ErrParse, "", nil, nil
 		}
-		id, err := s.ensureWork(ctx, "movie", p.TitleGuess, int64(p.Year), "", "title")
+		id, err := s.ensureWork(ctx, "movie", p.TitleGuess, int64(p.Year), "", "title", lib.Region)
 		if err != nil {
 			return sql.NullInt64{}, false, "", "", nil, err
 		}
@@ -1021,7 +1023,7 @@ func (s *Scanner) matchWork(ctx context.Context, lib model.Library, p naming.Par
 // mode "series" tries title+year first, then title only (a file may or may not
 // carry the year in its name); mode "title" matches title+year strictly
 // (year 0 = unknown).
-func (s *Scanner) ensureWork(ctx context.Context, kind, title string, year int64, family, mode string) (int64, error) {
+func (s *Scanner) ensureWork(ctx context.Context, kind, title string, year int64, family, mode, region string) (int64, error) {
 	yearParam := sql.NullInt64{Int64: year, Valid: true}
 	findExact := func() (model.Work, error) {
 		return s.Q.FindWorkByKindTitleYear(ctx, model.FindWorkByKindTitleYearParams{Kind: kind, Title: title, Year: yearParam})
@@ -1063,6 +1065,7 @@ func (s *Scanner) ensureWork(ctx context.Context, kind, title string, year int64
 	params := model.CreateWorkParams{
 		Kind:      kind,
 		Title:     title,
+		Region:    region,
 		CreatedAt: s.nowStr(),
 		UpdatedAt: s.nowStr(),
 	}

@@ -37,6 +37,7 @@ class Library {
     this.rootCid = '',
     this.rootPath = '',
     this.scanSettings = const {},
+    this.region = '',
   });
 
   final int id;
@@ -49,6 +50,7 @@ class Library {
   final String rootCid;
   final String rootPath;
   final Map<String, dynamic> scanSettings;
+  final String region;
 
   int get scanIntervalMinutes => asInt(scanSettings['scan_interval_minutes']);
 
@@ -63,6 +65,7 @@ class Library {
     rootCid: asStr(j['root_cid']),
     rootPath: asStr(j['root_path']),
     scanSettings: asMap(j['scan_settings']),
+    region: asStr(j['region']),
   );
 }
 
@@ -312,6 +315,8 @@ class WorkDetail {
     required this.seriesName,
     required this.releaseFamily,
     required this.coverShape,
+    this.region = '',
+    this.regionLabel = '',
     required this.persons,
     required this.tags,
     required this.images,
@@ -343,6 +348,8 @@ class WorkDetail {
   final String director;
   final String seriesName;
   final String releaseFamily;
+  final String region;
+  final String regionLabel;
   final String coverShape;
   final List<PersonRef> persons;
   final List<TagRef> tags;
@@ -391,6 +398,8 @@ class WorkDetail {
       director: asStr(j['director']),
       seriesName: asStr(j['series_name']),
       releaseFamily: asStr(j['release_family']),
+      region: asStr(j['region']),
+      regionLabel: asStr(j['region_label']),
       coverShape: asStr(j['cover_shape']),
       persons: asMapList(j['persons']).map(PersonRef.fromJson).toList(),
       tags: asMapList(j['tags']).map(TagRef.fromJson).toList(),

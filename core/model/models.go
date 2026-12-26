@@ -66,6 +66,7 @@ type Library struct {
 	RootPath     sql.NullString `json:"root_path"`
 	ScanSettings string         `json:"scan_settings"`
 	Visibility   string         `json:"visibility"`
+	Region       string         `json:"region"`
 	CreatedAt    string         `json:"created_at"`
 }
 
@@ -254,6 +255,7 @@ type Work struct {
 	Director            sql.NullString  `json:"director"`
 	SeriesName          sql.NullString  `json:"series_name"`
 	ReleaseFamily       sql.NullString  `json:"release_family"`
+	Region              string          `json:"region"`
 	ClimaxCount         sql.NullInt64   `json:"climax_count"`
 	IsDecoded           int64           `json:"is_decoded"`
 	UserRating          sql.NullInt64   `json:"user_rating"`

@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'category_page.dart';
 import 'entity_page.dart';
+import 'library_page.dart';
 import 'player_page.dart';
 
 class WorkDetailPage extends StatefulWidget {
@@ -212,10 +213,32 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             ),
             if (d.libraryName.isNotEmpty) ...[
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
-              Text(
-                d.libraryName,
-                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-              ),
+              if (d.libraryId > 0)
+                InkWell(
+                  onTap: () => _openLink(
+                    LibraryPage(
+                      api: widget.api,
+                      library: Library(
+                        id: d.libraryId,
+                        name: d.libraryName,
+                        kind: d.libraryKind,
+                        source: '',
+                        videoCount: 0,
+                        matchedCount: 0,
+                        unmatchedCount: 0,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    d.libraryName,
+                    style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                  ),
+                )
+              else
+                Text(
+                  d.libraryName,
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
             ],
             if (d.categoryPath.isNotEmpty && d.libraryId > 0) ...[
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
@@ -395,11 +418,18 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                           if (meta.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                meta,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: VelaColors.muted,
+                              child: Tooltip(
+                                message: d.rating > 0
+                                    ? '${ratingSourceLabel(d.ratingSource)} · ${d.rating.toStringAsFixed(1)} / ${ratingScale(d.ratingSource)}'
+                                    : meta,
+                                child: Text(
+                                  d.rating > 0 && ratingScale(d.ratingSource) == 5
+                                      ? '$meta /5 · JavDB'
+                                      : meta,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: VelaColors.muted,
+                                  ),
                                 ),
                               ),
                             ),
@@ -476,6 +506,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                   onChanged: () => _load(silent: true),
                                 ),
                             ],
+                          ),
+                          const SizedBox(height: 10),
+                          _UserDimsRow(
+                            api: widget.api,
+                            workId: d.id,
+                            isFavorite: d.isFavorite,
+                            isWatched: d.isWatched,
+                            userRating: d.userRating,
+                            onChanged: () => _load(silent: true),
                           ),
                         ],
                       ),
@@ -618,21 +657,55 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     detail: d,
                     file: f,
                     onPlay: f.fileKind == 'video' ? () => _play(d, f) : null,
+                    onScrape: () => _openScrapeDialog(d),
                     onChanged: () => _load(silent: true),
                   ),
               ],
             ),
           ),
-        const SizedBox(height: 12),
-        _ScrapePanel(
-          api: widget.api,
-          workId: d.id,
-          kind: d.kind,
-          title: d.title,
-          records: d.scrapeRecords,
-          onDone: () => _load(silent: true),
-        ),
       ],
+    );
+  }
+
+  Future<void> _openScrapeDialog(WorkDetail d) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: VelaColors.surface,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820, maxHeight: 720),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      '刮削',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
+                ),
+                _ScrapePanel(
+                  api: widget.api,
+                  workId: d.id,
+                  kind: d.kind,
+                  title: d.title,
+                  records: d.scrapeRecords,
+                  onDone: () => _load(silent: true),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -644,12 +717,14 @@ class _MediaSourceRow extends StatefulWidget {
     required this.file,
     required this.onPlay,
     required this.onChanged,
+    this.onScrape,
   });
   final ApiClient api;
   final WorkDetail detail;
   final MediaFileRef file;
   final VoidCallback? onPlay;
   final VoidCallback onChanged;
+  final VoidCallback? onScrape;
 
   @override
   State<_MediaSourceRow> createState() => _MediaSourceRowState();
@@ -756,6 +831,10 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             );
             if (ok == true) widget.onChanged();
           }),
+          if (widget.onScrape != null) ...[
+            const SizedBox(width: 6),
+            _smallBtn('刮削', () async => widget.onScrape!()),
+          ],
           const SizedBox(width: 6),
           _smallBtn('删除', danger: true, () async {
             final ok = await showDialog<bool>(
@@ -1067,10 +1146,20 @@ class _ScrapePanelState extends State<_ScrapePanel> {
         url: useUrl ? _urlCtrl.text.trim() : '',
       );
       if (!mounted) return;
+      final m = asMap(res);
+      final status = asStr(m['status']);
+      final sources = asMapList(m['sources'])
+          .map((s) => '${asStr(s['source'])}: ${asStr(s['status'])}${asStr(s['error']).isNotEmpty ? '（${asStr(s['error'])}）' : ''}')
+          .join('；');
       setState(() {
-        _msg = '完成：${res is Map ? asStr(res['status']) : res}';
+        if (status == 'ok') {
+          final n = (m['fields'] is List) ? (m['fields'] as List).length : 0;
+          _msg = '完成：已应用 $n 个字段${sources.isNotEmpty ? ' · $sources' : ''}';
+        } else {
+          _msg = '未生效：${status.isEmpty ? '未知状态' : status}${sources.isNotEmpty ? ' · $sources' : ''}';
+        }
       });
-      widget.onDone();
+      if (status == 'ok') widget.onDone();
     } catch (e) {
       if (mounted) setState(() => _msg = '失败：${friendlyError(e)}');
     } finally {
@@ -1149,7 +1238,7 @@ class _ScrapePanelState extends State<_ScrapePanel> {
   Future<void> _openManual() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => _ManualScrapeDialog(
+      builder: (_) => ManualScrapeDialog(
         api: widget.api,
         workId: widget.workId,
         kind: widget.kind,
@@ -1613,7 +1702,7 @@ class _MoveDialogState extends State<_MoveDialog> {
   String? _browseErr;
   final List<({String cid, String name})> _cidStack = [];
   String _path = '';
-  final _newNameCtrl = TextEditingController();
+  final _filterCtrl = TextEditingController();
   bool _busy = false;
   String _err = '';
 
@@ -1626,7 +1715,7 @@ class _MoveDialogState extends State<_MoveDialog> {
 
   @override
   void dispose() {
-    _newNameCtrl.dispose();
+    _filterCtrl.dispose();
     super.dispose();
   }
 
@@ -1720,7 +1809,7 @@ class _MoveDialogState extends State<_MoveDialog> {
   }
 
   Future<void> _createFolder() async {
-    final name = _newNameCtrl.text.trim();
+    final name = _filterCtrl.text.trim();
     final t = _target;
     if (name.isEmpty || t == null) return;
     try {
@@ -1732,11 +1821,17 @@ class _MoveDialogState extends State<_MoveDialog> {
         parentPath: t.source == '115' ? null : _path,
         name: name,
       );
-      _newNameCtrl.clear();
+      _filterCtrl.clear();
       await _browse();
     } catch (e) {
       if (mounted) setState(() => _err = '新建文件夹失败：${friendlyError(e)}');
     }
+  }
+
+  List<Map<String, dynamic>> get _visibleDirs {
+    final q = _filterCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return _dirs;
+    return _dirs.where((d) => asStr(d['name']).toLowerCase().contains(q)).toList();
   }
 
   Future<void> _submit() async {
@@ -1926,11 +2021,13 @@ class _MoveDialogState extends State<_MoveDialog> {
                                       ),
                                     ),
                                   )
-                                : _dirs.isEmpty
-                                ? const Center(
+                                : _visibleDirs.isEmpty
+                                ? Center(
                                     child: Text(
-                                      '当前文件夹内没有子文件夹',
-                                      style: TextStyle(
+                                      _filterCtrl.text.trim().isEmpty
+                                          ? '当前文件夹内没有子文件夹'
+                                          : '没有匹配「${_filterCtrl.text.trim()}」的文件夹，可点右侧新建',
+                                      style: const TextStyle(
                                         fontSize: 12,
                                         color: VelaColors.dim,
                                       ),
@@ -1938,7 +2035,7 @@ class _MoveDialogState extends State<_MoveDialog> {
                                   )
                                 : ListView(
                                     children: [
-                                      for (final d in _dirs)
+                                      for (final d in _visibleDirs)
                                         ListTile(
                                           dense: true,
                                           leading: const Icon(
@@ -1953,6 +2050,7 @@ class _MoveDialogState extends State<_MoveDialog> {
                                             ),
                                           ),
                                           onTap: () {
+                                            _filterCtrl.clear();
                                             if (t.source == '115') {
                                               setState(
                                                 () => _cidStack.add(
@@ -1980,18 +2078,34 @@ class _MoveDialogState extends State<_MoveDialog> {
                             children: [
                               Expanded(
                                 child: TextField(
-                                  controller: _newNameCtrl,
+                                  controller: _filterCtrl,
                                   style: const TextStyle(fontSize: 12),
                                   decoration: const InputDecoration(
                                     isDense: true,
-                                    hintText: '新建子文件夹…',
+                                    prefixIcon: Icon(Icons.search, size: 15),
+                                    hintText: '搜索文件夹，或输入名称新建…',
                                   ),
-                                  onSubmitted: (_) => _createFolder(),
+                                  onChanged: (_) => setState(() {}),
+                                  onSubmitted: (_) {
+                                    final q = _filterCtrl.text.trim().toLowerCase();
+                                    final exact = _dirs.where((d) => asStr(d['name']).toLowerCase() == q).firstOrNull;
+                                    if (exact != null) {
+                                      _filterCtrl.clear();
+                                      if (t.source == '115') {
+                                        setState(() => _cidStack.add((cid: asStr(exact['key']), name: asStr(exact['name']))));
+                                      } else {
+                                        setState(() => _path = _path.isEmpty ? asStr(exact['name']) : '$_path/${asStr(exact['name'])}');
+                                      }
+                                      _browse();
+                                    } else {
+                                      _createFolder();
+                                    }
+                                  },
                                 ),
                               ),
                               const SizedBox(width: 6),
                               OutlinedButton(
-                                onPressed: _createFolder,
+                                onPressed: _filterCtrl.text.trim().isEmpty ? null : _createFolder,
                                 child: const Text('新建'),
                               ),
                             ],
@@ -2028,8 +2142,8 @@ class _MoveDialogState extends State<_MoveDialog> {
   }
 }
 
-class _ManualScrapeDialog extends StatefulWidget {
-  const _ManualScrapeDialog({
+class ManualScrapeDialog extends StatefulWidget {
+  const ManualScrapeDialog({
     required this.api,
     required this.workId,
     required this.kind,
@@ -2042,10 +2156,10 @@ class _ManualScrapeDialog extends StatefulWidget {
   final String initialQuery;
 
   @override
-  State<_ManualScrapeDialog> createState() => _ManualScrapeDialogState();
+  State<ManualScrapeDialog> createState() => ManualScrapeDialogState();
 }
 
-class _ManualScrapeDialogState extends State<_ManualScrapeDialog> {
+class ManualScrapeDialogState extends State<ManualScrapeDialog> {
   late final TextEditingController _ctrl;
   List<Map<String, dynamic>> _items = const [];
   bool _busy = false;
@@ -2298,6 +2412,135 @@ class _ManualCandidatePoster extends StatelessWidget {
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) => placeholder,
       ),
+    );
+  }
+}
+
+/// 用户维度：收藏 / 已看 / 我的评分（5 颗星，点击评分、再点同一颗取消）。
+class _UserDimsRow extends StatefulWidget {
+  const _UserDimsRow({
+    required this.api,
+    required this.workId,
+    required this.isFavorite,
+    required this.isWatched,
+    required this.userRating,
+    required this.onChanged,
+  });
+
+  final ApiClient api;
+  final int workId;
+  final int isFavorite;
+  final int isWatched;
+  final int userRating;
+  final VoidCallback onChanged;
+
+  @override
+  State<_UserDimsRow> createState() => _UserDimsRowState();
+}
+
+class _UserDimsRowState extends State<_UserDimsRow> {
+  bool _busy = false;
+
+  Future<void> _patch(Map<String, dynamic> body) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.patchWork(widget.workId, body);
+      widget.onChanged();
+    } catch (_) {
+      // keep previous state on failure
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _chip(String label, bool on, VoidCallback onTap, {Color? color}) {
+    return InkWell(
+      onTap: _busy ? null : onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: on ? (color ?? VelaColors.accent).withValues(alpha: 0.12) : null,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: on
+                ? (color ?? VelaColors.accent).withValues(alpha: 0.5)
+                : VelaColors.line,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: on ? (color ?? VelaColors.accent) : VelaColors.muted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fav = widget.isFavorite != 0;
+    final watched = widget.isWatched != 0;
+    final rating = widget.userRating;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _chip(
+          fav ? '★ 已收藏' : '☆ 收藏',
+          fav,
+          () => _patch({'is_favorite': !fav}),
+          color: Colors.amber,
+        ),
+        _chip(
+          watched ? '✓ 已看' : '标记已看',
+          watched,
+          () => _patch({'is_watched': !watched}),
+          color: const Color(0xFF34D399),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              '我的评分',
+              style: TextStyle(fontSize: 12, color: VelaColors.muted),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: '点击星星评分，再点同一颗星取消',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var n = 1; n <= 5; n++)
+                    InkWell(
+                      onTap: _busy
+                          ? null
+                          : () => _patch({'user_rating': rating == n ? 0 : n}),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.star,
+                          size: 18,
+                          color: n <= rating ? Colors.amber : VelaColors.dim,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (rating > 0)
+              Text(
+                '$rating 星',
+                style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

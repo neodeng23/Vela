@@ -27,6 +27,7 @@ type workCardJSON struct {
 	Year          int64   `json:"year,omitempty"`
 	JavNumber     string  `json:"jav_number,omitempty"`
 	Rating        float64 `json:"rating,omitempty"`
+	RatingSource  string  `json:"rating_source,omitempty"`
 	ReleaseFamily string  `json:"release_family,omitempty"`
 	Region        string  `json:"region,omitempty"`
 	RegionLabel   string  `json:"region_label,omitempty"`
@@ -186,24 +187,38 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		seed = -seed
 	}
 	seed %= 100000
-	order := "w.updated_at DESC, w.id DESC"
+	// order=asc|desc flips the sort direction for every non-random key.
+	dir := "DESC"
+	asc := strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc")
+	if asc {
+		dir = "ASC"
+	}
+	order := "w.updated_at " + dir + ", w.id " + dir
 	switch q.Get("sort") {
 	case "title":
-		order = "w.title COLLATE NOCASE ASC, w.id ASC"
+		order = "w.title COLLATE NOCASE " + dir + ", w.id " + dir
 	case "year":
-		order = "COALESCE(w.year, 0) DESC, w.id DESC"
+		order = "COALESCE(w.year, 0) " + dir + ", w.id " + dir
 	case "rating":
-		order = "COALESCE(w.critic_rating, 0) DESC, w.id DESC"
+		order = "COALESCE(w.critic_rating, 0) " + dir + ", w.id " + dir
 	case "added":
-		order = "w.created_at DESC, w.id DESC"
+		order = "w.created_at " + dir + ", w.id " + dir
 	case "release":
-		order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date DESC, COALESCE(w.year, 0) DESC, w.id DESC"
+		if asc {
+			order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date ASC, COALESCE(w.year, 0) ASC, w.id ASC"
+		} else {
+			order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date DESC, COALESCE(w.year, 0) DESC, w.id DESC"
+		}
 	case "duration":
-		order = "COALESCE(w.duration_sec, 0) DESC, w.id DESC"
+		order = "COALESCE(w.duration_sec, 0) " + dir + ", w.id " + dir
 	case "watched":
-		order = "COALESCE(p.position_sec, 0) DESC, w.id DESC"
+		order = "COALESCE(p.position_sec, 0) " + dir + ", w.id " + dir
 	case "climax":
-		order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) DESC, w.id DESC"
+		if asc {
+			order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) ASC, w.id ASC"
+		} else {
+			order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) DESC, w.id DESC"
+		}
 	case "random":
 		if seed > 0 {
 			// Deterministic seeded shuffle (sin-hash): the same seed keeps the
@@ -223,7 +238,7 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	}
 	listArgs := append(append([]any{}, args...), limit, (page-1)*limit)
 	rows, err := s.db.QueryContext(r.Context(), `
-SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.region, w.duration_sec,
+SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.field_owners, w.release_family, w.region, w.duration_sec,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
                 (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE ew.series_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
        COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
@@ -245,15 +260,16 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		var it workCardJSON
 		var year, dur, pos, pdur, finished sql.NullInt64
 		var rating sql.NullFloat64
-		var jav, fam, reg sql.NullString
+		var jav, fam, reg, owners sql.NullString
 		var posterID, posterW, posterH, epCount, seasonCount int64
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &reg, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished, &epCount, &seasonCount); err != nil {
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &owners, &fam, &reg, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished, &epCount, &seasonCount); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		it.Year = year.Int64
 		it.JavNumber = jav.String
 		it.Rating = rating.Float64
+		it.RatingSource = ratingSourceFromOwners(owners.String)
 		it.ReleaseFamily = fam.String
 		it.Region = reg.String
 		it.RegionLabel = region.Label(reg.String)

@@ -345,10 +345,12 @@ const DECRACK_TAG_NAME = '无码破解'
 // 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
 // （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
 function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
-  const [sort, setSort] = useState<ContentSort>('recent')
+  const [sort, setSort] = useState<ContentSort>('random')
+  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [seed, setSeed] = useState<number>(() => Math.floor(Math.random() * 99999) + 1)
   const [tagId, setTagId] = useState<number>(0)
   const qc = useQueryClient()
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
   // 切换媒体库时标签列表会变，清掉当前标签筛选
   useEffect(() => {
     setTagId(0)
@@ -356,12 +358,13 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
   // 影视库不做高潮次数（详情页也不显示）
   const sorts = CONTENT_SORTS.filter((s) => !(s.key === 'climax' && libKind === 'mixed'))
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? seed : 0, tagId],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagId],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
       if (libId > 0) qs.set('library', String(libId))
       if (sort === 'random') qs.set('seed', String(seed))
+      else if (order === 'asc') qs.set('order', 'asc')
       if (tagId > 0) qs.set('tag_id', String(tagId))
       return api<WorkList>('/api/works?' + qs.toString())
     },
@@ -383,6 +386,22 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
     if (pa !== pb) return pa - pb
     return (b.work_count ?? 0) - (a.work_count ?? 0)
   })
+  // 滑到底自动加载下一页（不需要手点「加载更多」）
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el || !hasNextPage) return
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && hasNextPage && !isFetchingNextPage) {
+          void fetchNextPage()
+        }
+      },
+      { rootMargin: '600px 0px' },
+    )
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
   const refresh = () => {
     if (sort === 'random') {
       setSeed(Math.floor(Math.random() * 99999) + 1)
@@ -405,6 +424,17 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
             </option>
           ))}
         </select>
+        {sort !== 'random' ? (
+          <button
+            type="button"
+            onClick={() => setOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
+            title={order === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+            aria-label={order === 'asc' ? '升序' : '降序'}
+            className="flex h-9 items-center gap-1 rounded-full border border-white/10 px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
+          >
+            {order === 'asc' ? '↑ 升序' : '↓ 降序'}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={refresh}
@@ -454,14 +484,16 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
       ) : (
         <PosterGrid works={items} />
       )}
-      {list.hasNextPage ? (
+      <div ref={sentinelRef} aria-hidden className="h-px" />
+      {list.isFetchingNextPage ? (
+        <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div>
+      ) : list.hasNextPage ? (
         <div className="mt-8 flex justify-center">
           <button
-            onClick={() => list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
-            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg disabled:opacity-50"
+            onClick={() => void fetchNextPage()}
+            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg"
           >
-            {list.isFetchingNextPage ? '加载中…' : '加载更多'}
+            加载更多
           </button>
         </div>
       ) : null}
@@ -472,7 +504,9 @@ function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
 export default function FoldersPage() {
   const { libraries, selected, filtered, loading } = useLibraryFilter()
   const initial = new URLSearchParams(window.location.search)
-  const [mode, setMode] = useState<'works' | 'folders'>(() => (initial.get('mode') === 'folders' ? 'folders' : 'works'))
+  const [mode, setMode] = useState<'works' | 'folders'>(() =>
+    initial.get('mode') === 'folders' || (!!initial.get('path') && initial.get('mode') !== 'works') ? 'folders' : 'works',
+  )
   const [libId, setLibId] = useState<number>(() => Number(initial.get('library') || 0))
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
@@ -571,6 +605,18 @@ export default function FoldersPage() {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-surface px-3 py-2 text-xs text-muted">
+            {path ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = path.lastIndexOf('/')
+                  goPath(idx > 0 ? path.slice(0, idx) : '')
+                }}
+                className="flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-muted transition-colors hover:border-white/25 hover:text-fg"
+              >
+                <ChevronRight className="h-3 w-3 rotate-180" /> 返回上一级
+              </button>
+            ) : null}
             <button type="button" onClick={() => goPath('')} className="rounded px-1.5 py-0.5 hover:bg-white/[0.06] hover:text-fg">
               {lib?.name || data?.library_name || '根目录'}
             </button>

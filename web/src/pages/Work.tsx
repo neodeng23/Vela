@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
-import { api, fmtDuration, type Library, type ScrapeCandidate, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkFile, type WorkList } from '../api'
+import { api, fmtDuration, type Library, type WorkDetail, type WorkFile, type WorkList } from '../api'
+import { ScrapeDialog } from '../Scrape'
+import { ratingScale, ratingSourceLabel } from '../format'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
 import { Modal } from '../Modal'
@@ -94,6 +96,7 @@ export function WorkPage() {
   const files = detail.data?.files ?? []
   const [fileModal, setFileModal] = useState<{ kind: 'rename' | 'move' | 'delete'; file: WorkFile } | null>(null)
   const [editing, setEditing] = useState(false)
+  const [scrapeOpen, setScrapeOpen] = useState(false)
   const [playerFileId, setPlayerFileId] = useState<number>(() => Number(new URLSearchParams(window.location.search).get('file') || 0))
   const [playing, setPlaying] = useState<boolean>(() => new URLSearchParams(window.location.search).get('play') === '1')
   const qc = useQueryClient()
@@ -154,7 +157,13 @@ export function WorkPage() {
         {w.library_name ? (
           <>
             <ChevronRight className="h-3 w-3 text-dim" />
-            <span>{w.library_name}</span>
+            {w.library_id ? (
+              <Link to="/library/$libraryId" params={{ libraryId: String(w.library_id) }} className="hover:text-fg">
+                {w.library_name}
+              </Link>
+            ) : (
+              <span>{w.library_name}</span>
+            )}
           </>
         ) : null}
         {w.category_path && w.library_id ? (
@@ -240,7 +249,13 @@ export function WorkPage() {
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               {w.release_date ? <span>{w.release_date}</span> : w.year ? <span>{w.year}</span> : null}
               {w.critic_rating ? (
-                <span className="flex items-center gap-1 text-amber-400"><Star className="h-3.5 w-3.5 fill-current" /> {w.critic_rating.toFixed(1)}</span>
+                <span
+                  className="flex cursor-help items-center gap-1 text-amber-400"
+                  title={`${ratingSourceLabel(w.critic_rating_source)} · 当前 ${w.critic_rating.toFixed(1)} / ${ratingScale(w.critic_rating_source)}`}
+                >
+                  <Star className="h-3.5 w-3.5 fill-current" /> {w.critic_rating.toFixed(1)}
+                  {ratingScale(w.critic_rating_source) === 5 ? <span className="text-[11px] text-muted">/5 · JavDB</span> : null}
+                </span>
               ) : null}
               {w.duration_sec ? <span>{fmtDuration(w.duration_sec)}</span> : null}
               {w.maker ? <span>{w.maker}</span> : null}
@@ -407,6 +422,13 @@ export function WorkPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setScrapeOpen(true)}
+                className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-fg hover:border-accent/70"
+              >
+                刮削
+              </button>
+              <button
+                type="button"
                 onClick={() => setFileModal({ kind: 'delete', file: f })}
                 className="rounded-full border border-red-500/30 px-3 py-1.5 text-xs text-red-400 hover:border-red-400/60"
               >
@@ -417,7 +439,16 @@ export function WorkPage() {
         ))}
       </div>
 
-      <ScrapeBox workId={w.id} kind={w.kind} title={w.title} records={w.scrape_records ?? []} />
+      {scrapeOpen ? (
+        <ScrapeDialog
+          workId={w.id}
+          kind={w.kind}
+          title={w.title}
+          records={w.scrape_records ?? []}
+          onClose={() => setScrapeOpen(false)}
+          onDone={() => qc.invalidateQueries({ queryKey: ['work', workId] })}
+        />
+      ) : null}
 
       {fileModal?.kind === 'rename' ? (
         <RenameFileDialog
@@ -540,372 +571,6 @@ function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () => void }
         {msg ? <span className="text-xs text-red-400">{msg}</span> : null}
       </div>
     </div>
-  )
-}
-
-const FIELD_LABELS: Record<string, string> = {
-  title: '标题',
-  original_title: '原名',
-  release_date: '发行日期',
-  end_date: '结束日期',
-  duration_sec: '时长',
-  synopsis: '简介',
-  critic_rating: '评分',
-  tagline: '宣传语',
-  official_rating: '分级',
-  homepage_url: '官网',
-  status: '状态',
-  maker: '制作商',
-  label: '厂牌',
-  director: '导演',
-  series_name: '系列',
-  genres: '类型',
-  production_companies: '制作公司',
-  production_countries: '产地',
-  actors: '演员',
-  tags: '标签',
-  cover: '封面',
-  imdb_id: 'IMDb',
-  tmdb_id: 'TMDB',
-  external_ids: '外部 ID',
-}
-
-function fmtPreviewValue(v: unknown): string {
-  if (v === null || v === undefined || v === '') return '（空）'
-  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join('、') : '（空）'
-  if (typeof v === 'object') return JSON.stringify(v)
-  return String(v)
-}
-
-function ScrapeBox({
-  workId,
-  kind,
-  title,
-  records,
-}: {
-  workId: number
-  kind: string
-  title: string
-  records: { source: string; status: string; scraped_at: string }[]
-}) {
-  const [url, setUrl] = useState('')
-  const [source, setSource] = useState('')
-  const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState('')
-  const [preview, setPreview] = useState<ScrapePreview | null>(null)
-  const [checked, setChecked] = useState<Record<string, boolean>>({})
-  const [manualOpen, setManualOpen] = useState(false)
-  const isFilm = kind === 'movie' || kind === 'series'
-  const sources = useQuery({
-    queryKey: ['scrape-sources'],
-    queryFn: () => api<{ items: ScrapeSource[] }>('/api/scrape/sources'),
-  })
-  const run = async (useUrl: boolean) => {
-    setMsg('刮削中…')
-    setBusy('apply')
-    try {
-      const res = await api<{ status: string; fields?: string[] }>(`/api/works/${workId}/scrape`, {
-        method: 'POST',
-        body: JSON.stringify(useUrl && url ? { url } : {}),
-      })
-      setMsg(`完成：${res.status}`)
-      setTimeout(() => window.location.reload(), 400)
-    } catch (e) {
-      setMsg('失败：' + (e as Error).message)
-    } finally {
-      setBusy('')
-    }
-  }
-  const doPreview = async () => {
-    setMsg('预览中…')
-    setBusy('preview')
-    try {
-      const p = await api<ScrapePreview>(`/api/works/${workId}/scrape/preview`, {
-        method: 'POST',
-        body: JSON.stringify({ source: source || undefined, url: url.trim() || undefined }),
-      })
-      setPreview(p)
-      const init: Record<string, boolean> = {}
-      for (const f of p.fields) if (f.changed) init[f.key] = true
-      setChecked(init)
-      setMsg(p.status === 'ok' ? `预览完成：${p.fields.length} 个字段` : p.message || `预览状态：${p.status}`)
-    } catch (e) {
-      setMsg('预览失败：' + (e as Error).message)
-    } finally {
-      setBusy('')
-    }
-  }
-  const applyPreview = async () => {
-    if (!preview?.token) return
-    const fields = preview.fields.filter((f) => checked[f.key]).map((f) => f.key)
-    if (!fields.length) {
-      setMsg('至少勾选一个字段')
-      return
-    }
-    setBusy('apply')
-    setMsg('应用中…')
-    try {
-      const res = await api<{ status: string; fields?: string[] }>(`/api/works/${workId}/scrape/apply`, {
-        method: 'POST',
-        body: JSON.stringify({ token: preview.token, fields }),
-      })
-      setMsg(`已应用 ${res.fields?.length ?? fields.length} 个字段`)
-      setTimeout(() => window.location.reload(), 400)
-    } catch (e) {
-      setMsg('应用失败：' + (e as Error).message)
-    } finally {
-      setBusy('')
-    }
-  }
-  const toggle = (key: string) => setChecked((c) => ({ ...c, [key]: !c[key] }))
-
-  return (
-    <div className="mt-6 rounded-lg border border-white/5 bg-surface p-3 text-xs">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-muted">刮削记录</span>
-        {records.map((r) => (
-          <span key={r.source} className="rounded bg-surface2 px-2 py-0.5 text-muted">
-            {r.source}: {r.status}
-          </span>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {isFilm ? (
-          <button
-            onClick={() => setManualOpen(true)}
-            disabled={busy !== ''}
-            className="rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
-          >
-            按名称手动刮削…
-          </button>
-        ) : null}
-        <select
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          className="h-8 rounded border border-white/10 bg-bg px-2 text-sm"
-          title="指定来源（留空按类型路由）"
-        >
-          <option value="">自动路由</option>
-          {(sources.data?.items ?? []).map((s) => (
-            <option key={s.name} value={s.name}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="JavDB / JavBus 作品页 URL（可选）"
-          className="h-8 min-w-0 flex-1 rounded border border-white/10 bg-bg px-2 text-sm"
-        />
-        <button onClick={doPreview} disabled={busy !== ''} className="rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40">
-          {busy === 'preview' ? '预览中…' : '预览字段'}
-        </button>
-        <button onClick={() => run(true)} disabled={!url || busy !== ''} className="rounded-full border border-white/15 px-3 py-1.5 disabled:opacity-40">
-          链接刮削
-        </button>
-        <button onClick={() => run(false)} disabled={busy !== ''} className="rounded-full border border-white/15 px-3 py-1.5 disabled:opacity-40">
-          重新刮削
-        </button>
-        {msg ? <span className="text-muted">{msg}</span> : null}
-      </div>
-
-      {preview ? (
-        <div className="mt-3 rounded border border-white/10 bg-bg/60 p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="font-medium">手动刮削预览</span>
-            {preview.sources.map((s) => (
-              <span key={s.source} className="rounded bg-surface2 px-2 py-0.5 text-muted" title={s.error || ''}>
-                {s.source}: {s.status}
-              </span>
-            ))}
-            {preview.token ? (
-              <>
-                <button
-                  onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, f.changed])))}
-                  className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
-                >
-                  只勾变更
-                </button>
-                <button
-                  onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, true])))}
-                  className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
-                >
-                  全选
-                </button>
-                <button
-                  onClick={applyPreview}
-                  disabled={busy !== ''}
-                  className="ml-auto rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
-                >
-                  {busy === 'apply' ? '应用中…' : `应用勾选（${preview.fields.filter((f) => checked[f.key]).length}）`}
-                </button>
-              </>
-            ) : null}
-          </div>
-          {preview.fields.length === 0 ? (
-            <div className="text-muted">{preview.message || '没有可预览的字段'}</div>
-          ) : (
-            <div className="max-h-80 space-y-1 overflow-auto">
-              {preview.fields.map((f) => (
-                <label key={f.key} className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-surface/60">
-                  <input
-                    type="checkbox"
-                    checked={!!checked[f.key]}
-                    onChange={() => toggle(f.key)}
-                    className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-accent)]"
-                  />
-                  <span className="w-16 shrink-0 text-muted">{FIELD_LABELS[f.key] || f.key}</span>
-                  <span className="min-w-0 flex-1 truncate text-dim line-through decoration-white/20" title={fmtPreviewValue(f.current)}>
-                    {fmtPreviewValue(f.current)}
-                  </span>
-                  <span className="shrink-0">→</span>
-                  <span className={`min-w-0 flex-1 truncate ${f.changed ? 'text-fg' : 'text-muted'}`} title={fmtPreviewValue(f.proposed)}>
-                    {fmtPreviewValue(f.proposed)}
-                  </span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : null}
-      {manualOpen ? (
-        <ManualScrapeDialog
-          workId={workId}
-          kind={kind}
-          initialQuery={title}
-          onClose={() => setManualOpen(false)}
-          onDone={() => window.location.reload()}
-        />
-      ) : null}
-    </div>
-  )
-}
-
-function ManualScrapeDialog({
-  workId,
-  kind,
-  initialQuery,
-  onClose,
-  onDone,
-}: {
-  workId: number
-  kind: string
-  initialQuery: string
-  onClose: () => void
-  onDone: () => void
-}) {
-  const [query, setQuery] = useState(initialQuery.trim())
-  const [items, setItems] = useState<ScrapeCandidate[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [picking, setPicking] = useState('')
-  const [msg, setMsg] = useState('')
-  const search = async () => {
-    const q = query.trim()
-    if (!q) {
-      setMsg('请输入片名或剧名')
-      return
-    }
-    setBusy(true)
-    setMsg('搜索中…')
-    setItems(null)
-    try {
-      const res = await api<{ items: ScrapeCandidate[]; sources: { source: string; status: string; error?: string }[] }>(
-        `/api/works/${workId}/scrape/search`,
-        { method: 'POST', body: JSON.stringify({ query: q }) },
-      )
-      const list = res.items ?? []
-      setItems(list)
-      if (list.length > 0) {
-        setMsg(`找到 ${list.length} 个候选，点击选择`)
-      } else {
-        const failed = (res.sources ?? []).filter((s) => s.status !== 'ok')
-        setMsg(
-          failed.length > 0
-            ? `没有结果（${failed.map((s) => `${s.source}: ${s.status}${s.error ? ` · ${s.error}` : ''}`).join('；')}）`
-            : '没有找到匹配的结果',
-        )
-      }
-    } catch (e) {
-      setMsg('搜索失败：' + (e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const pick = async (c: ScrapeCandidate) => {
-    const key = c.source + ':' + c.id
-    setPicking(key)
-    setMsg('刮削中…')
-    try {
-      await api(`/api/works/${workId}/scrape/candidate`, {
-        method: 'POST',
-        body: JSON.stringify({ source: c.source, id: c.id }),
-      })
-      onDone()
-    } catch (e) {
-      setMsg('刮削失败：' + (e as Error).message)
-      setPicking('')
-    }
-  }
-  return (
-    <Modal
-      open
-      title={kind === 'series' ? '手动刮削剧集' : '手动刮削电影'}
-      subtitle="输入剧名 / 片名搜索，选一个匹配的条目"
-      onClose={onClose}
-      widthClass="max-w-xl"
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          search()
-        }}
-        className="flex items-center gap-2"
-      >
-        <input
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="片名 / 剧名"
-          className="h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-bg px-3 text-sm outline-none focus:border-white/30"
-        />
-        <button type="submit" disabled={busy} className="h-10 shrink-0 rounded-full bg-accent px-5 text-sm font-medium text-white disabled:opacity-40">
-          {busy ? '搜索中…' : '搜索'}
-        </button>
-      </form>
-      {msg ? <div className="mt-2 text-xs text-muted">{msg}</div> : null}
-      {items && items.length > 0 ? (
-        <div className="mt-3 space-y-1.5">
-          {items.map((c) => {
-            const key = c.source + ':' + c.id
-            return (
-              <button
-                key={key}
-                type="button"
-                disabled={picking !== ''}
-                onClick={() => pick(c)}
-                className="flex w-full items-start gap-3 rounded-lg border border-white/[0.06] bg-bg/60 p-2 text-left transition-colors hover:border-white/20 hover:bg-surface2 disabled:opacity-50"
-              >
-                {c.poster_url ? (
-                  <img src={c.poster_url} alt="" loading="lazy" className="h-[68px] w-12 shrink-0 rounded object-cover" />
-                ) : (
-                  <div className="h-[68px] w-12 shrink-0 rounded bg-surface2" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{c.title}</span>
-                    {c.year ? <span className="shrink-0 text-xs text-muted">{c.year}</span> : null}
-                    <span className="ml-auto shrink-0 rounded bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">{c.source}</span>
-                  </div>
-                  {c.overview ? <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted">{c.overview}</div> : null}
-                </div>
-                {picking === key ? <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin" /> : null}
-              </button>
-            )
-          })}
-        </div>
-      ) : null}
-    </Modal>
   )
 }
 
@@ -1061,7 +726,7 @@ function MoveFileDialog({
   const isLocal = target?.source === 'local'
   const [cidStack, setCidStack] = useState<{ cid: string; name: string }[]>([])
   const [path, setPath] = useState('')
-  const [newName, setNewName] = useState('')
+  const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
@@ -1073,7 +738,7 @@ function MoveFileDialog({
       setCidStack([])
     }
     setPath('')
-    setNewName('')
+    setFilter('')
     setErr('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetId, target?.root_cid, target?.source])
@@ -1097,15 +762,18 @@ function MoveFileDialog({
         `/api/fs/browse?library_id=${targetId}&path=${encodeURIComponent(path)}`,
       ),
   })
-  const dirs: { key: string; name: string }[] = is115
+  const allDirs: { key: string; name: string }[] = is115
     ? (browse115.data?.dirs ?? []).map((d) => ({ key: d.id, name: d.name }))
     : (browseFs.data?.dirs ?? []).map((name) => ({ key: name, name }))
+  const filterText = filter.trim().toLowerCase()
+  const dirs = filterText ? allDirs.filter((d) => d.name.toLowerCase().includes(filterText)) : allDirs
   const browseLoading = is115 ? browse115.isLoading || browse115.isFetching : browseFs.isLoading || browseFs.isFetching
   const browseErr = (is115 ? browse115.error : browseFs.error) as Error | null
   const pathParts = path.split('/').filter(Boolean)
   const crumbs = is115 ? cidStack : target ? [{ cid: '', name: target.name }, ...pathParts.map((p, i) => ({ cid: pathParts.slice(0, i + 1).join('/'), name: p }))] : []
 
   const enterDir = (name: string, key: string) => {
+    setFilter('')
     if (is115) setCidStack((st) => [...st, { cid: key, name }])
     else setPath((p) => (p ? `${p}/${name}` : name))
   }
@@ -1115,7 +783,7 @@ function MoveFileDialog({
     else setPath((crumbs[index]?.cid ?? ''))
   }
   const createFolder = async () => {
-    const name = newName.trim()
+    const name = filter.trim()
     if (!name || !target) return
     setErr('')
     try {
@@ -1127,7 +795,7 @@ function MoveFileDialog({
             : { library_id: targetId, parent_path: path, name },
         ),
       })
-      setNewName('')
+      setFilter('')
       if (is115) void browse115.refetch()
       else void browseFs.refetch()
     } catch (e) {
@@ -1210,7 +878,9 @@ function MoveFileDialog({
               ) : browseErr ? (
                 <div className="px-2 py-3 text-xs text-red-300">{browseErr.message}</div>
               ) : dirs.length === 0 ? (
-                <div className="px-2 py-4 text-center text-xs text-dim">当前文件夹内没有子文件夹</div>
+                <div className="px-2 py-4 text-center text-xs text-dim">
+                  {filterText ? `没有匹配「${filter.trim()}」的文件夹，可点右侧新建` : '当前文件夹内没有子文件夹'}
+                </div>
               ) : (
                 dirs.map((d) => (
                   <button
@@ -1226,22 +896,28 @@ function MoveFileDialog({
               )}
             </div>
             <div className="mt-2 flex items-center gap-2">
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="新建子文件夹…"
-                className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-surface px-2.5 text-xs outline-none focus:border-white/25"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    void createFolder()
-                  }
-                }}
-              />
+              <div className="relative min-w-0 flex-1">
+                <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="搜索文件夹，或输入名称新建…"
+                  className="h-8 w-full rounded-lg border border-white/10 bg-surface pl-8 pr-2.5 text-xs outline-none focus:border-white/25"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const exact = allDirs.find((d) => d.name.toLowerCase() === filter.trim().toLowerCase())
+                      if (exact) enterDir(exact.name, exact.key)
+                      else void createFolder()
+                    }
+                  }}
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => void createFolder()}
-                disabled={!newName.trim()}
+                disabled={!filter.trim()}
+                title={filter.trim() ? `新建文件夹「${filter.trim()}」` : '先输入文件夹名'}
                 className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-white/15 px-3 text-xs text-muted hover:text-fg disabled:opacity-40"
               >
                 <FolderPlus className="h-3.5 w-3.5" /> 新建
@@ -1300,13 +976,31 @@ function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () => void
         className={`h-8 rounded-full border px-3 transition-colors ${watched ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-white/10 hover:text-fg'}`}>
         {watched ? '✓ 已看' : '标记已看'}
       </button>
-      <label className="flex items-center gap-1.5">我的评分
-        <select value={String(work.user_rating ?? 0)} disabled={busy}
-          onChange={(e) => patch({ user_rating: Number(e.target.value) })}
-          className="h-8 rounded-full border border-white/10 bg-surface px-2 text-xs text-fg outline-none focus:border-white/25">
-          {Array.from({ length: 11 }, (_, i) => i).map((v) => <option key={v} value={v}>{v === 0 ? '未评' : v}</option>)}
-        </select>
-      </label>
+      <span className="flex items-center gap-1.5" title="点击星星评分，再点同一颗星取消">
+        <span>我的评分</span>
+        <span className="flex items-center gap-0.5" role="radiogroup" aria-label="我的评分">
+          {[1, 2, 3, 4, 5].map((n) => {
+            const rating = work.user_rating ?? 0
+            const on = n <= rating
+            return (
+              <button
+                key={n}
+                type="button"
+                disabled={busy}
+                role="radio"
+                aria-checked={rating === n}
+                aria-label={`${n} 星`}
+                title={rating === n ? '再点一次取消评分' : `${n} 星`}
+                onClick={() => patch({ user_rating: rating === n ? 0 : n })}
+                className="p-0.5 transition-transform hover:scale-110 disabled:opacity-50"
+              >
+                <Star className={`h-4 w-4 ${on ? 'fill-amber-400 text-amber-400' : 'text-dim'}`} />
+              </button>
+            )
+          })}
+        </span>
+        {work.user_rating ? <span className="text-[11px] text-dim">{work.user_rating} 星</span> : null}
+      </span>
       {work.library_kind !== 'mixed' ? <ClimaxButton work={work} onChanged={onChanged} /> : null}
       {msg ? <span className="text-red-400">{msg}</span> : null}
     </div>

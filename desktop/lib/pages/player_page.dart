@@ -388,6 +388,21 @@ class _PlayerPanelState extends State<PlayerPanel> {
     if (ordinal == _audioOrdinal) return;
     setState(() => _audioOrdinal = ordinal);
     _saveTrackPrefs();
+    // 原生码流下用 mpv 自己的音轨切换（mpv 的 aid 从 1 起，服务端 ordinal 从 0 起）。
+    final native = _nativeTracks?.audio ?? const <AudioTrack>[];
+    AudioTrack? match;
+    for (final t in native) {
+      if (t.id == 'no' || t.id == 'auto') continue;
+      if (t.id == '${ordinal + 1}' || t.id == '$ordinal') {
+        match = t;
+        break;
+      }
+    }
+    if (match != null) {
+      await _player.setAudioTrack(match);
+      return;
+    }
+    // 找不到对应原生轨时退回重新取播放方案（服务端转码路径）。
     final pos = _player.state.position;
     _resumeResolved = true;
     await _loadPlan(resumeAt: pos, preserveResume: true);
@@ -418,11 +433,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
       _status = '正在向服务器获取播放方案…';
     });
     try {
-      final plan = await widget.api.plan(
-        widget.fileId,
-        decode: 'hevc,hevc10,h264,vp9,av1',
-        audio: _audioOrdinal > 0 ? _audioOrdinal : null,
-      );
+      // 桌面客户端自带 mpv：直接要原始码流（native=1），不做服务端转码/降质，
+      // 音轨切换也交给 mpv 原生轨道，不再走服务端 HLS 转码。
+      final plan = await widget.api.plan(widget.fileId, native: true);
       if (_disposed) return;
       if (plan.processing) {
         setState(() => _status = '正在转封装，稍候…');

@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { ArrowLeft, ChevronRight, Clapperboard, FolderOpen, Play, Star, Tv } from 'lucide-react'
 import { api, fmtDuration, type CategoryResponse, type SeriesCard, type SeriesDetail, type WorkCard } from '../api'
+import { ManualScrapeDialog } from '../Scrape'
+import { ratingScale, ratingSourceLabel } from '../format'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
 
@@ -101,7 +103,7 @@ export function CategoryPage() {
     <div>
       <BackRow
         links={[
-          { label: lib?.name || '媒体库', href: '/' },
+          { label: lib?.name || '媒体库', href: libraryId > 0 ? `/library/${libraryId}` : '/' },
           ...(cat ? [{ label: cat.label, href: `/category/${libraryId}/${encodeURIComponent(categoryPath)}` }] : []),
         ]}
       />
@@ -122,7 +124,7 @@ export function CategoryPage() {
         </div>
         {libraryId > 0 ? (
           <a
-            href={`/folders?library=${libraryId}&path=${encodeURIComponent(categoryPath)}`}
+            href={`/folders?library=${libraryId}&path=${encodeURIComponent(categoryPath)}&mode=folders`}
             className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
           >
             <FolderOpen className="h-3.5 w-3.5" /> 目录结构
@@ -171,8 +173,7 @@ export function SeriesPage() {
   const params = useParams({ strict: false }) as { seriesId?: string }
   const seriesId = Number(params.seriesId || 0)
   const qc = useQueryClient()
-  const [scrapeMsg, setScrapeMsg] = useState('')
-  const [scraping, setScraping] = useState(false)
+  const [scrapeOpen, setScrapeOpen] = useState(false)
   const [seasonIdx, setSeasonIdx] = useState(0)
   const q = useQuery({
     queryKey: ['series', seriesId],
@@ -180,23 +181,6 @@ export function SeriesPage() {
     queryFn: () => api<SeriesDetail>(`/api/series/${seriesId}`),
   })
   const s = q.data
-  const scrape = async () => {
-    if (!s) return
-    setScraping(true)
-    setScrapeMsg('刮削中…')
-    try {
-      const res = await api<{ status: string; fields?: string[] }>(`/api/works/${s.id}/scrape`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      })
-      setScrapeMsg(`完成：${res.status}`)
-      await qc.invalidateQueries({ queryKey: ['series', seriesId] })
-    } catch (e) {
-      setScrapeMsg('失败：' + (e as Error).message)
-    } finally {
-      setScraping(false)
-    }
-  }
   if (q.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (q.error || !s) return <div className="py-8 text-sm text-red-400">加载失败：{String(q.error)}</div>
   const heroImg = s.backdrop || s.poster
@@ -207,7 +191,7 @@ export function SeriesPage() {
     <div>
       <BackRow
         links={[
-          { label: s.library_name || '媒体库', href: '/' },
+          { label: s.library_name || '媒体库', href: s.library_id ? `/library/${s.library_id}` : '/' },
           ...(s.category_path && s.library_id
             ? [{ label: s.category_label || s.category_path, href: `/category/${s.library_id}/${encodeURIComponent(s.category_path)}` }]
             : []),
@@ -244,7 +228,10 @@ export function SeriesPage() {
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               {s.release_date ? <span>{s.release_date}</span> : s.year ? <span>{s.year}</span> : null}
               {s.critic_rating ? (
-                <span className="flex items-center gap-1 text-amber-400">
+                <span
+                  className="flex cursor-help items-center gap-1 text-amber-400"
+                  title={`${ratingSourceLabel(s.critic_rating_source)} · 当前 ${s.critic_rating.toFixed(1)} / ${ratingScale(s.critic_rating_source)}`}
+                >
                   <Star className="h-3.5 w-3.5 fill-current" /> {s.critic_rating.toFixed(1)}
                 </span>
               ) : null}
@@ -262,13 +249,11 @@ export function SeriesPage() {
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={scrape}
-                disabled={scraping}
-                className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10 disabled:opacity-50"
+                onClick={() => setScrapeOpen(true)}
+                className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10"
               >
-                {scraping ? '刮削中…' : '刮削剧集信息'}
+                刮削
               </button>
-              {scrapeMsg ? <span className="text-xs text-muted">{scrapeMsg}</span> : null}
             </div>
           </div>
         </div>
@@ -360,6 +345,19 @@ export function SeriesPage() {
           </div>
         </>
       )}
+      {scrapeOpen ? (
+        <ManualScrapeDialog
+          workId={s.id}
+          kind="series"
+          initialQuery={s.title}
+          onClose={() => setScrapeOpen(false)}
+          onDone={() => {
+            void qc.invalidateQueries({ queryKey: ['series', seriesId] })
+            void qc.invalidateQueries({ queryKey: ['category'] })
+            void qc.invalidateQueries({ queryKey: ['works'] })
+          }}
+        />
+      ) : null}
     </div>
   )
 }

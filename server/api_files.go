@@ -11,8 +11,11 @@ import (
 	"strconv"
 	"strings"
 
+	"sort"
+
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/naming"
 )
 
 func writeFileOpError(w http.ResponseWriter, err error) {
@@ -364,6 +367,7 @@ func (s *server) handle115Browse(w http.ResponseWriter, r *http.Request) {
 		writeFileOpError(w, err)
 		return
 	}
+	sort.SliceStable(entries, func(i, j int) bool { return naming.CompareFolderNames(entries[i].Name, entries[j].Name) < 0 })
 	dirs := []map[string]any{}
 	for _, e := range entries {
 		if e.IsDir {
@@ -411,6 +415,7 @@ func (s *server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 			dirs = append(dirs, e.Name())
 		}
 	}
+	sort.SliceStable(dirs, func(i, j int) bool { return naming.CompareFolderNames(dirs[i], dirs[j]) < 0 })
 	writeJSON(w, http.StatusOK, map[string]any{"path": filepath.ToSlash(rel), "dirs": dirs})
 }
 

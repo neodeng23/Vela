@@ -146,6 +146,51 @@ func (q *Queries) GetPersonByID(ctx context.Context, id int64) (Person, error) {
 	return i, err
 }
 
+const getPersonByIdentity = `-- name: GetPersonByIdentity :one
+SELECT p.id, p.name, p.normalized_name, p.kind, p.category, p.tmdb_id, p.gender, p.birthday, p.height_cm, p.bust_cm, p.waist_cm, p.hips_cm, p.cup, p.birthplace, p.blood_type, p.kana, p.romaji, p.debut_year, p.image_id, p.image_override_id, p.display_name_override, p.merged_into, p.field_owners, p.updated_at, p.created_at FROM person p
+WHERE p.merged_into IS NULL AND (
+  p.normalized_name = ?1
+  OR p.id IN (SELECT pa.person_id FROM person_alias pa WHERE pa.normalized_alias = ?1)
+  OR p.id IN (SELECT m.merged_into FROM person m WHERE m.normalized_name = ?1 AND m.merged_into IS NOT NULL)
+  OR p.id IN (SELECT m.merged_into FROM person m JOIN person_alias pa ON pa.person_id = m.id WHERE pa.normalized_alias = ?1 AND m.merged_into IS NOT NULL)
+)
+ORDER BY CASE WHEN p.normalized_name = ?1 THEN 0 ELSE 1 END, p.id
+LIMIT 1
+`
+
+func (q *Queries) GetPersonByIdentity(ctx context.Context, normalizedName string) (Person, error) {
+	row := q.db.QueryRowContext(ctx, getPersonByIdentity, normalizedName)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.Kind,
+		&i.Category,
+		&i.TmdbID,
+		&i.Gender,
+		&i.Birthday,
+		&i.HeightCm,
+		&i.BustCm,
+		&i.WaistCm,
+		&i.HipsCm,
+		&i.Cup,
+		&i.Birthplace,
+		&i.BloodType,
+		&i.Kana,
+		&i.Romaji,
+		&i.DebutYear,
+		&i.ImageID,
+		&i.ImageOverrideID,
+		&i.DisplayNameOverride,
+		&i.MergedInto,
+		&i.FieldOwners,
+		&i.UpdatedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPersonRaw = `-- name: GetPersonRaw :one
 SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ?
 `

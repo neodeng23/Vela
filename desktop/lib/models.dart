@@ -77,6 +77,7 @@ class WorkCard {
     required this.year,
     required this.javNumber,
     required this.rating,
+    this.ratingSource = '',
     required this.durationSec,
     required this.coverShape,
     required this.posterId,
@@ -95,6 +96,7 @@ class WorkCard {
   final int year;
   final String javNumber;
   final double rating;
+  final String ratingSource;
   final int durationSec;
   final String coverShape;
   final int posterId;
@@ -115,6 +117,7 @@ class WorkCard {
     year: asInt(j['year']),
     javNumber: asStr(j['jav_number']),
     rating: asDouble(j['rating']),
+    ratingSource: asStr(j['rating_source']),
     durationSec: asInt(j['duration_sec']),
     coverShape: asStr(j['cover_shape']),
     posterId: asInt(j['poster_id']),
@@ -342,6 +345,10 @@ class WorkDetail {
     this.libraryName = '',
     this.libraryKind = '',
     this.climaxCount = 0,
+    this.ratingSource = '',
+    this.isFavorite = 0,
+    this.isWatched = 0,
+    this.userRating = 0,
     this.scrapeRecords = const [],
   });
 
@@ -354,6 +361,7 @@ class WorkDetail {
   final int durationSec;
   final String synopsis;
   final double rating;
+  final String ratingSource;
   final String javNumber;
   final String maker;
   final String label;
@@ -378,6 +386,9 @@ class WorkDetail {
   final String libraryName;
   final String libraryKind;
   final int climaxCount;
+  final int isFavorite;
+  final int isWatched;
+  final int userRating;
   final List<ScrapeRecordRef> scrapeRecords;
 
   int get posterImageId {
@@ -406,6 +417,7 @@ class WorkDetail {
       durationSec: asInt(j['duration_sec']),
       synopsis: asStr(j['synopsis']),
       rating: asDouble(j['critic_rating']),
+      ratingSource: asStr(j['critic_rating_source']),
       javNumber: asStr(j['jav_number']),
       maker: asStr(j['maker']),
       label: asStr(j['label']),
@@ -432,6 +444,9 @@ class WorkDetail {
       libraryName: asStr(j['library_name']),
       libraryKind: asStr(j['library_kind']),
       climaxCount: asInt(j['climax_count']),
+      isFavorite: asInt(j['is_favorite']),
+      isWatched: asInt(j['is_watched']),
+      userRating: asInt(j['user_rating']),
       scrapeRecords: asMapList(
         j['scrape_records'],
       ).map(ScrapeRecordRef.fromJson).toList(),
@@ -547,6 +562,7 @@ class SeriesCard {
     required this.title,
     required this.year,
     required this.rating,
+    this.ratingSource = '',
     required this.posterId,
     required this.poster,
     required this.episodeCount,
@@ -557,6 +573,7 @@ class SeriesCard {
   final String title;
   final int year;
   final double rating;
+  final String ratingSource;
   final int posterId;
   final String poster;
   final int episodeCount;
@@ -567,6 +584,7 @@ class SeriesCard {
     title: asStr(j['title']),
     year: asInt(j['year']),
     rating: asDouble(j['rating']),
+    ratingSource: asStr(j['rating_source']),
     posterId: asInt(j['poster_id']),
     poster: asStr(j['poster']),
     episodeCount: asInt(j['episode_count']),
@@ -641,6 +659,7 @@ class SeriesDetail {
     required this.endDate,
     required this.synopsis,
     required this.rating,
+    this.ratingSource = '',
     required this.genres,
     required this.countries,
     required this.tmdbId,
@@ -663,6 +682,7 @@ class SeriesDetail {
   final String endDate;
   final String synopsis;
   final double rating;
+  final String ratingSource;
   final List<String> genres;
   final List<String> countries;
   final String tmdbId;
@@ -691,6 +711,7 @@ class SeriesDetail {
       endDate: asStr(j['end_date']),
       synopsis: asStr(j['synopsis']),
       rating: asDouble(j['critic_rating']),
+      ratingSource: asStr(j['critic_rating_source']),
       genres: strings(j['genres']),
       countries: strings(j['production_countries']),
       tmdbId: asStr(j['tmdb_id']),
@@ -874,6 +895,7 @@ class Person {
     this.kana = '',
     this.romaji = '',
     this.bloodType = '',
+    this.aliases = const [],
   });
 
   final int id;
@@ -893,6 +915,7 @@ class Person {
   final String kana;
   final String romaji;
   final String bloodType;
+  final List<String> aliases;
 
   /// Profile facts line (web Entity page parity): 生日 · 身高 · 三围 · 罩杯 · 出生地 · 出道年.
   List<String> get profileFacts => [
@@ -925,6 +948,9 @@ class Person {
     kana: asStr(j['kana']),
     romaji: asStr(j['romaji']),
     bloodType: asStr(j['blood_type']),
+    aliases: (j['aliases'] is List)
+        ? (j['aliases'] as List).map((e) => '$e').toList()
+        : const [],
   );
 }
 
@@ -1095,3 +1121,23 @@ class TracksInfo {
     ).map(SubtitleTrackInfo.fromJson).toList(),
   );
 }
+
+/// Human-readable source of a work's critic_rating (field_owners) — web parity.
+String ratingSourceLabel(String source) {
+  if (source.isEmpty) return '评分来源未知';
+  if (source == 'user') return '手动设置的评分';
+  if (source == 'scrape:tmdb') return 'TMDB 用户评分（10 分制）';
+  if (source == 'scrape:javdb') return 'JavDB 用户评分（5 分制）';
+  if (source == 'scrape:dmm') return 'DMM 评分';
+  if (source == 'scrape:r18dev') return 'r18.dev 评分';
+  if (source.startsWith('import:')) {
+    return '导入自 ${source.substring('import:'.length)}';
+  }
+  if (source.startsWith('scrape:')) {
+    return '刮削自 ${source.substring('scrape:'.length)}';
+  }
+  return source;
+}
+
+/// JavDB scores are 5-point; TMDB is 10-point.
+int ratingScale(String source) => source == 'scrape:javdb' ? 5 : 10;

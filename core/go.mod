@@ -3,6 +3,7 @@ module github.com/neodeng23/Vela/core
 go 1.26.5
 
 require (
+	github.com/mozillazg/go-pinyin v0.21.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )

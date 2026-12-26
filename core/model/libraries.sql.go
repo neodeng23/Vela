@@ -86,7 +86,7 @@ func (q *Queries) GetLibraryByName(ctx context.Context, name string) (Library, e
 }
 
 const listLibraries = `-- name: ListLibraries :many
-SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at FROM library ORDER BY id
+SELECT id, name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at FROM library ORDER BY CASE WHEN kind = 'mixed' THEN 0 ELSE 1 END, id
 `
 
 func (q *Queries) ListLibraries(ctx context.Context) ([]Library, error) {

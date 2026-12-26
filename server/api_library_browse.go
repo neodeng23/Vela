@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/neodeng23/Vela/core/naming"
 	"github.com/neodeng23/Vela/core/region"
 )
 
@@ -234,6 +235,7 @@ type seriesCardJSON struct {
 	Title        string  `json:"title"`
 	Year         int64   `json:"year,omitempty"`
 	Rating       float64 `json:"rating,omitempty"`
+	RatingSource string  `json:"rating_source,omitempty"`
 	PosterID     int64   `json:"poster_id,omitempty"`
 	Poster       string  `json:"poster,omitempty"`
 	CoverShape   string  `json:"cover_shape,omitempty"`
@@ -243,7 +245,7 @@ type seriesCardJSON struct {
 
 func (s *server) queryMovieCards(ctx context.Context, libID int64, prefix string) ([]workCardJSON, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.region, w.duration_sec,
+SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.field_owners, w.release_family, w.region, w.duration_sec,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
@@ -263,14 +265,15 @@ ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
 		var it workCardJSON
 		var year, dur, pos, pdur, finished, posterID, posterW, posterH sql.NullInt64
 		var rating sql.NullFloat64
-		var jav, fam, reg sql.NullString
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &reg, &dur,
+		var jav, fam, reg, owners sql.NullString
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &owners, &fam, &reg, &dur,
 			&posterID, &posterW, &posterH, &pos, &pdur, &finished); err != nil {
 			return nil, err
 		}
 		it.Year = year.Int64
 		it.JavNumber = jav.String
 		it.Rating = rating.Float64
+		it.RatingSource = ratingSourceFromOwners(owners.String)
 		it.ReleaseFamily = fam.String
 		it.Region = reg.String
 		it.RegionLabel = region.Label(reg.String)
@@ -291,7 +294,7 @@ ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
 
 func (s *server) querySeriesCards(ctx context.Context, libID int64, prefix string) ([]seriesCardJSON, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT sw.id, sw.title, COALESCE(sw.year, 0), COALESCE(sw.critic_rating, 0),
+SELECT sw.id, sw.title, COALESCE(sw.year, 0), COALESCE(sw.critic_rating, 0), sw.field_owners,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = sw.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        COUNT(DISTINCT ew.id), COUNT(DISTINCT ew.season_id)
 FROM work ew
@@ -307,11 +310,13 @@ ORDER BY COALESCE(NULLIF(sw.sort_title, ''), sw.title) COLLATE NOCASE ASC, sw.id
 	out := []seriesCardJSON{}
 	for rows.Next() {
 		var it seriesCardJSON
-		if err := rows.Scan(&it.ID, &it.Title, &it.Year, &it.Rating, &it.PosterID, &it.EpisodeCount, &it.SeasonCount); err != nil {
+		var owners sql.NullString
+		if err := rows.Scan(&it.ID, &it.Title, &it.Year, &it.Rating, &owners, &it.PosterID, &it.EpisodeCount, &it.SeasonCount); err != nil {
 			return nil, err
 		}
 		it.Type = "series"
 		it.Kind = "series"
+		it.RatingSource = ratingSourceFromOwners(owners.String)
 		it.CoverShape = "portrait"
 		it.Poster = posterURL(it.PosterID)
 		out = append(out, it)
@@ -413,6 +418,7 @@ type seriesDetailJSON struct {
 	EndDate             string             `json:"end_date,omitempty"`
 	Synopsis            string             `json:"synopsis,omitempty"`
 	CriticRating        float64            `json:"critic_rating,omitempty"`
+	CriticRatingSource  string             `json:"critic_rating_source,omitempty"`
 	Genres              json.RawMessage    `json:"genres,omitempty"`
 	ProductionCountries json.RawMessage    `json:"production_countries,omitempty"`
 	TMDBID              string             `json:"tmdb_id,omitempty"`
@@ -449,7 +455,8 @@ func (s *server) handleSeriesDetail(w http.ResponseWriter, r *http.Request) {
 		ID: wk.ID, Kind: wk.Kind, Title: wk.Title, OriginalTitle: wk.OriginalTitle.String,
 		Year: wk.Year.Int64, ReleaseDate: wk.ReleaseDate.String, EndDate: wk.EndDate.String,
 		Synopsis: wk.Synopsis.String, CriticRating: wk.CriticRating.Float64,
-		Genres: rawOrEmpty(wk.Genres.String), ProductionCountries: rawOrEmpty(wk.ProductionCountries.String),
+		CriticRatingSource: ratingSourceFromOwners(wk.FieldOwners),
+		Genres:             rawOrEmpty(wk.Genres.String), ProductionCountries: rawOrEmpty(wk.ProductionCountries.String),
 		TMDBID: wk.TmdbID.String, Seasons: []seriesSeasonJSON{}, ScrapeRecords: []scrapeRecordJSON{},
 	}
 	images, err := s.q.ListWorkImages(ctx, sql.NullInt64{Int64: id, Valid: true})
@@ -679,7 +686,7 @@ ORDER BY mf.relative_path ASC`, libID)
 		}
 		dirList = append(dirList, folderDirJSON{Name: d.name, Path: p, Count: d.count, WorkCount: len(d.works)})
 	}
-	sort.Slice(dirList, func(i, j int) bool { return dirList[i].Name < dirList[j].Name })
+	sort.Slice(dirList, func(i, j int) bool { return naming.CompareFolderNames(dirList[i].Name, dirList[j].Name) < 0 })
 	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
 	if covers, cerr := s.loadFolderCovers(r.Context(), libID); cerr == nil {
 		for i := range dirList {

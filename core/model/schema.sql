@@ -321,7 +321,7 @@ CREATE TABLE IF NOT EXISTS source_cooldown (
 
 CREATE TABLE IF NOT EXISTS job (
   id          INTEGER PRIMARY KEY,
-  type        TEXT NOT NULL CHECK (type IN ('scan', 'scrape', 'thumbnail', 'probe', 'move', 'delete', 'rename', 'mkdir')),
+  type        TEXT NOT NULL CHECK (type IN ('scan', 'scrape', 'organize', 'thumbnail', 'probe', 'move', 'delete', 'rename', 'mkdir')),
   library_id  INTEGER REFERENCES library(id) ON DELETE SET NULL,
   status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'canceled', 'interrupted')),
   progress    REAL NOT NULL DEFAULT 0,

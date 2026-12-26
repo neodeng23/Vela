@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
+	"strconv"
 
 	"github.com/neodeng23/Vela/core/model"
 )
@@ -117,10 +120,23 @@ func (s *server) handleResolveDuplicateMedia(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "keep file has no content hash")
 		return
 	}
-	seen := map[int64]bool{req.KeepFileID: true}
-	results := make([]resolveDuplicateItem, 0, len(req.DeleteFileIDs))
+	results, deleted, failed := s.deleteDuplicateFiles(ctx, req.KeepFileID, req.DeleteFileIDs, func(f model.MediaFile) bool {
+		return f.Sha1.Valid && f.Sha1.String == keep.Sha1.String
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": failed == 0, "keep_file_id": req.KeepFileID,
+		"deleted": deleted, "failed": failed, "results": results,
+	})
+}
+
+// deleteDuplicateFiles deletes the given files after confirming each one is a
+// valid video that belongs to the same duplicate group as keepFileID (the
+// belongs callback encodes the group predicate).
+func (s *server) deleteDuplicateFiles(ctx context.Context, keepFileID int64, deleteIDs []int64, belongs func(model.MediaFile) bool) ([]resolveDuplicateItem, int, int) {
+	seen := map[int64]bool{keepFileID: true}
+	results := make([]resolveDuplicateItem, 0, len(deleteIDs))
 	deleted, failed := 0, 0
-	for _, fid := range req.DeleteFileIDs {
+	for _, fid := range deleteIDs {
 		if fid <= 0 || seen[fid] {
 			results = append(results, resolveDuplicateItem{FileID: fid, Error: "duplicate or invalid file id"})
 			failed++
@@ -138,7 +154,7 @@ func (s *server) handleResolveDuplicateMedia(w http.ResponseWriter, r *http.Requ
 			failed++
 			continue
 		}
-		if !f.Sha1.Valid || f.Sha1.String != keep.Sha1.String {
+		if !belongs(f) {
 			results = append(results, resolveDuplicateItem{FileID: fid, Error: "file is not in the same duplicate group"})
 			failed++
 			continue
@@ -157,8 +173,268 @@ func (s *server) handleResolveDuplicateMedia(w http.ResponseWriter, r *http.Requ
 		results = append(results, resolveDuplicateItem{FileID: fid, OK: true})
 		deleted++
 	}
+	return results, deleted, failed
+}
+
+// workDuplicateGroupJSON is a group of valid video files that all belong to
+// the same scraped film: either several files under one work, or works that
+// resolve to the same identity (jav_number / tmdb_id / imdb_id / scrape id).
+type workDuplicateGroupJSON struct {
+	Key         string              `json:"key"`
+	Reason      string              `json:"reason"`
+	Title       string              `json:"title"`
+	Kind        string              `json:"kind,omitempty"`
+	JavNumber   string              `json:"jav_number,omitempty"`
+	Count       int                 `json:"count"`
+	SizeBytes   int64               `json:"size_bytes"`
+	WastedBytes int64               `json:"wasted_bytes"`
+	Files       []duplicateFileJSON `json:"files"`
+}
+
+type dupFileEntry struct {
+	file duplicateFileJSON
+	work int64
+	keys []string
+}
+
+type dupUnionFind struct {
+	parent []int
+}
+
+func (u *dupUnionFind) find(i int) int {
+	for u.parent[i] != i {
+		u.parent[i] = u.parent[u.parent[i]]
+		i = u.parent[i]
+	}
+	return i
+}
+
+func (u *dupUnionFind) union(a, b int) {
+	ra, rb := u.find(a), u.find(b)
+	if ra == rb {
+		return
+	}
+	if ra < rb {
+		u.parent[rb] = ra
+	} else {
+		u.parent[ra] = rb
+	}
+}
+
+// listWorkDuplicateGroups groups valid video files by scraped work identity.
+// The identity keys are: the work itself, its jav_number, tmdb_id, imdb_id and
+// any ok scrape_record source id. Files sharing any key are one group.
+func (s *server) listWorkDuplicateGroups(ctx context.Context) ([]workDuplicateGroupJSON, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT mf.id, mf.library_id, l.name, l.source, COALESCE(mf.work_id, 0), COALESCE(w.title, ''), COALESCE(w.kind, ''),
+       COALESCE(w.jav_number, ''), COALESCE(w.tmdb_id, ''), COALESCE(w.imdb_id, ''),
+       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
+       mf.file_name, mf.relative_path, mf.size_bytes, COALESCE(mf.duration_sec, 0),
+       COALESCE(mf.width, 0), COALESCE(mf.height, 0), mf.created_at
+FROM media_file mf
+JOIN library l ON l.id = mf.library_id
+LEFT JOIN work w ON w.id = mf.work_id
+WHERE mf.valid = 1 AND mf.file_kind = 'video'
+ORDER BY mf.work_id, mf.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []dupFileEntry
+	for rows.Next() {
+		var e dupFileEntry
+		var f duplicateFileJSON
+		var workID, posterID, dur, w, h int64
+		var jav, tmdb, imdb string
+		if err := rows.Scan(&f.ID, &f.LibraryID, &f.LibraryName, &f.LibrarySource, &workID, &f.WorkTitle, &f.WorkKind,
+			&jav, &tmdb, &imdb, &posterID, &f.FileName, &f.RelativePath, &f.SizeBytes, &dur, &w, &h, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		f.WorkID = workID
+		f.JavNumber = jav
+		f.PosterID = posterID
+		f.DurationSec = dur
+		f.Width = w
+		f.Height = h
+		e.file = f
+		e.work = workID
+		if workID > 0 {
+			e.keys = append(e.keys, "work:"+itoa64(workID))
+		}
+		if j := normJavNumber(jav); j != "" {
+			e.keys = append(e.keys, "jav:"+j)
+		}
+		if tmdb != "" {
+			e.keys = append(e.keys, "tmdb:"+tmdb)
+		}
+		if imdb != "" {
+			e.keys = append(e.keys, "imdb:"+imdb)
+		}
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// scrape_record identities (source + source id) shared across works.
+	srcKeys := map[int64][]string{}
+	if sr, serr := s.db.QueryContext(ctx, `SELECT work_id, source, source_id FROM scrape_record WHERE status = 'ok' AND COALESCE(source_id, '') != ''`); serr == nil {
+		for sr.Next() {
+			var wid int64
+			var source, sid string
+			if sr.Scan(&wid, &source, &sid) == nil && wid > 0 {
+				srcKeys[wid] = append(srcKeys[wid], "src:"+source+":"+sid)
+			}
+		}
+		sr.Close()
+	}
+	for i := range entries {
+		if extra := srcKeys[entries[i].work]; len(extra) > 0 {
+			entries[i].keys = append(entries[i].keys, extra...)
+		}
+	}
+	uf := &dupUnionFind{parent: make([]int, len(entries))}
+	for i := range uf.parent {
+		uf.parent[i] = i
+	}
+	firstByKey := map[string]int{}
+	for i, e := range entries {
+		for _, k := range e.keys {
+			if prev, ok := firstByKey[k]; ok {
+				uf.union(prev, i)
+			} else {
+				firstByKey[k] = i
+			}
+		}
+	}
+	members := map[int][]int{}
+	for i := range entries {
+		r := uf.find(i)
+		members[r] = append(members[r], i)
+	}
+	groups := []workDuplicateGroupJSON{}
+	for root, idxs := range members {
+		if len(idxs) < 2 {
+			continue
+		}
+		g := workDuplicateGroupJSON{Files: make([]duplicateFileJSON, 0, len(idxs))}
+		sameWork := true
+		firstWork := entries[idxs[0]].work
+		var maxSize int64
+		for _, i := range idxs {
+			e := entries[i]
+			g.Files = append(g.Files, e.file)
+			g.SizeBytes += e.file.SizeBytes
+			if e.file.SizeBytes > maxSize {
+				maxSize = e.file.SizeBytes
+			}
+			if e.work != firstWork || e.work == 0 {
+				sameWork = false
+			}
+		}
+		g.Count = len(g.Files)
+		g.WastedBytes = g.SizeBytes - maxSize
+		g.Title = g.Files[0].WorkTitle
+		g.Kind = g.Files[0].WorkKind
+		g.JavNumber = g.Files[0].JavNumber
+		if sameWork {
+			g.Reason = "same_work"
+			g.Key = "work:" + itoa64(firstWork)
+		} else {
+			g.Reason = "same_film"
+			g.Key = entries[idxs[0]].keys[0]
+		}
+		if g.Key == "" {
+			g.Key = "group:" + itoa64(int64(root))
+		}
+		groups = append(groups, g)
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].WastedBytes != groups[j].WastedBytes {
+			return groups[i].WastedBytes > groups[j].WastedBytes
+		}
+		return groups[i].Key < groups[j].Key
+	})
+	return groups, nil
+}
+
+func (s *server) handleListWorkDuplicateMedia(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.listWorkDuplicateGroups(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var wasted, files int64
+	for _, g := range groups {
+		wasted += g.WastedBytes
+		files += int64(g.Count)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": groups, "total_groups": len(groups), "total_files": files, "wasted_bytes": wasted,
+	})
+}
+
+func (s *server) handleResolveWorkDuplicateMedia(w http.ResponseWriter, r *http.Request) {
+	var req resolveDuplicateRequest
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.KeepFileID <= 0 || len(req.DeleteFileIDs) == 0 || len(req.DeleteFileIDs) > 100 {
+		writeError(w, http.StatusBadRequest, "keep_file_id and 1-100 delete_file_ids are required")
+		return
+	}
+	ctx := r.Context()
+	groups, err := s.listWorkDuplicateGroups(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var groupFiles map[int64]bool
+	for _, g := range groups {
+		found := false
+		for _, f := range g.Files {
+			if f.ID == req.KeepFileID {
+				found = true
+				break
+			}
+		}
+		if found {
+			groupFiles = map[int64]bool{}
+			for _, f := range g.Files {
+				groupFiles[f.ID] = true
+			}
+			break
+		}
+	}
+	if groupFiles == nil {
+		writeError(w, http.StatusBadRequest, "keep file is not part of a same-film duplicate group")
+		return
+	}
+	results, deleted, failed := s.deleteDuplicateFiles(ctx, req.KeepFileID, req.DeleteFileIDs, func(f model.MediaFile) bool {
+		return groupFiles[f.ID]
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": failed == 0, "keep_file_id": req.KeepFileID,
 		"deleted": deleted, "failed": failed, "results": results,
 	})
+}
+
+func itoa64(v int64) string {
+	return strconv.FormatInt(v, 10)
+}
+
+// normJavNumber upper-cases a jav number for duplicate identity matching.
+func normJavNumber(v string) string {
+	out := make([]rune, 0, len(v))
+	for _, r := range v {
+		switch r {
+		case ' ', '\t', '-', '_':
+			continue
+		}
+		if r >= 'a' && r <= 'z' {
+			r = r - 'a' + 'A'
+		}
+		out = append(out, r)
+	}
+	return string(out)
 }

@@ -19,6 +19,7 @@ import {
 import type { WorkCard } from './api'
 import { getDeviceProfile } from './device'
 import { fmtClock, fmtDuration } from './api'
+import { ratingScale, ratingSourceLabel } from './format'
 import { useLibraryFilter } from './libraryFilter'
 
 const navLink =
@@ -437,7 +438,10 @@ export function PosterCard({
           </span>
         ) : null}
         {work.rating ? (
-          <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-amber-400">
+          <span
+            className="absolute right-1.5 top-1.5 flex cursor-help items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-amber-400"
+            title={`${ratingSourceLabel(work.rating_source)} · ${work.rating.toFixed(1)} / ${ratingScale(work.rating_source)}`}
+          >
             <Star className="h-2.5 w-2.5 fill-current" />
             {work.rating.toFixed(1)}
           </span>

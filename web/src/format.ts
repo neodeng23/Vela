@@ -11,3 +11,21 @@ export function fmtBytes(n?: number): string {
   }
   return `${value.toFixed(2)} ${SIZE_UNITS[idx]}`
 }
+
+/** Human-readable source label for a work's critic_rating (field_owners). */
+export function ratingSourceLabel(source?: string): string {
+  if (!source) return '评分来源未知'
+  if (source === 'user') return '手动设置的评分'
+  if (source === 'scrape:tmdb') return 'TMDB 用户评分（10 分制）'
+  if (source === 'scrape:javdb') return 'JavDB 用户评分（5 分制）'
+  if (source === 'scrape:dmm') return 'DMM 评分'
+  if (source === 'scrape:r18dev') return 'r18.dev 评分'
+  if (source.startsWith('import:')) return `导入自 ${source.slice('import:'.length)}`
+  if (source.startsWith('scrape:')) return `刮削自 ${source.slice('scrape:'.length)}`
+  return source
+}
+
+/** Rating scale: JavDB scores are 5-point, TMDB is 10-point. */
+export function ratingScale(source?: string): number {
+  return source === 'scrape:javdb' ? 5 : 10
+}

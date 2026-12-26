@@ -85,7 +85,7 @@ func TestSchemaTables(t *testing.T) {
 	}
 	want := []string{
 		"collection", "duplicate_dismissal", "file_episode", "folder_cover", "image", "job", "library", "media_file", "media_stream",
-		"person", "person_alias", "person_merge_dismissal", "play_progress", "scrape_record", "season", "setting",
+		"person", "person_alias", "person_merge_dismissal", "play_progress", "schema_migration", "scrape_record", "season", "setting",
 		"source_cooldown", "tag", "work", "work_person", "work_tag",
 	}
 	if len(names) != len(want) {

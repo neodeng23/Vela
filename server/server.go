@@ -106,6 +106,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/healthz", s.handleHealthz)
 	mux.HandleFunc("GET /api/115/status", s.handle115Status)
 	mux.HandleFunc("GET /api/115/qr", s.handle115QR)
 	mux.HandleFunc("POST /api/115/qr/poll", s.handle115QRPoll)

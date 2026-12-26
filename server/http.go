@@ -77,3 +77,23 @@ func jsonDecoderBody(r *http.Request, v any) error {
 	}
 	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
 }
+
+// handleHealthz is a cheap liveness/readiness probe: DB ping, running job
+// count and the build version (so scripts can tell which binary answers).
+func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	status := "ok"
+	dbOK := true
+	if err := s.db.PingContext(r.Context()); err != nil {
+		dbOK = false
+		status = "degraded"
+	}
+	var running int
+	_ = s.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM job WHERE status = 'running'`).Scan(&running)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":       status,
+		"db":           dbOK,
+		"running_jobs": running,
+		"version":      version,
+		"time":         time.Now().UTC().Format(time.RFC3339),
+	})
+}

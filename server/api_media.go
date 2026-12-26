@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"math"
 	"mime"
@@ -15,12 +14,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/neodeng23/Vela/core/cache"
 	"github.com/neodeng23/Vela/core/media"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/transcode"
@@ -841,21 +840,7 @@ func cleanPlaybackCache(dataDir string, maxAge time.Duration) {
 	if dataDir == "" {
 		return
 	}
-	cutoff := time.Now().Add(-maxAge)
-	root := filepath.Join(dataDir, "cache")
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, ierr := d.Info()
-		if ierr == nil && info.ModTime().Before(cutoff) {
-			_ = os.Remove(path)
-		}
-		return nil
-	})
+	cache.CleanOlderThan(filepath.Join(dataDir, "cache"), maxAge)
 }
 
 var (
@@ -864,8 +849,9 @@ var (
 )
 
 // prunePlaybackCache enforces the cache size cap by deleting the oldest files
-// under <dataDir>/cache until the total is at or below maxBytes. It runs at
-// most once every 30 seconds to keep segment generation cheap.
+// under <dataDir>/cache until the total is at or below maxBytes (the walk /
+// sort / delete rules live in core/cache). It runs at most once every 30
+// seconds to keep segment generation cheap.
 func prunePlaybackCache(dataDir string, maxBytes int64) {
 	if dataDir == "" || maxBytes <= 0 {
 		return
@@ -876,35 +862,5 @@ func prunePlaybackCache(dataDir string, maxBytes int64) {
 		return
 	}
 	cachePruneSeen = time.Now()
-	type cachedFile struct {
-		path string
-		size int64
-		mod  time.Time
-	}
-	var files []cachedFile
-	var total int64
-	_ = filepath.WalkDir(filepath.Join(dataDir, "cache"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return nil
-		}
-		total += info.Size()
-		files = append(files, cachedFile{path: p, size: info.Size(), mod: info.ModTime()})
-		return nil
-	})
-	if total <= maxBytes {
-		return
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
-	for _, f := range files {
-		if total <= maxBytes {
-			break
-		}
-		if err := os.Remove(f.path); err == nil {
-			total -= f.size
-		}
-	}
+	cache.TrimMaxBytes(filepath.Join(dataDir, "cache"), maxBytes)
 }

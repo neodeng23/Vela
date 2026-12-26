@@ -102,12 +102,6 @@ func libraryCSV(ids []int64) string {
 
 func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	libIDs := parseLibraryCSV(q.Get("library"))
-	kind := strings.TrimSpace(q.Get("kind"))
-	search := strings.TrimSpace(q.Get("q"))
-	personID, _ := strconv.ParseInt(q.Get("person_id"), 10, 64)
-	tagIDs := parseIntCSV(q.Get("tag_ids"))
-	category := strings.TrimSpace(q.Get("category"))
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
@@ -119,149 +113,30 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	if limit > 200 {
 		limit = 200
 	}
-	where := []string{"1=1"}
-	var args []any
-	if len(libIDs) > 0 {
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(libIDs)), ",")
-		where = append(where, "(EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id IN ("+marks+")) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 AND mf.library_id IN ("+marks+") WHERE ew.series_id = w.id)))")
-		for _, id := range libIDs {
-			args = append(args, id)
-		}
-		for _, id := range libIDs {
-			args = append(args, id)
-		}
+	lq := model.WorkListQuery{
+		LibraryIDs:    parseLibraryCSV(q.Get("library")),
+		Kind:          strings.TrimSpace(q.Get("kind")),
+		Search:        strings.TrimSpace(q.Get("q")),
+		TagIDs:        parseIntCSV(q.Get("tag_ids")),
+		Category:      strings.TrimSpace(q.Get("category")),
+		Region:        q.Get("region"),
+		ReleaseFamily: q.Get("release_family"),
+		Maker:         q.Get("maker"),
+		SeriesName:    q.Get("series_name"),
+		Favorite:      q.Get("favorite") == "1",
+		Watched:       q.Get("watched"),
+		Sort:          q.Get("sort"),
+		Asc:           strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc"),
 	}
-	if kind != "" {
-		where = append(where, "w.kind = ?")
-		args = append(args, kind)
-	} else {
-		// Episodes are shown inside their series page, never as standalone cards.
-		where = append(where, "w.kind != 'episode'")
-	}
-	if search != "" {
-		where = append(where, "(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)")
-		args = append(args, "%"+search+"%", "%"+search+"%")
-	}
-	if personID > 0 {
-		where = append(where, "EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.person_id = ?)")
-		args = append(args, personID)
-	}
-	if category != "" {
-		// mixed 影视 library: restrict to works whose files live under the
-		// top-level category folder (same rule as /libraries/{id}/categories).
-		like := strings.ReplaceAll(strings.ReplaceAll(category, "%", ""), "_", "") + "/%"
-		where = append(where, "((EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.relative_path LIKE ?)) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id = w.id AND mf.relative_path LIKE ?)))")
-		args = append(args, like, like)
-	}
-	if len(tagIDs) > 0 {
-		// 多选标签：命中任一标签即匹配（OR，对齐 SakuraMedia media_tag_ids 默认语义）。
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(tagIDs)), ",")
-		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id IN ("+marks+"))")
-		for _, id := range tagIDs {
-			args = append(args, id)
-		}
-	}
-	// Filter dimensions (10-dev-plan B2): region / release_family / year and
-	// rating ranges / maker / series_name / favorite / watched.
-	if v := strings.TrimSpace(q.Get("region")); v != "" {
-		where = append(where, "w.region = ?")
-		args = append(args, v)
-	}
-	if v := strings.TrimSpace(q.Get("release_family")); v != "" {
-		where = append(where, "COALESCE(w.release_family, '') = ?")
-		args = append(args, v)
-	}
-	if v, err := strconv.Atoi(q.Get("year_min")); err == nil && v > 0 {
-		where = append(where, "COALESCE(w.year, 0) >= ?")
-		args = append(args, v)
-	}
-	if v, err := strconv.Atoi(q.Get("year_max")); err == nil && v > 0 {
-		where = append(where, "COALESCE(w.year, 0) <= ?")
-		args = append(args, v)
-	}
-	if v, err := strconv.ParseFloat(q.Get("rating_min"), 64); err == nil && v > 0 {
-		where = append(where, "COALESCE(w.critic_rating, 0) >= ?")
-		args = append(args, v)
-	}
-	if v, err := strconv.ParseFloat(q.Get("rating_max"), 64); err == nil && v > 0 {
-		where = append(where, "COALESCE(w.critic_rating, 0) <= ?")
-		args = append(args, v)
-	}
-	if v := strings.TrimSpace(q.Get("maker")); v != "" {
-		where = append(where, "w.maker = ?")
-		args = append(args, v)
-	}
-	if v := strings.TrimSpace(q.Get("series_name")); v != "" {
-		where = append(where, "w.series_name = ?")
-		args = append(args, v)
-	}
-	if q.Get("favorite") == "1" {
-		where = append(where, "COALESCE(w.is_favorite, 0) = 1")
-	}
-	if v := q.Get("watched"); v == "1" || v == "0" {
-		where = append(where, "COALESCE(w.is_watched, 0) = ?")
-		args = append(args, v)
-	}
-	if v, err := strconv.Atoi(q.Get("user_rating_min")); err == nil && v > 0 {
-		where = append(where, "COALESCE(w.user_rating, 0) >= ?")
-		args = append(args, v)
-	}
-	// sort: recent (default, updated_at) | added (入库时间) | release (发行时间)
-	// | title | year | rating | duration (时长) | watched (观看时长) | climax
-	// (高潮次数) | random (with an optional seed so paging stays stable and a
-	// refresh button can reshuffle by picking a new seed).
-	seed, _ := strconv.ParseInt(strings.TrimSpace(q.Get("seed")), 10, 64)
-	if seed < 0 {
-		seed = -seed
-	}
-	seed %= 100000
-	// order=asc|desc flips the sort direction for every non-random key.
-	dir := "DESC"
-	asc := strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc")
-	if asc {
-		dir = "ASC"
-	}
-	order := "w.updated_at " + dir + ", w.id " + dir
-	switch q.Get("sort") {
-	case "title":
-		order = "w.title COLLATE NOCASE " + dir + ", w.id " + dir
-	case "year":
-		order = "COALESCE(w.year, 0) " + dir + ", w.id " + dir
-	case "rating":
-		order = "COALESCE(w.critic_rating, 0) " + dir + ", w.id " + dir
-	case "added":
-		// 入库时间 = 该作品最新一个有效文件的入库时间：重复/新版文件进来后跟着
-		// 新版的时间走；新版文件被删掉（只剩旧版）时自动回落到剩下文件里最新的
-		// 那个。剧集取各集文件的最大值。没有有效文件时回退 work.created_at。
-		order = "COALESCE((SELECT MAX(mf.created_at) FROM media_file mf WHERE mf.valid = 1 AND (mf.work_id = w.id OR mf.work_id IN (SELECT ew.id FROM work ew WHERE ew.series_id = w.id))), w.created_at) " + dir + ", w.id " + dir
-	case "release":
-		if asc {
-			order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date ASC, COALESCE(w.year, 0) ASC, w.id ASC"
-		} else {
-			order = "CASE WHEN COALESCE(w.release_date, '') = '' THEN 1 ELSE 0 END ASC, w.release_date DESC, COALESCE(w.year, 0) DESC, w.id DESC"
-		}
-	case "duration":
-		order = "COALESCE(w.duration_sec, 0) " + dir + ", w.id " + dir
-	case "watched":
-		order = "COALESCE(p.position_sec, 0) " + dir + ", w.id " + dir
-	case "climax":
-		if asc {
-			order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) ASC, w.id ASC"
-		} else {
-			order = "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) DESC, w.id DESC"
-		}
-	case "random":
-		if seed > 0 {
-			// Deterministic seeded shuffle (sin-hash): the same seed keeps the
-			// order stable across pages while a refresh button reshuffles by
-			// picking a new seed.
-			h := fmt.Sprintf("(sin(w.id * 12.9898 + %d * 78.233) * 43758.5453)", seed)
-			order = fmt.Sprintf("(%s - floor(%s)), w.id", h, h)
-		} else {
-			order = "RANDOM()"
-		}
-	}
-	whereSQL := strings.Join(where, " AND ")
+	lq.PersonID, _ = strconv.ParseInt(q.Get("person_id"), 10, 64)
+	lq.YearMin, _ = strconv.Atoi(q.Get("year_min"))
+	lq.YearMax, _ = strconv.Atoi(q.Get("year_max"))
+	lq.RatingMin, _ = strconv.ParseFloat(q.Get("rating_min"), 64)
+	lq.RatingMax, _ = strconv.ParseFloat(q.Get("rating_max"), 64)
+	lq.UserRatingMin, _ = strconv.Atoi(q.Get("user_rating_min"))
+	lq.Seed, _ = strconv.ParseInt(strings.TrimSpace(q.Get("seed")), 10, 64)
+	whereSQL, args := lq.Where()
+	order := lq.OrderBy()
 	var total int64
 	if err := s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM work w WHERE "+whereSQL, args...).Scan(&total); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

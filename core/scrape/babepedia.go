@@ -97,11 +97,15 @@ func (b *Babepedia) get(ctx context.Context, u string) (string, string, error) {
 		final := resp.Request.URL
 		host := strings.ToLower(final.Hostname())
 		baseHost := strings.ToLower(req.URL.Hostname())
-		if (host != "babepedia.com" && host != "www.babepedia.com" && host != baseHost) ||
-			!strings.HasPrefix(final.Path, "/babe/") {
-			// login / verification / off-site redirects are refusals, not
-			// "no such person"; another /babe/<name> page is a canonical
-			// redirect and goes through the identity check below.
+		if host != "babepedia.com" && host != "www.babepedia.com" && host != baseHost {
+			return "", "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia redirected to " + final.Path}
+		}
+		if strings.HasPrefix(final.Path, "/search/") {
+			// unknown performer name: babepedia bounces to its search page
+			return "", "", ErrNotFound
+		}
+		if !strings.HasPrefix(final.Path, "/babe/") {
+			// login / verification redirects are refusals, not "no such person"
 			return "", "", &RateLimitError{Status: http.StatusForbidden, Reason: "babepedia redirected to " + final.Path}
 		}
 	}

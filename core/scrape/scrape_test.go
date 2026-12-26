@@ -1726,3 +1726,22 @@ func TestServiceScrapePersonPersistsProfile(t *testing.T) {
 		t.Fatalf("cooldown scrape = %+v %v calls=%d", out, err, fake2.calls)
 	}
 }
+
+func TestBabepediaSearchRedirectIsNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/search") {
+			io.WriteString(w, `<html>search</html>`)
+			return
+		}
+		http.Redirect(w, r, "/search/Milan%20Ponjevic", http.StatusFound)
+	}))
+	defer srv.Close()
+	b := NewBabepedia(t.TempDir())
+	b.HTTP = srv.Client()
+	b.Base = srv.URL
+	b.slot = NewSlot("", "babe-test", 0)
+	_, err := b.FetchPerson(context.Background(), PersonQuery{Name: "Milan Ponjevic"})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("search redirect err = %v (want ErrNotFound)", err)
+	}
+}

@@ -8,8 +8,8 @@ SELECT * FROM library WHERE id = ?;
 SELECT * FROM library WHERE name = ?;
 
 -- name: CreateLibrary :execresult
-INSERT INTO library (name, kind, source, root_cid, root_path, scan_settings, visibility, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO library (name, kind, source, root_cid, root_path, scan_settings, visibility, region, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateLibraryScanSettings :exec
-UPDATE library SET scan_settings = ?, visibility = ? WHERE id = ?;
+UPDATE library SET scan_settings = ?, visibility = ?, region = ? WHERE id = ?;

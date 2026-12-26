@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/region"
 )
 
 type workCardJSON struct {
@@ -26,6 +27,8 @@ type workCardJSON struct {
 	JavNumber     string  `json:"jav_number,omitempty"`
 	Rating        float64 `json:"rating,omitempty"`
 	ReleaseFamily string  `json:"release_family,omitempty"`
+	Region        string  `json:"region,omitempty"`
+	RegionLabel   string  `json:"region_label,omitempty"`
 	DurationSec   int64   `json:"duration_sec,omitempty"`
 	CoverShape    string  `json:"cover_shape,omitempty"`
 	PosterID      int64   `json:"poster_id,omitempty"`
@@ -146,7 +149,7 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	}
 	listArgs := append(append([]any{}, args...), limit, (page-1)*limit)
 	rows, err := s.db.QueryContext(r.Context(), `
-SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.duration_sec,
+SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.region, w.duration_sec,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
                 (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE ew.series_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) AS poster_id,
        COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
@@ -168,9 +171,9 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		var it workCardJSON
 		var year, dur, pos, pdur, finished sql.NullInt64
 		var rating sql.NullFloat64
-		var jav, fam sql.NullString
+		var jav, fam, reg sql.NullString
 		var posterID, posterW, posterH, epCount, seasonCount int64
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished, &epCount, &seasonCount); err != nil {
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &reg, &dur, &posterID, &posterW, &posterH, &pos, &pdur, &finished, &epCount, &seasonCount); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -178,6 +181,8 @@ WHERE `+whereSQL+` ORDER BY `+order+` LIMIT ? OFFSET ?`, listArgs...)
 		it.JavNumber = jav.String
 		it.Rating = rating.Float64
 		it.ReleaseFamily = fam.String
+		it.Region = reg.String
+		it.RegionLabel = region.Label(reg.String)
 		it.DurationSec = dur.Int64
 		it.CoverShape = coverShapeForImage(posterW, posterH, it.Kind)
 		it.PosterID = posterID

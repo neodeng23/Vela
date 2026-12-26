@@ -10,6 +10,8 @@ import { fmtBytes } from '../format'
 import { useLibraryFilter } from '../libraryFilter'
 import { resolvePlaybackResumePosition } from '../resume'
 
+const KIND_LABELS: Record<string, string> = { movie: '电影', series: '剧集', episode: '单集' }
+
 export default function SearchPage() {
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
   const [q, setQ] = useState(initial)
@@ -209,9 +211,9 @@ export function WorkPage() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-fg/60">
-              {w.kind ? <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{w.kind}</span> : null}
+              {w.kind && w.kind !== 'jav' ? <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{KIND_LABELS[w.kind] ?? w.kind}</span> : null}
               {w.jav_number ? <span className="font-mono tracking-normal">{w.jav_number}</span> : null}
-              {w.release_family ? <span>{w.release_family}</span> : null}
+              {w.region_label ? <span>{w.region_label}</span> : null}
             </div>
             <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">
               {w.kind === 'episode' && w.series_title ? `${w.series_title} · ${w.title}` : w.title}

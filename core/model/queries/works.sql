@@ -13,8 +13,11 @@ SELECT * FROM work WHERE kind = ? AND title = ? ORDER BY id LIMIT 1;
 SELECT * FROM work WHERE kind = 'jav' AND release_family = 'western' AND title = ? ORDER BY id LIMIT 1;
 
 -- name: CreateWork :execresult
-INSERT INTO work (kind, jav_number, title, year, release_family, is_decoded, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO work (kind, jav_number, title, year, release_family, is_decoded, created_at, updated_at, region)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: SetWorkRegion :exec
+UPDATE work SET region = ? WHERE id = ? AND COALESCE(region, '') = '';
 
 -- name: CreateEpisodeWork :execresult
 INSERT INTO work (kind, title, series_id, season_id, episode_number, created_at, updated_at)

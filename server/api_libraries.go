@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/region"
 )
 
 var validLibraryKinds = map[string]bool{
@@ -24,6 +25,8 @@ type libraryJSON struct {
 	RootPath       string          `json:"root_path,omitempty"`
 	ScanSettings   json.RawMessage `json:"scan_settings,omitempty"`
 	Visibility     string          `json:"visibility"`
+	Region         string          `json:"region,omitempty"`
+	RegionLabel    string          `json:"region_label,omitempty"`
 	CreatedAt      string          `json:"created_at"`
 	VideoCount     int64           `json:"video_count"`
 	MatchedCount   int64           `json:"matched_count"`
@@ -40,6 +43,7 @@ func rawJSON(s string) json.RawMessage {
 func libraryJSONFromStats(r model.ListLibrariesWithStatsRow) libraryJSON {
 	return libraryJSON{
 		ID: r.ID, Name: r.Name, Kind: r.Kind, Source: r.Source,
+		Region: r.Region, RegionLabel: region.Label(r.Region),
 		RootCid: r.RootCid.String, RootPath: r.RootPath.String,
 		ScanSettings: rawJSON(r.ScanSettings), Visibility: r.Visibility, CreatedAt: r.CreatedAt,
 		VideoCount: r.VideoCount, MatchedCount: r.MatchedCount, UnmatchedCount: r.UnmatchedCount,
@@ -75,6 +79,7 @@ type createLibraryRequest struct {
 	RootPath     string          `json:"root_path"`
 	ScanSettings json.RawMessage `json:"scan_settings"`
 	Visibility   string          `json:"visibility"`
+	Region       string          `json:"region"`
 }
 
 func (s *server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +119,15 @@ func (s *server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	if visibility == "" {
 		visibility = "all"
 	}
+	if !region.Valid(req.Region) {
+		writeError(w, http.StatusBadRequest, "invalid region")
+		return
+	}
 	ctx := r.Context()
 	res, err := s.q.CreateLibrary(ctx, model.CreateLibraryParams{
 		Name: req.Name, Kind: req.Kind, Source: req.Source,
 		RootCid: nsStr(req.RootCid), RootPath: nsStr(req.RootPath),
-		ScanSettings: scanSettings, Visibility: visibility, CreatedAt: model.Now(),
+		ScanSettings: scanSettings, Visibility: visibility, Region: req.Region, CreatedAt: model.Now(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

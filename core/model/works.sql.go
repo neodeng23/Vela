@@ -49,8 +49,8 @@ func (q *Queries) CreateSeason(ctx context.Context, arg CreateSeasonParams) (sql
 }
 
 const createWork = `-- name: CreateWork :execresult
-INSERT INTO work (kind, jav_number, title, year, release_family, is_decoded, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO work (kind, jav_number, title, year, release_family, is_decoded, created_at, updated_at, region)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateWorkParams struct {
@@ -62,6 +62,7 @@ type CreateWorkParams struct {
 	IsDecoded     int64          `json:"is_decoded"`
 	CreatedAt     string         `json:"created_at"`
 	UpdatedAt     string         `json:"updated_at"`
+	Region        string         `json:"region"`
 }
 
 func (q *Queries) CreateWork(ctx context.Context, arg CreateWorkParams) (sql.Result, error) {
@@ -74,11 +75,12 @@ func (q *Queries) CreateWork(ctx context.Context, arg CreateWorkParams) (sql.Res
 		arg.IsDecoded,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Region,
 	)
 }
 
 const findWesternWorkByTitle = `-- name: FindWesternWorkByTitle :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE kind = 'jav' AND release_family = 'western' AND title = ? ORDER BY id LIMIT 1
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE kind = 'jav' AND release_family = 'western' AND title = ? ORDER BY id LIMIT 1
 `
 
 func (q *Queries) FindWesternWorkByTitle(ctx context.Context, title string) (Work, error) {
@@ -127,6 +129,7 @@ func (q *Queries) FindWesternWorkByTitle(ctx context.Context, title string) (Wor
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,
@@ -140,7 +143,7 @@ func (q *Queries) FindWesternWorkByTitle(ctx context.Context, title string) (Wor
 }
 
 const findWorkByKindTitle = `-- name: FindWorkByKindTitle :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE kind = ? AND title = ? ORDER BY id LIMIT 1
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE kind = ? AND title = ? ORDER BY id LIMIT 1
 `
 
 type FindWorkByKindTitleParams struct {
@@ -194,6 +197,7 @@ func (q *Queries) FindWorkByKindTitle(ctx context.Context, arg FindWorkByKindTit
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,
@@ -207,7 +211,7 @@ func (q *Queries) FindWorkByKindTitle(ctx context.Context, arg FindWorkByKindTit
 }
 
 const findWorkByKindTitleYear = `-- name: FindWorkByKindTitleYear :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work
 WHERE kind = ? AND title = ? AND COALESCE(year, 0) = ?
 ORDER BY id LIMIT 1
 `
@@ -264,6 +268,7 @@ func (q *Queries) FindWorkByKindTitleYear(ctx context.Context, arg FindWorkByKin
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,
@@ -277,7 +282,7 @@ func (q *Queries) FindWorkByKindTitleYear(ctx context.Context, arg FindWorkByKin
 }
 
 const getEpisodeWork = `-- name: GetEpisodeWork :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work
 WHERE kind = 'episode' AND series_id = ? AND season_id = ? AND episode_number = ?
 LIMIT 1
 `
@@ -334,6 +339,7 @@ func (q *Queries) GetEpisodeWork(ctx context.Context, arg GetEpisodeWorkParams) 
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,
@@ -373,7 +379,7 @@ func (q *Queries) GetSeason(ctx context.Context, arg GetSeasonParams) (Season, e
 }
 
 const getWorkByJAVNumber = `-- name: GetWorkByJAVNumber :one
-SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE jav_number = ?
+SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE jav_number = ?
 `
 
 func (q *Queries) GetWorkByJAVNumber(ctx context.Context, javNumber sql.NullString) (Work, error) {
@@ -422,6 +428,7 @@ func (q *Queries) GetWorkByJAVNumber(ctx context.Context, javNumber sql.NullStri
 		&i.Director,
 		&i.SeriesName,
 		&i.ReleaseFamily,
+		&i.Region,
 		&i.ClimaxCount,
 		&i.IsDecoded,
 		&i.UserRating,
@@ -497,6 +504,20 @@ func (q *Queries) ListSeriesValidMediaFiles(ctx context.Context, seriesID sql.Nu
 		return nil, err
 	}
 	return items, nil
+}
+
+const setWorkRegion = `-- name: SetWorkRegion :exec
+UPDATE work SET region = ? WHERE id = ? AND COALESCE(region, '') = ''
+`
+
+type SetWorkRegionParams struct {
+	Region string `json:"region"`
+	ID     int64  `json:"id"`
+}
+
+func (q *Queries) SetWorkRegion(ctx context.Context, arg SetWorkRegionParams) error {
+	_, err := q.db.ExecContext(ctx, setWorkRegion, arg.Region, arg.ID)
+	return err
 }
 
 const updateEpisodeScrape = `-- name: UpdateEpisodeScrape :exec

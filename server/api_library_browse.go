@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/neodeng23/Vela/core/region"
 )
 
 // Library browsing hierarchy:
@@ -240,7 +242,7 @@ type seriesCardJSON struct {
 
 func (s *server) queryMovieCards(ctx context.Context, libID int64, prefix string) ([]workCardJSON, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.duration_sec,
+SELECT w.id, w.kind, w.title, w.year, w.jav_number, w.critic_rating, w.release_family, w.region, w.duration_sec,
        COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
        COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
@@ -260,8 +262,8 @@ ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
 		var it workCardJSON
 		var year, dur, pos, pdur, finished, posterID, posterW, posterH sql.NullInt64
 		var rating sql.NullFloat64
-		var jav, fam sql.NullString
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &dur,
+		var jav, fam, reg sql.NullString
+		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &year, &jav, &rating, &fam, &reg, &dur,
 			&posterID, &posterW, &posterH, &pos, &pdur, &finished); err != nil {
 			return nil, err
 		}
@@ -269,6 +271,8 @@ ORDER BY w.updated_at DESC, w.id DESC`, libID, prefix, prefix)
 		it.JavNumber = jav.String
 		it.Rating = rating.Float64
 		it.ReleaseFamily = fam.String
+		it.Region = reg.String
+		it.RegionLabel = region.Label(reg.String)
 		it.DurationSec = dur.Int64
 		it.CoverShape = coverShapeForImage(posterW.Int64, posterH.Int64, it.Kind)
 		it.PosterID = posterID.Int64

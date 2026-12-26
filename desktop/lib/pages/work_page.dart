@@ -295,7 +295,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                             spacing: 8,
                             runSpacing: 6,
                             children: [
-                              if (d.kind.isNotEmpty) VelaTag(d.kind),
+                              if (d.kind.isNotEmpty && d.kind != 'jav')
+                                VelaTag(const {'movie': '电影', 'series': '剧集', 'episode': '单集'}[d.kind] ?? d.kind),
                               if (d.javNumber.isNotEmpty)
                                 Text(
                                   d.javNumber,
@@ -305,9 +306,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                     fontFamily: 'monospace',
                                   ),
                                 ),
-                              if (d.releaseFamily.isNotEmpty)
+                              if (d.regionLabel.isNotEmpty)
                                 Text(
-                                  d.releaseFamily,
+                                  d.regionLabel,
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: VelaColors.dim,

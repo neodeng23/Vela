@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/region"
 )
 
 var (
@@ -44,6 +45,7 @@ func (s *server) handlePatchLibrary(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ScanSettings jsonRaw `json:"scan_settings"`
 		Visibility   *string `json:"visibility"`
+		Region       *string `json:"region"`
 	}
 	if err := jsonDecodeBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -83,8 +85,16 @@ func (s *server) handlePatchLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		vis = v
 	}
+	reg := lib.Region
+	if req.Region != nil {
+		if !region.Valid(*req.Region) {
+			writeError(w, http.StatusBadRequest, "invalid region")
+			return
+		}
+		reg = *req.Region
+	}
 	if err := s.q.UpdateLibraryScanSettings(r.Context(), model.UpdateLibraryScanSettingsParams{
-		ScanSettings: settings, Visibility: vis, ID: id,
+		ScanSettings: settings, Visibility: vis, Region: reg, ID: id,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

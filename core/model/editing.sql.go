@@ -78,26 +78,38 @@ func (q *Queries) DeleteWorkPersonsByPerson(ctx context.Context, personID int64)
 }
 
 const getPersonByID = `-- name: GetPersonByID :one
-SELECT id, name, kind, category, image_id FROM person WHERE id = ? AND merged_into IS NULL
+SELECT id, name, normalized_name, kind, category, tmdb_id, gender, birthday, height_cm, bust_cm, waist_cm, hips_cm, cup, birthplace, blood_type, kana, romaji, debut_year, image_id, image_override_id, display_name_override, merged_into, field_owners, updated_at, created_at FROM person WHERE id = ? AND merged_into IS NULL
 `
 
-type GetPersonByIDRow struct {
-	ID       int64         `json:"id"`
-	Name     string        `json:"name"`
-	Kind     string        `json:"kind"`
-	Category string        `json:"category"`
-	ImageID  sql.NullInt64 `json:"image_id"`
-}
-
-func (q *Queries) GetPersonByID(ctx context.Context, id int64) (GetPersonByIDRow, error) {
+func (q *Queries) GetPersonByID(ctx context.Context, id int64) (Person, error) {
 	row := q.db.QueryRowContext(ctx, getPersonByID, id)
-	var i GetPersonByIDRow
+	var i Person
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
+		&i.NormalizedName,
 		&i.Kind,
 		&i.Category,
+		&i.TmdbID,
+		&i.Gender,
+		&i.Birthday,
+		&i.HeightCm,
+		&i.BustCm,
+		&i.WaistCm,
+		&i.HipsCm,
+		&i.Cup,
+		&i.Birthplace,
+		&i.BloodType,
+		&i.Kana,
+		&i.Romaji,
+		&i.DebutYear,
 		&i.ImageID,
+		&i.ImageOverrideID,
+		&i.DisplayNameOverride,
+		&i.MergedInto,
+		&i.FieldOwners,
+		&i.UpdatedAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }

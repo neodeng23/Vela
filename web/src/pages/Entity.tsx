@@ -83,6 +83,16 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
 
   const title = meta.data?.name ?? (kind === 'person' ? '演员' : '标签')
   const person = kind === 'person' ? (meta.data as Person | undefined) : undefined
+  const facts: string[] = []
+  if (person?.birthday) facts.push(`生日 ${person.birthday}`)
+  if (person?.height_cm) facts.push(`${person.height_cm} cm`)
+  if (person?.bust_cm && person?.waist_cm && person?.hips_cm) facts.push(`三围 ${person.bust_cm}-${person.waist_cm}-${person.hips_cm}`)
+  if (person?.cup) facts.push(`${person.cup} 罩杯`)
+  if (person?.birthplace) facts.push(person.birthplace)
+  if (person?.debut_year) facts.push(`${person.debut_year} 年出道`)
+  if (person?.kana) facts.push(person.kana)
+  if (person?.romaji) facts.push(person.romaji)
+  if (person?.blood_type) facts.push(`${person.blood_type} 型血`)
 
   return (
     <div>
@@ -107,6 +117,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
           <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-muted">{meta.data.kind}</span>
         ) : null}
         {works.data ? <span className="text-xs text-muted">共 {works.data.total} 部</span> : null}
+        {facts.length ? <div className="w-full text-xs text-muted">{facts.join(' · ')}</div> : null}
         {person ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <AvatarPicker

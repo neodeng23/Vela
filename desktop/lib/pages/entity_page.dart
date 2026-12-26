@@ -253,6 +253,17 @@ class _EntityPageState extends State<EntityPage> {
                         ),
                     ],
                   ),
+                  if (person != null && person.profileFacts.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        person.profileFacts.join(' · '),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

@@ -210,6 +210,17 @@ func (s *Service) SourceNames() []string {
 // Source returns one registered source by name (nil when unknown).
 func (s *Service) Source(name string) Source { return s.sources[name] }
 
+// PersonSourceNames returns the names of the registered performer-profile
+// sources in stable order.
+func (s *Service) PersonSourceNames() []string {
+	out := make([]string, 0, len(s.personSources))
+	for name := range s.personSources {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 const settingScrapeRouting = "scrape.routing"
 
 // SetSource replaces a source (tests inject fakes).

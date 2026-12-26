@@ -17,12 +17,23 @@ import (
 )
 
 type personJSON struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	Category  string `json:"category,omitempty"`
-	ImageID   int64  `json:"image_id,omitempty"`
-	WorkCount int64  `json:"work_count,omitempty"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Category   string `json:"category,omitempty"`
+	ImageID    int64  `json:"image_id,omitempty"`
+	WorkCount  int64  `json:"work_count,omitempty"`
+	Birthday   string `json:"birthday,omitempty"`
+	HeightCm   int64  `json:"height_cm,omitempty"`
+	BustCm     int64  `json:"bust_cm,omitempty"`
+	WaistCm    int64  `json:"waist_cm,omitempty"`
+	HipsCm     int64  `json:"hips_cm,omitempty"`
+	Cup        string `json:"cup,omitempty"`
+	Birthplace string `json:"birthplace,omitempty"`
+	DebutYear  int64  `json:"debut_year,omitempty"`
+	Kana       string `json:"kana,omitempty"`
+	Romaji     string `json:"romaji,omitempty"`
+	BloodType  string `json:"blood_type,omitempty"`
 }
 
 type tagJSON struct {
@@ -90,6 +101,10 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, personJSON{
 		ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category, ImageID: row.ImageID.Int64,
+		Birthday: row.Birthday.String, HeightCm: row.HeightCm.Int64, BustCm: row.BustCm.Int64,
+		WaistCm: row.WaistCm.Int64, HipsCm: row.HipsCm.Int64, Cup: row.Cup.String,
+		Birthplace: row.Birthplace.String, DebutYear: row.DebutYear.Int64,
+		Kana: row.Kana.String, Romaji: row.Romaji.String, BloodType: row.BloodType.String,
 	})
 }
 

@@ -130,6 +130,51 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id = ?)")
 		args = append(args, tagID)
 	}
+	// Filter dimensions (10-dev-plan B2): region / release_family / year and
+	// rating ranges / maker / series_name / favorite / watched.
+	if v := strings.TrimSpace(q.Get("region")); v != "" {
+		where = append(where, "w.region = ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(q.Get("release_family")); v != "" {
+		where = append(where, "COALESCE(w.release_family, '') = ?")
+		args = append(args, v)
+	}
+	if v, err := strconv.Atoi(q.Get("year_min")); err == nil && v > 0 {
+		where = append(where, "COALESCE(w.year, 0) >= ?")
+		args = append(args, v)
+	}
+	if v, err := strconv.Atoi(q.Get("year_max")); err == nil && v > 0 {
+		where = append(where, "COALESCE(w.year, 0) <= ?")
+		args = append(args, v)
+	}
+	if v, err := strconv.ParseFloat(q.Get("rating_min"), 64); err == nil && v > 0 {
+		where = append(where, "COALESCE(w.critic_rating, 0) >= ?")
+		args = append(args, v)
+	}
+	if v, err := strconv.ParseFloat(q.Get("rating_max"), 64); err == nil && v > 0 {
+		where = append(where, "COALESCE(w.critic_rating, 0) <= ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(q.Get("maker")); v != "" {
+		where = append(where, "w.maker = ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(q.Get("series_name")); v != "" {
+		where = append(where, "w.series_name = ?")
+		args = append(args, v)
+	}
+	if q.Get("favorite") == "1" {
+		where = append(where, "COALESCE(w.is_favorite, 0) = 1")
+	}
+	if v := q.Get("watched"); v == "1" || v == "0" {
+		where = append(where, "COALESCE(w.is_watched, 0) = ?")
+		args = append(args, v)
+	}
+	if v, err := strconv.Atoi(q.Get("user_rating_min")); err == nil && v > 0 {
+		where = append(where, "COALESCE(w.user_rating, 0) >= ?")
+		args = append(args, v)
+	}
 	order := "w.updated_at DESC, w.id DESC"
 	switch q.Get("sort") {
 	case "title":

@@ -99,6 +99,10 @@ type workDetailJSON struct {
 	RegionLabel         string             `json:"region_label,omitempty"`
 	CoverShape          string             `json:"cover_shape,omitempty"`
 	IsDecoded           int64              `json:"is_decoded"`
+	IsFavorite          int64              `json:"is_favorite,omitempty"`
+	IsWatched           int64              `json:"is_watched,omitempty"`
+	UserRating          int64              `json:"user_rating,omitempty"`
+	ClimaxCount         int64              `json:"climax_count,omitempty"`
 	FieldOwners         json.RawMessage    `json:"field_owners,omitempty"`
 	UpdatedAt           string             `json:"updated_at"`
 	CreatedAt           string             `json:"created_at"`
@@ -139,7 +143,8 @@ func workToJSON(w model.Work) workDetailJSON {
 		JavNumber: w.JavNumber.String, Maker: w.Maker.String, Label: w.Label.String,
 		Director: w.Director.String, SeriesName: w.SeriesName.String,
 		ReleaseFamily: w.ReleaseFamily.String, Region: w.Region, RegionLabel: region.Label(w.Region), CoverShape: coverShapeForKind(w.Kind),
-		IsDecoded:   w.IsDecoded,
+		IsDecoded:  w.IsDecoded,
+		IsFavorite: w.IsFavorite, IsWatched: w.IsWatched, UserRating: w.UserRating.Int64, ClimaxCount: w.ClimaxCount.Int64,
 		FieldOwners: rawOrEmpty(w.FieldOwners), UpdatedAt: w.UpdatedAt, CreatedAt: w.CreatedAt,
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},
 		Files: []fileRefJSON{}, ScrapeRecords: []scrapeRecordJSON{},

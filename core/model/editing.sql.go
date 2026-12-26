@@ -967,3 +967,29 @@ func (q *Queries) UpdateWorkManual(ctx context.Context, arg UpdateWorkManualPara
 	)
 	return err
 }
+
+const updateWorkUserDims = `-- name: UpdateWorkUserDims :exec
+UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateWorkUserDimsParams struct {
+	IsFavorite  int64         `json:"is_favorite"`
+	IsWatched   int64         `json:"is_watched"`
+	UserRating  sql.NullInt64 `json:"user_rating"`
+	ClimaxCount sql.NullInt64 `json:"climax_count"`
+	UpdatedAt   string        `json:"updated_at"`
+	ID          int64         `json:"id"`
+}
+
+func (q *Queries) UpdateWorkUserDims(ctx context.Context, arg UpdateWorkUserDimsParams) error {
+	_, err := q.db.ExecContext(ctx, updateWorkUserDims,
+		arg.IsFavorite,
+		arg.IsWatched,
+		arg.UserRating,
+		arg.ClimaxCount,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}

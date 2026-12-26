@@ -269,6 +269,7 @@ export function WorkPage() {
                 {editing ? '取消编辑' : '编辑字段'}
               </button>
             </div>
+            <UserDims work={w} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(w.id)] })} />
             {w.tags && w.tags.length > 0 ? (
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[11px] text-dim">标签</span>
@@ -1245,5 +1246,53 @@ function MoveFileDialog({
         </div>
       </div>
     </Modal>
+  )
+}
+
+
+function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const patch = async (body: Record<string, unknown>) => {
+    setBusy(true)
+    setMsg('')
+    try {
+      await api(`/api/works/${work.id}`, { method: 'PATCH', body: JSON.stringify(body) })
+      onChanged()
+    } catch (e) {
+      setMsg('保存失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const fav = !!work.is_favorite
+  const watched = !!work.is_watched
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+      <button type="button" disabled={busy} onClick={() => patch({ is_favorite: !fav })}
+        className={`h-8 rounded-full border px-3 transition-colors ${fav ? 'border-amber-400/50 bg-amber-400/10 text-amber-300' : 'border-white/10 hover:text-fg'}`}>
+        {fav ? '★ 已收藏' : '☆ 收藏'}
+      </button>
+      <button type="button" disabled={busy} onClick={() => patch({ is_watched: !watched })}
+        className={`h-8 rounded-full border px-3 transition-colors ${watched ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-white/10 hover:text-fg'}`}>
+        {watched ? '✓ 已看' : '标记已看'}
+      </button>
+      <label className="flex items-center gap-1.5">我的评分
+        <select value={String(work.user_rating ?? 0)} disabled={busy}
+          onChange={(e) => patch({ user_rating: Number(e.target.value) })}
+          className="h-8 rounded-full border border-white/10 bg-surface px-2 text-xs text-fg outline-none focus:border-white/25">
+          {Array.from({ length: 11 }, (_, i) => i).map((v) => <option key={v} value={v}>{v === 0 ? '未评' : v}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5">高潮次数
+        <input defaultValue={work.climax_count ? String(work.climax_count) : ''} disabled={busy} inputMode="numeric"
+          onBlur={(e) => {
+            const n = Number(e.target.value) || 0
+            if (n !== (work.climax_count ?? 0)) patch({ climax_count: n })
+          }}
+          className="h-8 w-16 rounded-full border border-white/10 bg-surface px-2 text-right text-xs text-fg outline-none focus:border-white/25" />
+      </label>
+      {msg ? <span className="text-red-400">{msg}</span> : null}
+    </div>
   )
 }

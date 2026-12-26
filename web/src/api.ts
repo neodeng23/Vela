@@ -81,6 +81,10 @@ export type WorkDetail = {
   release_family?: string
   region?: string
   region_label?: string
+  is_favorite?: number
+  is_watched?: number
+  user_rating?: number
+  climax_count?: number
   cover_shape?: 'landscape' | 'portrait'
   images?: { id: number; kind: string; path: string; width?: number; height?: number }[]
   persons?: { person_id: number; name: string; role: string; character?: string }[]

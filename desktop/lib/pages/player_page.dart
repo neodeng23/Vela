@@ -81,7 +81,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
     });
     _positionSub = _player.stream.position.listen((p) {
       final sec = p.inSeconds;
-      if (!_resumeResolved && !_programmaticSeek) {
+      if (!_resumeResolved &&
+          _resumePromptPos != null &&
+          !_programmaticSeek) {
         if ((sec - _lastPositionSec).abs() > 5) {
           _resolveResumePrompt(seekToSaved: false);
         }

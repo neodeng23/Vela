@@ -42,7 +42,7 @@ func TestSegmentArgs(t *testing.T) {
 		t.Fatalf("windows attempts = %+v", win)
 	}
 	cuda := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 0, 0, 0, win[0]), " ")
-	for _, want := range []string{"-hwaccel cuda -hwaccel_output_format cuda", "-vf scale_cuda=format=nv12", "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -cq 21 -b:v 0", "-f mpegts seg.ts"} {
+	for _, want := range []string{"-hwaccel cuda -hwaccel_output_format cuda", "-vf scale_cuda=format=nv12", "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -cq 21 -b:v 0 -profile:v high", "-f mpegts seg.ts"} {
 		if !strings.Contains(cuda, want) {
 			t.Fatalf("cuda args missing %q: %s", want, cuda)
 		}

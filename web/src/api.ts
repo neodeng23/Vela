@@ -79,6 +79,7 @@ export type WorkDetail = {
   category_label?: string
   library_id?: number
   library_name?: string
+  library_kind?: string
   release_family?: string
   region?: string
   region_label?: string
@@ -349,6 +350,10 @@ export type SubtitleTrack = {
   convertible: boolean
   /** 115 内嵌文本字幕：按 60 秒窗口从服务端取 cue，不整片下载 */
   chunked?: boolean
+  /** 图形字幕（PGS/DVD/DVB） */
+  bitmap?: boolean
+  /** 内嵌图形字幕：服务端转码烧录进画面 */
+  burnable?: boolean
   url?: string
 }
 

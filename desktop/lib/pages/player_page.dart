@@ -180,7 +180,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           _audioOrdinal = pr.audioStreamIndex!;
         }
         if (pr.subtitleStreamIndex != null) {
-          final found = _usableSubtitles
+          final found = _selectableSubtitles
               .where((s) => s.ordinal == pr.subtitleStreamIndex)
               .toList();
           if (found.isNotEmpty) _subKey = found.first.key;
@@ -190,7 +190,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           PlayerPrefs.defaultSubtitleLanguage != 'off' &&
           PlayerPrefs.rememberTracks) {
         final lang = PlayerPrefs.defaultSubtitleLanguage.toLowerCase();
-        final found = _usableSubtitles.where((s) {
+        final found = _selectableSubtitles.where((s) {
           final l = s.language.toLowerCase();
           if (lang == 'zh') {
             return l.startsWith('zh') ||
@@ -216,10 +216,41 @@ class _PlayerPanelState extends State<PlayerPanel> {
           )
           .toList();
 
+  // 内嵌图形字幕（PGS/DVD）：libmpv 原生支持位图字幕渲染，按 mpv 的 sid 直接选轨。
+  List<SubtitleTrackInfo> get _burnableSubtitles =>
+      (_serverTracks?.subtitles ?? const [])
+          .where((s) => s.burnable && s.source == 'embedded')
+          .toList();
+
+  List<SubtitleTrackInfo> get _selectableSubtitles => [
+    ..._usableSubtitles,
+    ..._burnableSubtitles,
+  ];
+
   List<SubtitleTrackInfo> get _unsupportedSubtitles =>
       (_serverTracks?.subtitles ?? const [])
-          .where((s) => !s.convertible)
+          .where((s) => !s.convertible && !s.burnable)
           .toList();
+
+  /// 找到服务端字幕轨对应的 mpv subtitle track id（mpv 的 sid 从 1 起）。
+  String _mpvSubtitleSid(SubtitleTrackInfo s) {
+    final native = _nativeTracks?.subtitle ?? const <SubtitleTrack>[];
+    for (final t in native) {
+      if (t.id == 'no' || t.id == 'auto') continue;
+      if (s.title.isNotEmpty && (t.title ?? '') == s.title) return t.id;
+      final codec = (t.codec ?? '').toLowerCase();
+      if (s.isBitmap &&
+          (codec.contains('pgs') ||
+              codec.contains('dvd_sub') ||
+              codec.contains('dvb_sub'))) {
+        if (s.language.isNotEmpty &&
+            (t.language ?? '').toLowerCase() == s.language.toLowerCase()) {
+          return t.id;
+        }
+      }
+    }
+    return '${s.ordinal + 1}';
+  }
 
   Future<void> _applySubtitle() async {
     if (_disposed) return;
@@ -228,13 +259,18 @@ class _PlayerPanelState extends State<PlayerPanel> {
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
-    final found = _usableSubtitles.where((s) => s.key == _subKey).toList();
+    final found = _selectableSubtitles.where((s) => s.key == _subKey).toList();
     if (found.isEmpty) {
       _clearChunkedSubtitle();
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
     final s = found.first;
+    if (s.burnable) {
+      _clearChunkedSubtitle();
+      await _player.setSubtitleTrack(SubtitleTrack(_mpvSubtitleSid(s), null, null));
+      return;
+    }
     if (s.chunked) {
       _chunkSub = s;
       _chunkCache.clear();
@@ -503,7 +539,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   Widget _subtitleMenu() {
-    final usable = _usableSubtitles;
+    final usable = _selectableSubtitles;
     final unsupported = _unsupportedSubtitles;
     final enabled = usable.isNotEmpty || unsupported.isNotEmpty;
     return PopupMenuButton<String>(
@@ -526,7 +562,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
           PopupMenuItem(
             value: s.key,
             child: Text(
-              _subKey == s.key ? '● ${s.label}' : s.label,
+              _subKey == s.key
+                  ? '● ${s.label}${s.burnable ? '（图形字幕）' : ''}'
+                  : '${s.label}${s.burnable ? '（图形字幕）' : ''}',
               style: const TextStyle(fontSize: 13),
             ),
           ),

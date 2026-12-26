@@ -26,13 +26,13 @@ func TestSegmentArgs(t *testing.T) {
 	if len(vt) != 3 || vt[0].HWAccel != "videotoolbox" || vt[1].Name != "videotoolbox-encode" || vt[2].Encoder != "libx264" {
 		t.Fatalf("darwin attempts = %+v", vt)
 	}
-	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, vt[0]), " ")
-	for _, want := range []string{"-hwaccel videotoolbox -ss 12.000 -i in.mkv", "-t 6.000", "-c:v h264_videotoolbox -allow_sw 0 -pix_fmt yuv420p", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k -ac 2 -ar 48000 -output_ts_offset 12.000 -muxdelay 0 -muxpreload 0 -f mpegts seg.ts"} {
+	hw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 12, 6, 1920, 1280, 4_000_000, 0, vt[0], 0), " ")
+	for _, want := range []string{"-hwaccel videotoolbox -ss 12.000 -t 6.000 -i in.mkv", "-c:v h264_videotoolbox -allow_sw 0 -pix_fmt yuv420p", "-vf scale=1280:-2", "-b:v 4000000", "-c:a aac", "-b:a 160k -ac 2 -ar 48000 -output_ts_offset 12.000 -muxdelay 0 -muxpreload 0 -f mpegts seg.ts"} {
 		if !strings.Contains(hw, want) {
 			t.Fatalf("hw args missing %q: %s", want, hw)
 		}
 	}
-	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, SegmentAttempt{Encoder: "libx264"}), " ")
+	sw := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, SegmentAttempt{Encoder: "libx264"}, 0), " ")
 	if !strings.Contains(sw, "-c:v libx264") || !strings.Contains(sw, "-pix_fmt yuv420p -profile:v high") ||
 		strings.Contains(sw, "-ss") || strings.Contains(sw, "scale=") || strings.Contains(sw, "-b:v") || strings.Contains(sw, "-hwaccel") {
 		t.Fatalf("sw args = %s", sw)
@@ -41,7 +41,7 @@ func TestSegmentArgs(t *testing.T) {
 	if len(win) < 3 || win[0].Name != "cuda-nvenc" || win[1].Name != "nvenc" || win[len(win)-1].Encoder != "libx264" {
 		t.Fatalf("windows attempts = %+v", win)
 	}
-	cuda := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 0, 0, 0, win[0]), " ")
+	cuda := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 0, 0, 0, win[0], 0), " ")
 	for _, want := range []string{"-hwaccel cuda -hwaccel_output_format cuda", "-vf scale_cuda=format=nv12", "-c:v h264_nvenc -preset p1 -tune hq -rc vbr -cq 21 -b:v 0 -profile:v high", "-f mpegts seg.ts"} {
 		if !strings.Contains(cuda, want) {
 			t.Fatalf("cuda args missing %q: %s", want, cuda)
@@ -51,7 +51,7 @@ func TestSegmentArgs(t *testing.T) {
 	if winScaled[0].HWAccel != "" || winScaled[0].Encoder != "h264_nvenc" {
 		t.Fatalf("windows scaled attempts = %+v", winScaled)
 	}
-	nv := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 1920, 10_000_000, 0, winScaled[0]), " ")
+	nv := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 3840, 1920, 10_000_000, 0, winScaled[0], 0), " ")
 	for _, want := range []string{"-vf scale=1920:-2", "-c:v h264_nvenc", "-pix_fmt yuv420p", "-maxrate 10000000 -bufsize 20000000"} {
 		if !strings.Contains(nv, want) {
 			t.Fatalf("nvenc scaled args missing %q: %s", want, nv)
@@ -136,8 +136,30 @@ func TestExecCapturesStderr(t *testing.T) {
 }
 
 func TestSegmentArgsAudioTrack(t *testing.T) {
-	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 2, SegmentAttempt{Encoder: "libx264"}), " ")
+	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 2, SegmentAttempt{Encoder: "libx264"}, 0), " ")
 	if !strings.Contains(args, "-map 0:a:2?") {
 		t.Fatalf("audio map missing: %s", args)
+	}
+}
+
+func TestSegmentArgsBurnSubtitle(t *testing.T) {
+	// Bitmap subtitle burn-in: filter_complex overlay over the video, scaled
+	// after the overlay, mapped as [vout]; no -vf left over.
+	args := strings.Join(SegmentArgs("in.mkv", "seg.ts", 6, 6, 1920, 1280, 0, 0, SegmentAttempt{Encoder: "h264_videotoolbox"}, 5), " ")
+	for _, want := range []string{
+		"-filter_complex [0:v][0:5]overlay[vsub];[vsub]scale=1280:-2,format=yuv420p[vout]",
+		"-map [vout] -map 0:a:0?",
+		"-c:v h264_videotoolbox",
+	} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("burn args missing %q: %s", want, args)
+		}
+	}
+	if strings.Contains(args, "-vf ") {
+		t.Fatalf("burn args must not use -vf: %s", args)
+	}
+	plain := strings.Join(SegmentArgs("in.mkv", "seg.ts", 0, 6, 1920, 0, 0, 0, SegmentAttempt{Encoder: "libx264"}, 5), " ")
+	if !strings.Contains(plain, "[0:v][0:5]overlay[vsub];[vsub]format=yuv420p[vout]") || !strings.Contains(plain, "-map [vout]") {
+		t.Fatalf("burn no-scale args = %s", plain)
 	}
 }

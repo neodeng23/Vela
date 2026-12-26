@@ -173,12 +173,14 @@ class ApiClient {
     int limit = 60,
     int? personId,
     int? tagId,
+    int? seed,
   }) async {
     final query = <String, String>{
       'sort': sort,
       'page': '$page',
       'limit': '$limit',
     };
+    if (seed != null && seed > 0) query['seed'] = '$seed';
     if (noLibraries) {
       query['library'] = '0';
     } else if (libraryIds.isNotEmpty) {
@@ -444,9 +446,25 @@ class ApiClient {
     return Tag.fromJson(asMap(j));
   }
 
-  Future<List<Tag>> tags({int limit = 500}) async {
-    final j = await _request('GET', '/api/tags', query: {'limit': '$limit'});
+  Future<List<Tag>> tags({int limit = 500, int? libraryId}) async {
+    final j = await _request('GET', '/api/tags', query: {
+      'limit': '$limit',
+      if (libraryId != null && libraryId > 0) 'library': '$libraryId',
+    });
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
+  }
+
+  /// 单条标签增删：给作品挂上 / 解除某个标签（标签不存在时服务端自动新建）。
+  Future<void> mutateWorkTag(
+    int workId, {
+    required String tag,
+    required bool add,
+  }) async {
+    await _request(
+      'POST',
+      '/api/works/$workId/tags',
+      body: {'operation': add ? 'add' : 'remove', 'tag': tag},
+    );
   }
 
   Future<void> patchWork(int id, Map<String, dynamic> body) async {

@@ -340,6 +340,8 @@ class WorkDetail {
     this.categoryLabel = '',
     this.libraryId = 0,
     this.libraryName = '',
+    this.libraryKind = '',
+    this.climaxCount = 0,
     this.scrapeRecords = const [],
   });
 
@@ -374,6 +376,8 @@ class WorkDetail {
   final String categoryLabel;
   final int libraryId;
   final String libraryName;
+  final String libraryKind;
+  final int climaxCount;
   final List<ScrapeRecordRef> scrapeRecords;
 
   int get posterImageId {
@@ -426,6 +430,8 @@ class WorkDetail {
       categoryLabel: asStr(j['category_label']),
       libraryId: asInt(j['library_id']),
       libraryName: asStr(j['library_name']),
+      libraryKind: asStr(j['library_kind']),
+      climaxCount: asInt(j['climax_count']),
       scrapeRecords: asMapList(
         j['scrape_records'],
       ).map(ScrapeRecordRef.fromJson).toList(),
@@ -1023,6 +1029,8 @@ class SubtitleTrackInfo {
     this.isDefault = false,
     this.convertible = false,
     this.chunked = false,
+    this.bitmap = false,
+    this.burnable = false,
     this.url = '',
   });
   final String key;
@@ -1036,6 +1044,8 @@ class SubtitleTrackInfo {
   final bool isDefault;
   final bool convertible;
   final bool chunked;
+  final bool bitmap;
+  final bool burnable;
   final String url;
 
   String get label => title.isNotEmpty
@@ -1067,6 +1077,8 @@ class SubtitleTrackInfo {
         isDefault: asBool(j['default']),
         convertible: asBool(j['convertible']),
         chunked: asBool(j['chunked']),
+        bitmap: asBool(j['bitmap']),
+        burnable: asBool(j['burnable']),
         url: asStr(j['url']),
       );
 }

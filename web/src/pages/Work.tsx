@@ -249,13 +249,13 @@ export function WorkPage() {
             </div>
             {w.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{w.synopsis}</p> : null}
             {videos.length > 0 ? (
-              <div className="mt-3 space-y-1 rounded-lg border border-white/[0.06] bg-bg/40 px-3 py-2 text-xs text-muted">
+              <div className="mt-3 space-y-0.5 text-xs leading-relaxed text-dim">
                 {videos.map((f) => {
                   const libName = f.library_name || w.library_name
                   return (
-                    <div key={f.id} className="break-all leading-relaxed">
-                      <span className="text-dim">实际路径：</span>
-                      {libName ? `${libName} / ` : ''}{f.relative_path}
+                    <div key={f.id} className="break-all">
+                      <span className="mr-1.5">实际路径</span>
+                      <span className="text-muted">{libName ? `${libName} / ` : ''}{f.relative_path}</span>
                     </div>
                   )
                 })}
@@ -288,14 +288,19 @@ export function WorkPage() {
               </button>
             </div>
             <UserDims work={w} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(w.id)] })} />
-            {w.tags && w.tags.length > 0 ? (
+            {w.kind === 'jav' || (w.tags && w.tags.length > 0) ? (
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[11px] text-dim">标签</span>
-                {w.tags.map((t) => (
-                  <Link key={t.id} to="/tag/$id" params={{ id: String(t.id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
-                    {t.name}
-                  </Link>
-                ))}
+                {w.kind === 'jav' ? (
+                  <DecrackToggle work={w} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(w.id)] })} />
+                ) : null}
+                {(w.tags ?? [])
+                  .filter((t) => t.name !== DECRACK_TAG)
+                  .map((t) => (
+                    <Link key={t.id} to="/tag/$id" params={{ id: String(t.id) }} className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted hover:text-fg">
+                      {t.name}
+                    </Link>
+                  ))}
               </div>
             ) : null}
             {persons.length > 0 ? (
@@ -1302,15 +1307,79 @@ function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () => void
           {Array.from({ length: 11 }, (_, i) => i).map((v) => <option key={v} value={v}>{v === 0 ? '未评' : v}</option>)}
         </select>
       </label>
-      <label className="flex items-center gap-1.5">高潮次数
-        <input defaultValue={work.climax_count ? String(work.climax_count) : ''} disabled={busy} inputMode="numeric"
-          onBlur={(e) => {
-            const n = Number(e.target.value) || 0
-            if (n !== (work.climax_count ?? 0)) patch({ climax_count: n })
-          }}
-          className="h-8 w-16 rounded-full border border-white/10 bg-surface px-2 text-right text-xs text-fg outline-none focus:border-white/25" />
-      </label>
+      {work.library_kind !== 'mixed' ? <ClimaxButton work={work} onChanged={onChanged} /> : null}
       {msg ? <span className="text-red-400">{msg}</span> : null}
     </div>
+  )
+}
+
+// 无码破解：固定在最左边的特殊标签，点击在 enable/disable 之间切换。
+const DECRACK_TAG = '无码破解'
+
+function DecrackToggle({ work, onChanged }: { work: WorkDetail; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const active = (work.tags ?? []).some((t) => t.name === DECRACK_TAG)
+  const toggle = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await api(`/api/works/${work.id}/tags`, {
+        method: 'POST',
+        body: JSON.stringify({ operation: active ? 'remove' : 'add', tag: DECRACK_TAG }),
+      })
+      onChanged()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void toggle()}
+      aria-pressed={active}
+      title="无码破解（点击切换）"
+      className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+        active
+          ? 'border-accent/60 bg-accent/15 text-accent'
+          : 'border-dashed border-white/20 text-dim hover:border-white/35 hover:text-muted'
+      }`}
+    >
+      无码破解
+    </button>
+  )
+}
+
+// 高潮次数按键（对照 SakuraMedia/Peach）：左键 +1，右键 -1，范围 0-10。
+function ClimaxButton({ work, onChanged }: { work: WorkDetail; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const value = work.climax_count ?? 0
+  const bump = async (delta: number) => {
+    if (busy) return
+    const next = Math.max(0, Math.min(10, value + delta))
+    if (next === value) return
+    setBusy(true)
+    try {
+      await api(`/api/works/${work.id}`, { method: 'PATCH', body: JSON.stringify({ climax_count: next }) })
+      onChanged()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void bump(1)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        void bump(-1)
+      }}
+      title="左键 +1 · 右键 -1"
+      className="flex h-8 items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 text-xs text-fg transition-colors hover:border-accent/60"
+    >
+      高潮次数
+      <span className="font-semibold tabular-nums text-accent">{value}</span>
+    </button>
   )
 }

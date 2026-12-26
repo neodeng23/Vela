@@ -95,6 +95,7 @@ type workDetailJSON struct {
 	CategoryLabel       string             `json:"category_label,omitempty"`
 	LibraryID           int64              `json:"library_id,omitempty"`
 	LibraryName         string             `json:"library_name,omitempty"`
+	LibraryKind         string             `json:"library_kind,omitempty"`
 	ReleaseFamily       string             `json:"release_family,omitempty"`
 	Region              string             `json:"region,omitempty"`
 	RegionLabel         string             `json:"region_label,omitempty"`
@@ -261,6 +262,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		if lerr == nil {
 			out.LibraryID = lib.ID
 			out.LibraryName = lib.Name
+			out.LibraryKind = lib.Kind
 			if lib.Kind == "mixed" {
 				out.CategoryPath = topFolder(files[0].RelativePath)
 				out.CategoryLabel = categoryLabel(out.CategoryPath)

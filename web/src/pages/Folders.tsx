@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
   api,
@@ -7,15 +7,18 @@ import {
   type FolderBrowse,
   type FolderCoverCandidates,
   type FolderDir,
+  type Tag,
+  type WorkList,
 } from '../api'
-import { EmptyState, SectionTitle } from '../components'
+import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 
-function syncUrl(libraryId: number, path: string) {
+function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders') {
   const qs = new URLSearchParams()
   if (libraryId > 0) qs.set('library', String(libraryId))
   if (path) qs.set('path', path)
+  if (mode !== 'works') qs.set('mode', mode)
   window.history.replaceState(null, '', `/folders${qs.toString() ? `?${qs.toString()}` : ''}`)
 }
 
@@ -312,9 +315,164 @@ function FolderCard({
   )
 }
 
+type ContentSort =
+  | 'recent'
+  | 'added'
+  | 'release'
+  | 'title'
+  | 'year'
+  | 'rating'
+  | 'duration'
+  | 'watched'
+  | 'climax'
+  | 'random'
+
+const CONTENT_SORTS: { key: ContentSort; label: string }[] = [
+  { key: 'recent', label: '最近更新' },
+  { key: 'added', label: '入库时间' },
+  { key: 'release', label: '发行时间' },
+  { key: 'title', label: '标题' },
+  { key: 'year', label: '年份' },
+  { key: 'rating', label: '评分' },
+  { key: 'duration', label: '时长' },
+  { key: 'watched', label: '观看时长' },
+  { key: 'climax', label: '高潮次数' },
+  { key: 'random', label: '随机' },
+]
+
+const DECRACK_TAG_NAME = '无码破解'
+
+// 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
+// （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
+function ContentWorks({ libId, libKind }: { libId: number; libKind?: string }) {
+  const [sort, setSort] = useState<ContentSort>('recent')
+  const [seed, setSeed] = useState<number>(() => Math.floor(Math.random() * 99999) + 1)
+  const [tagId, setTagId] = useState<number>(0)
+  const qc = useQueryClient()
+  // 切换媒体库时标签列表会变，清掉当前标签筛选
+  useEffect(() => {
+    setTagId(0)
+  }, [libId])
+  // 影视库不做高潮次数（详情页也不显示）
+  const sorts = CONTENT_SORTS.filter((s) => !(s.key === 'climax' && libKind === 'mixed'))
+  const list = useInfiniteQuery({
+    queryKey: ['content-works', libId, sort, sort === 'random' ? seed : 0, tagId],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
+      if (libId > 0) qs.set('library', String(libId))
+      if (sort === 'random') qs.set('seed', String(seed))
+      if (tagId > 0) qs.set('tag_id', String(tagId))
+      return api<WorkList>('/api/works?' + qs.toString())
+    },
+    getNextPageParam: (last) => {
+      const loaded = last.page * last.limit
+      return loaded < last.total ? last.page + 1 : undefined
+    },
+  })
+  const tags = useQuery({
+    queryKey: ['tags', 'library', libId],
+    enabled: libId > 0,
+    queryFn: () => api<{ items: Tag[] }>(`/api/tags?library=${libId}`),
+  })
+  const items = list.data?.pages.flatMap((p) => p.items) ?? []
+  const total = list.data?.pages[0]?.total ?? 0
+  const tagItems = [...(tags.data?.items ?? [])].sort((a, b) => {
+    const pa = a.name === DECRACK_TAG_NAME ? 0 : 1
+    const pb = b.name === DECRACK_TAG_NAME ? 0 : 1
+    if (pa !== pb) return pa - pb
+    return (b.work_count ?? 0) - (a.work_count ?? 0)
+  })
+  const refresh = () => {
+    if (sort === 'random') {
+      setSeed(Math.floor(Math.random() * 99999) + 1)
+    } else {
+      void qc.invalidateQueries({ queryKey: ['content-works', libId] })
+    }
+  }
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value as ContentSort)}
+          aria-label="排序方式"
+          className="h-9 rounded-full border border-white/10 bg-surface px-3 text-[13px] text-muted outline-none focus:border-white/25"
+        >
+          {sorts.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={refresh}
+          title={sort === 'random' ? '换一批随机顺序' : '刷新'}
+          className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${list.isFetching ? 'animate-spin' : ''}`} /> 刷新
+        </button>
+        <span className="text-xs text-muted">共 {total} 部</span>
+      </div>
+      {tagItems.length > 0 ? (
+        <div className="no-scrollbar -mx-1 mb-4 flex items-center gap-1.5 overflow-x-auto px-1">
+          <button
+            type="button"
+            onClick={() => setTagId(0)}
+            className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
+              tagId === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
+            }`}
+          >
+            全部标签
+          </button>
+          {tagItems.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTagId(tagId === t.id ? 0 : t.id)}
+              className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
+                tagId === t.id
+                  ? 'bg-fg font-medium text-bg'
+                  : t.name === DECRACK_TAG_NAME
+                    ? 'border border-accent/40 text-accent hover:border-accent/70'
+                    : 'border border-white/10 text-muted hover:text-fg'
+              }`}
+            >
+              {t.name}
+              {t.work_count ? <span className="ml-1 text-[10px] tabular-nums opacity-70">{t.work_count}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {list.isLoading ? (
+        <PosterGridSkeleton count={18} />
+      ) : list.error ? (
+        <div className="rounded-xl border border-red-500/20 bg-surface p-4 text-sm text-red-400">
+          加载失败：{(list.error as Error).message}
+        </div>
+      ) : (
+        <PosterGrid works={items} />
+      )}
+      {list.hasNextPage ? (
+        <div className="mt-8 flex justify-center">
+          <button
+            onClick={() => list.fetchNextPage()}
+            disabled={list.isFetchingNextPage}
+            className="rounded-full border border-white/15 px-6 py-2 text-sm text-muted hover:text-fg disabled:opacity-50"
+          >
+            {list.isFetchingNextPage ? '加载中…' : '加载更多'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export default function FoldersPage() {
   const { libraries, selected, filtered, loading } = useLibraryFilter()
   const initial = new URLSearchParams(window.location.search)
+  const [mode, setMode] = useState<'works' | 'folders'>(() => (initial.get('mode') === 'folders' ? 'folders' : 'works'))
   const [libId, setLibId] = useState<number>(() => Number(initial.get('library') || 0))
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
@@ -332,7 +490,7 @@ export default function FoldersPage() {
 
   const q = useQuery({
     queryKey: ['folders', libId, path],
-    enabled: libId > 0,
+    enabled: libId > 0 && mode === 'folders',
     queryFn: () => api<FolderBrowse>(`/api/libraries/${libId}/folders?path=${encodeURIComponent(path)}`),
   })
   const data = q.data
@@ -340,11 +498,15 @@ export default function FoldersPage() {
   const goLib = (id: number) => {
     setLibId(id)
     setPath('')
-    syncUrl(id, '')
+    syncUrl(id, '', mode)
   }
   const goPath = (next: string) => {
     setPath(next)
-    syncUrl(libId, next)
+    syncUrl(libId, next, mode)
+  }
+  const switchMode = (next: 'works' | 'folders') => {
+    setMode(next)
+    syncUrl(libId, next === 'works' ? '' : path, next)
   }
 
   return (
@@ -353,17 +515,34 @@ export default function FoldersPage() {
         <div className="mr-auto min-w-0">
           <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-dim">媒体库</div>
           <h1 className="mt-1 flex items-center gap-2 text-2xl font-bold tracking-tight md:text-[28px]">
-            <FolderOpen className="h-6 w-6 text-accent" /> 目录
+            <FolderOpen className="h-6 w-6 text-accent" /> 内容
           </h1>
-          <p className="mt-1 text-xs text-muted">仓库内部实际目录结构（按扫描到的媒体文件生成）</p>
+          <p className="mt-1 text-xs text-muted">
+            {mode === 'works' ? '去掉目录结构，直接平铺影片；支持排序、随机与标签筛选' : '仓库内部实际目录结构（按扫描到的媒体文件生成）'}
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => q.refetch()}
-          className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> 刷新
-        </button>
+        <div className="flex items-center gap-1 rounded-full border border-white/10 bg-surface p-1" role="group" aria-label="内容显示模式">
+          <button
+            type="button"
+            onClick={() => switchMode('works')}
+            aria-pressed={mode === 'works'}
+            className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
+              mode === 'works' ? 'bg-fg font-medium text-bg' : 'text-muted hover:text-fg'
+            }`}
+          >
+            影片
+          </button>
+          <button
+            type="button"
+            onClick={() => switchMode('folders')}
+            aria-pressed={mode === 'folders'}
+            className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
+              mode === 'folders' ? 'bg-fg font-medium text-bg' : 'text-muted hover:text-fg'
+            }`}
+          >
+            文件夹
+          </button>
+        </div>
       </div>
 
       {activeLibs.length > 1 ? (
@@ -387,6 +566,8 @@ export default function FoldersPage() {
         <div className="py-8 text-sm text-muted">加载中…</div>
       ) : activeLibs.length === 0 || libId === 0 ? (
         <EmptyState icon={<Folder className="h-7 w-7" />} title="没有可浏览的媒体库" hint="先在左侧打开至少一个媒体库" />
+      ) : mode === 'works' ? (
+        <ContentWorks libId={libId} libKind={lib?.kind} />
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-surface px-3 py-2 text-xs text-muted">
@@ -406,6 +587,13 @@ export default function FoldersPage() {
                 </button>
               </span>
             ))}
+            <button
+              type="button"
+              onClick={() => q.refetch()}
+              className="ml-auto flex h-8 items-center gap-1.5 rounded-full border border-white/10 px-3 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> 刷新
+            </button>
           </div>
 
           {q.isLoading ? (
@@ -444,7 +632,7 @@ export default function FoldersPage() {
                       return (
                         <a
                           key={f.file_id}
-                          href={`/work/${f.work_id}?play=1&file=${f.file_id}`}
+                          href={`/work/${f.work_id}`}
                           className="group block min-w-0 content-vis"
                         >
                           <div className="relative overflow-hidden rounded-[4px] bg-surface2">

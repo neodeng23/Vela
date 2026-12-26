@@ -182,7 +182,7 @@ func (s *server) deleteDuplicateFiles(ctx context.Context, keepFileID int64, del
 			failed++
 			continue
 		}
-		if derr := s.deleteMediaFile(ctx, f, lib); derr != nil {
+		if _, derr := s.deleteMediaFile(ctx, f, lib); derr != nil {
 			results = append(results, resolveDuplicateItem{FileID: fid, Error: opErrorMessage(derr)})
 			failed++
 			continue

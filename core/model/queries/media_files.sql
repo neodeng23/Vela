@@ -77,3 +77,11 @@ SELECT * FROM (
   WHERE mf.valid = 1 AND mf.file_kind = 'video' AND mf.sha1 IS NOT NULL AND mf.sha1 != ''
 ) WHERE dup_count > 1
 ORDER BY sha1, (poster_id > 0) DESC, id;
+-- name: CountValidMediaFilesByWork :one
+SELECT COUNT(*) FROM media_file WHERE work_id = ? AND valid = 1;
+
+-- name: DeleteMediaFilesByWork :exec
+DELETE FROM media_file WHERE work_id = ?;
+
+-- name: GetMediaFileByCid :one
+SELECT * FROM media_file WHERE cid = ? ORDER BY id LIMIT 1;

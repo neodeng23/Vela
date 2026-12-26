@@ -2,13 +2,16 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"testing"
 
 	"database/sql"
 
+	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
 )
 
@@ -298,5 +301,266 @@ func TestScanSkipProbeRegistersWithoutProbing(t *testing.T) {
 	}
 	if pw.Int64 != 320 || ph.Int64 != 240 {
 		t.Fatalf("probed dims = %v x %v", pw, ph)
+	}
+}
+
+// ---- 115 move / delete continuity ------------------------------------------
+
+type fakeDir115 struct {
+	name string
+	anc  []c115.PathNode
+}
+
+type fakeC115 struct {
+	files   map[string]c115.Entry
+	dirs    map[string]fakeDir115
+	missing map[string]bool
+}
+
+func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error {
+	ids := make([]string, 0, len(f.files))
+	for id := range f.files {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if err := fn(f.files[id]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeC115) CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error) {
+	d, ok := f.dirs[cid]
+	if !ok {
+		return "", nil, &c115.Error{Kind: c115.KindNotFound, Msg: "dir not found"}
+	}
+	return d.name, d.anc, nil
+}
+
+func (f *fakeC115) DirectURLs(ctx context.Context, pickcodes []string) (map[string]c115.DirectURL, error) {
+	return nil, nil
+}
+
+func (f *fakeC115) NewRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error) {
+	return nil, errors.New("fakeC115: probe is not supported")
+}
+
+func (f *fakeC115) GetFileByID(ctx context.Context, fid string) (*c115.Entry, error) {
+	if f.missing[fid] {
+		return nil, &c115.Error{Kind: c115.KindNotFound, Msg: "file not found"}
+	}
+	if e, ok := f.files[fid]; ok {
+		c := e
+		return &c, nil
+	}
+	return nil, &c115.Error{Kind: c115.KindNotFound, Msg: "file not found"}
+}
+
+func make115Library(t *testing.T, q *model.Queries, name, kind, rootCid string) model.Library {
+	t.Helper()
+	ctx := context.Background()
+	res, err := q.CreateLibrary(ctx, model.CreateLibraryParams{
+		Name: name, Kind: kind, Source: "115", RootCid: ns(rootCid),
+		ScanSettings: "{}", Visibility: "all", CreatedAt: "2026-12-24T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	id, _ := res.LastInsertId()
+	lib, err := q.GetLibrary(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib
+}
+
+func countWorks(t *testing.T, q *model.Queries) int {
+	t.Helper()
+	var n int
+	if err := q.DB().QueryRow(`SELECT COUNT(*) FROM work`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestScan115VanishedNeedsConfirmationAndFollowsMoves(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	libA := make115Library(t, q, "J", "jav", "rootA")
+	libB := make115Library(t, q, "new", "jav", "rootB")
+	fake := &fakeC115{
+		files: map[string]c115.Entry{
+			"f1": {ID: "f1", ParentID: "d1", Name: "ABC-123.mp4", Pickcode: "pc1", Size: 10},
+		},
+		dirs: map[string]fakeDir115{
+			"d1": {name: "演员甲", anc: []c115.PathNode{{ID: "rootA", Name: "J"}}},
+			"d2": {name: "演员乙", anc: []c115.PathNode{{ID: "rootB", Name: "new"}}},
+		},
+		missing: map[string]bool{},
+	}
+	sc := &Scanner{Q: q, C115: fake, SkipProbe: true}
+	if st, err := sc.Scan(ctx, libA, nil); err != nil || st.New != 1 || st.Matched != 1 {
+		t.Fatalf("first scan = %+v err=%v", st, err)
+	}
+
+	// 1) Listing misses the file but 115 still serves it in place: keep valid.
+	scMiss := &Scanner{Q: q, C115: &hideWalkC115{inner: fake}, SkipProbe: true}
+	st, err := scMiss.Scan(ctx, libA, nil)
+	if err != nil || st.Vanished != 0 {
+		t.Fatalf("in-place miss scan = %+v err=%v", st, err)
+	}
+	rows, _ := q.ListMediaFilesByLibrary(ctx, libA.ID)
+	if len(rows) != 1 || rows[0].Valid != 1 || !rows[0].WorkID.Valid {
+		t.Fatalf("row after in-place miss = %+v", rows)
+	}
+
+	// 2) File moved to another Vela library: the row follows it (same work).
+	fake.files["f1"] = c115.Entry{ID: "f1", ParentID: "d2", Name: "ABC-123.mp4", Pickcode: "pc1", Size: 10}
+	st, err = scMiss.Scan(ctx, libA, nil)
+	if err != nil || st.Moved != 1 || st.Vanished != 0 {
+		t.Fatalf("moved scan = %+v err=%v", st, err)
+	}
+	rowsA, _ := q.ListMediaFilesByLibrary(ctx, libA.ID)
+	rowsB, _ := q.ListMediaFilesByLibrary(ctx, libB.ID)
+	if len(rowsA) != 0 || len(rowsB) != 1 {
+		t.Fatalf("rows after move A=%d B=%d", len(rowsA), len(rowsB))
+	}
+	if rowsB[0].RelativePath != "演员乙/ABC-123.mp4" || rowsB[0].LibraryID != libB.ID || rowsB[0].Valid != 1 {
+		t.Fatalf("moved row = %+v", rowsB[0])
+	}
+	if n := countWorks(t, q); n != 1 {
+		t.Fatalf("works after move = %d", n)
+	}
+
+	// 3) File gone (115 says not found): row + work are deleted.
+	fake.files = map[string]c115.Entry{}
+	fake.missing["f1"] = true
+	st, err = scMiss.Scan(ctx, libB, nil)
+	if err != nil || st.Vanished != 1 {
+		t.Fatalf("gone scan = %+v err=%v", st, err)
+	}
+	rowsB, _ = q.ListMediaFilesByLibrary(ctx, libB.ID)
+	if len(rowsB) != 0 || countWorks(t, q) != 0 {
+		t.Fatalf("after gone rows=%d works=%d", len(rowsB), countWorks(t, q))
+	}
+}
+
+// hideWalkC115 lists nothing while get_info still answers for the files.
+type hideWalkC115 struct{ inner *fakeC115 }
+
+func (h *hideWalkC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error {
+	return nil
+}
+func (h *hideWalkC115) CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error) {
+	return h.inner.CategoryPath(ctx, cid)
+}
+func (h *hideWalkC115) DirectURLs(ctx context.Context, pickcodes []string) (map[string]c115.DirectURL, error) {
+	return h.inner.DirectURLs(ctx, pickcodes)
+}
+func (h *hideWalkC115) NewRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error) {
+	return h.inner.NewRangeReader(ctx, pickcode)
+}
+func (h *hideWalkC115) GetFileByID(ctx context.Context, fid string) (*c115.Entry, error) {
+	return h.inner.GetFileByID(ctx, fid)
+}
+
+func TestScan115AdoptsFileMovedInFromAnotherLibrary(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	libA := make115Library(t, q, "J", "jav", "rootA")
+	libB := make115Library(t, q, "new", "jav", "rootB")
+	fake := &fakeC115{
+		files: map[string]c115.Entry{
+			"f1": {ID: "f1", ParentID: "d1", Name: "ABC-123.mp4", Pickcode: "pc1", Size: 10},
+		},
+		dirs: map[string]fakeDir115{
+			"d1": {name: "演员甲", anc: []c115.PathNode{{ID: "rootA", Name: "J"}}},
+			"d2": {name: "演员乙", anc: []c115.PathNode{{ID: "rootB", Name: "new"}}},
+		},
+		missing: map[string]bool{},
+	}
+	sc := &Scanner{Q: q, C115: fake, SkipProbe: true}
+	if st, err := sc.Scan(ctx, libA, nil); err != nil || st.New != 1 {
+		t.Fatalf("scan A = %+v err=%v", st, err)
+	}
+	// Moved in 115 to library B; B is scanned first.
+	fake.files["f1"] = c115.Entry{ID: "f1", ParentID: "d2", Name: "ABC-123.mp4", Pickcode: "pc1", Size: 10}
+	st, err := sc.Scan(ctx, libB, nil)
+	if err != nil || st.Moved != 1 || st.New != 0 {
+		t.Fatalf("scan B = %+v err=%v", st, err)
+	}
+	rowsB, _ := q.ListMediaFilesByLibrary(ctx, libB.ID)
+	if len(rowsB) != 1 || rowsB[0].RelativePath != "演员乙/ABC-123.mp4" || !rowsB[0].WorkID.Valid {
+		t.Fatalf("adopted row = %+v", rowsB)
+	}
+	if n := countWorks(t, q); n != 1 {
+		t.Fatalf("works after adoption = %d", n)
+	}
+	// Library A no longer owns the row: a scan of A must not delete anything.
+	st, err = sc.Scan(ctx, libA, nil)
+	if err != nil || st.Vanished != 0 || countWorks(t, q) != 1 {
+		t.Fatalf("scan A after move = %+v err=%v works=%d", st, err, countWorks(t, q))
+	}
+}
+
+func TestScanVanishedDeletesOrphanWorkAndRenameRematches(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	root := t.TempDir()
+	copyVideo(t, filepath.Join(root, "演员甲", "ABC-123.mp4"))
+	lib := makeLocalLibrary(t, q, "测试JAV", "jav", root)
+	sc := &Scanner{Q: q, SkipProbe: true}
+	if st, err := sc.Scan(ctx, lib, nil); err != nil || st.New != 1 {
+		t.Fatalf("scan = %+v err=%v", st, err)
+	}
+	rows, _ := q.ListMediaFilesByLibrary(ctx, lib.ID)
+	row := rows[0]
+	if !row.WorkID.Valid {
+		t.Fatalf("row not matched: %+v", row)
+	}
+	oldWork := row.WorkID.Int64
+
+	// Rename to a corrected number: rematch moves the file to a new work and
+	// prunes the old work (no valid file left).
+	newName := "XYZ-456.mp4"
+	if err := os.Rename(filepath.Join(root, "演员甲", "ABC-123.mp4"), filepath.Join(root, "演员甲", newName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+		LibraryID: lib.ID, ParentCid: row.ParentCid, RelativePath: "演员甲/" + newName, FileName: newName, ID: row.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.RematchFile(ctx, lib, row.ID); err != nil {
+		t.Fatalf("RematchFile: %v", err)
+	}
+	updated, err := q.GetMediaFile(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ParsedNumber.String != "XYZ-456" || !updated.WorkID.Valid || updated.WorkID.Int64 == oldWork {
+		t.Fatalf("rematched row = %+v", updated)
+	}
+	if _, err := q.GetWork(ctx, oldWork); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("old work still exists: %v", err)
+	}
+	newWork, err := q.GetWork(ctx, updated.WorkID.Int64)
+	if err != nil || newWork.JavNumber.String != "XYZ-456" {
+		t.Fatalf("new work = %+v err=%v", newWork, err)
+	}
+
+	// Delete the file on disk: the vanished row takes its work with it.
+	if err := os.Remove(filepath.Join(root, "演员甲", newName)); err != nil {
+		t.Fatal(err)
+	}
+	st, err := sc.Scan(ctx, lib, nil)
+	if err != nil || st.Vanished != 1 {
+		t.Fatalf("vanished scan = %+v err=%v", st, err)
+	}
+	left, _ := q.ListMediaFilesByLibrary(ctx, lib.ID)
+	if len(left) != 0 || countWorks(t, q) != 0 {
+		t.Fatalf("after vanish rows=%d works=%d", len(left), countWorks(t, q))
 	}
 }

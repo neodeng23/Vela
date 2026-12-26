@@ -87,7 +87,7 @@ func (s *server) handleBatchWorks(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if req.Action == "delete" {
-				if err := s.deleteMediaFile(ctx, f, lib); err != nil {
+				if _, err := s.deleteMediaFile(ctx, f, lib); err != nil {
 					item.Error = opErrorMessage(err)
 				} else {
 					item.OK = true

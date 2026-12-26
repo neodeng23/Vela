@@ -19,6 +19,7 @@ import (
 	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/personcat"
+	"github.com/neodeng23/Vela/core/portrait"
 )
 
 // PersonSource fetches a performer profile by name, mirroring Peach's flow
@@ -57,6 +58,10 @@ type PersonDraft struct {
 	DebutYear   int64
 	Aliases     []string
 	PortraitURL string // primary portrait on the profile page (avatar candidate)
+	// PortraitHeadCrop marks sources whose portrait is a full-length / glamour
+	// shot (babepedia): the avatar install crops it to a head-and-shoulders
+	// square instead of storing the whole photo.
+	PortraitHeadCrop bool
 }
 
 // PersonResult reports one performer-profile scrape.
@@ -169,7 +174,7 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 		return nil, err
 	}
 	if draft.PortraitURL != "" {
-		ok, perr := s.installPersonPortrait(ctx, p.ID, draft.PortraitURL, "scrape:"+res.Source)
+		ok, perr := s.installPersonPortrait(ctx, p.ID, draft.PortraitURL, "scrape:"+res.Source, draft.PortraitHeadCrop)
 		if perr != nil {
 			slog.Warn("person portrait install failed", "person", p.ID, "err", perr)
 		} else if ok {
@@ -186,7 +191,7 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 // installPersonPortrait downloads the source's portrait as the person's avatar
 // when the person has no avatar yet (a manual avatar / override is never
 // replaced). Returns true when a new avatar image was installed.
-func (s *Service) installPersonPortrait(ctx context.Context, personID int64, url, owner string) (bool, error) {
+func (s *Service) installPersonPortrait(ctx context.Context, personID int64, url, owner string, headCrop bool) (bool, error) {
 	if url == "" || s.DataDir == "" {
 		return false, nil
 	}
@@ -220,6 +225,14 @@ func (s *Service) installPersonPortrait(ctx context.Context, personID int64, url
 	}
 	if len(data) == 0 {
 		return false, errors.New("empty portrait")
+	}
+	if headCrop {
+		cropped, cerr := portrait.CropHeadSquare(data, portrait.DefaultSize)
+		if cerr != nil {
+			slog.Warn("portrait head crop failed, storing the original", "person", personID, "err", cerr)
+		} else {
+			data = cropped
+		}
 	}
 	w, h, _ := imageinfo.Dimensions(data)
 	idStr := strconv.FormatInt(personID, 10)

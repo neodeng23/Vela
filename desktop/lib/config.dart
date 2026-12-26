@@ -72,5 +72,69 @@ class ConfigStore {
       final file = _file();
       if (await file.exists()) await file.delete();
     } catch (_) {}
+    // Resetting the connection also forgets the pinned certificates so a
+    // reinstalled server (new self-signed CA) can be pinned again.
+    TlsPinStore.instance.clear();
+  }
+}
+
+/// Trust-on-first-use pin for the backend's self-signed HTTPS certificate.
+///
+/// The first certificate accepted for a `host:port` is remembered in
+/// `<exe dir>\vela-data\tls_pins.json`; any later connection that presents a
+/// different certificate is refused, so an attacker cannot silently swap it.
+/// Clearing the connection (or deleting the file) re-arms the first use.
+class TlsPinStore {
+  TlsPinStore({File? file}) : _file = file ?? File(tlsPinsPath());
+
+  static final TlsPinStore instance = TlsPinStore();
+
+  final File _file;
+  Map<String, String>? _pins;
+
+  Map<String, String> _read() {
+    if (_pins != null) return _pins!;
+    try {
+      if (_file.existsSync()) {
+        final doc = jsonDecode(_file.readAsStringSync());
+        if (doc is Map) {
+          _pins = {
+            for (final e in doc.entries) '${e.key}': '${e.value}',
+          };
+          return _pins!;
+        }
+      }
+    } catch (_) {
+      // unreadable pins file: treat as empty and re-pin on first use
+    }
+    _pins = {};
+    return _pins!;
+  }
+
+  static String keyOf(String host, int port) =>
+      '${host.toLowerCase()}:$port';
+
+  /// Returns true when [fingerprint] matches the pin stored for host:port,
+  /// or pins it on first use. A mismatch returns false (connection refused).
+  bool trust(String host, int port, String fingerprint) {
+    final pins = _read();
+    final key = keyOf(host, port);
+    final pinned = pins[key];
+    if (pinned != null) return pinned == fingerprint;
+    pins[key] = fingerprint;
+    try {
+      _file.parent.createSync(recursive: true);
+      _file.writeAsStringSync(jsonEncode(pins), flush: true);
+    } catch (_) {
+      // persistence is best effort; the in-memory pin still applies
+    }
+    return true;
+  }
+
+  void clear() {
+    _pins = {};
+    try {
+      if (_file.existsSync()) _file.deleteSync();
+    } catch (_) {}
   }
 }

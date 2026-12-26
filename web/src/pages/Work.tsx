@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Plus, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
 import { api, fmtDuration, type Library, type Person, type WorkDetail, type WorkFile, type WorkList } from '../api'
 import { ScrapeDialog } from '../Scrape'
@@ -114,6 +114,7 @@ export function WorkPage() {
   const [playerFileId, setPlayerFileId] = useState<number>(() => Number(new URLSearchParams(window.location.search).get('file') || 0))
   const [playing, setPlaying] = useState<boolean>(() => new URLSearchParams(window.location.search).get('play') === '1')
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
 
   useEffect(() => {
@@ -468,8 +469,16 @@ export function WorkPage() {
         <RenameFileDialog
           file={fileModal.file}
           onClose={() => setFileModal(null)}
-          onDone={() => {
+          onDone={(res) => {
+            const f = fileModal.file
             setFileModal(null)
+            // Renaming re-matches on the spot: the file may now belong to
+            // another work (or to none) — follow it.
+            if (res?.work_changed) {
+              if (res.work_id) navigate({ to: '/work/$workId', params: { workId: String(res.work_id) } })
+              else navigate({ to: '/folders', search: { library: f.library_id } })
+              return
+            }
             qc.invalidateQueries({ queryKey: ['work', workId] })
             qc.invalidateQueries({ queryKey: ['works'] })
           }}
@@ -491,8 +500,14 @@ export function WorkPage() {
         <DeleteFileDialog
           file={fileModal.file}
           onClose={() => setFileModal(null)}
-          onDone={() => {
+          onDone={(res) => {
+            const f = fileModal.file
             setFileModal(null)
+            // The work goes with its last file — leave the detail page.
+            if (res?.work_deleted) {
+              navigate({ to: '/folders', search: { library: f.library_id } })
+              return
+            }
             qc.invalidateQueries({ queryKey: ['work', workId] })
             qc.invalidateQueries({ queryKey: ['works'] })
             qc.invalidateQueries({ queryKey: ['libraries'] })
@@ -722,6 +737,8 @@ export function NotFound() {
 }
 
 
+type RenameResult = { work_id?: number | null; work_changed?: boolean }
+
 function RenameFileDialog({
   file,
   onClose,
@@ -729,7 +746,7 @@ function RenameFileDialog({
 }: {
   file: WorkFile
   onClose: () => void
-  onDone: () => void
+  onDone: (res: RenameResult | null) => void
 }) {
   const [name, setName] = useState(file.file_name)
   const [busy, setBusy] = useState(false)
@@ -744,11 +761,11 @@ function RenameFileDialog({
     }
     setBusy(true)
     try {
-      await api(`/api/files/${file.id}/rename`, {
+      const res = await api<RenameResult>(`/api/files/${file.id}/rename`, {
         method: 'POST',
         body: JSON.stringify({ name: next }),
       })
-      onDone()
+      onDone(res)
     } catch (e2) {
       setErr((e2 as Error).message)
     } finally {
@@ -798,7 +815,7 @@ function DeleteFileDialog({
 }: {
   file: WorkFile
   onClose: () => void
-  onDone: () => void
+  onDone: (res: { work_deleted?: boolean } | null) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -806,8 +823,8 @@ function DeleteFileDialog({
     setBusy(true)
     setErr('')
     try {
-      await api(`/api/files/${file.id}`, { method: 'DELETE' })
-      onDone()
+      const res = await api<{ work_deleted?: boolean }>(`/api/files/${file.id}`, { method: 'DELETE' })
+      onDone(res)
     } catch (e) {
       setErr((e as Error).message)
     } finally {
@@ -820,7 +837,7 @@ function DeleteFileDialog({
         <div className="flex items-start gap-3 rounded-lg border border-red-500/25 bg-red-500/[0.06] p-3 text-xs leading-relaxed text-red-200">
           <Trash2 className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            将删除「{file.file_name}」（{fmtBytes(file.size_bytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；作品记录保留。
+            将删除「{file.file_name}」（{fmtBytes(file.size_bytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录（含刮削资料、标签、封面）一并删除。
           </div>
         </div>
         {err ? <div className="text-xs text-red-300">{err}</div> : null}

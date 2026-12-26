@@ -213,7 +213,7 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 	}
 	detail, _ := json.Marshal(stat)
 	slog.Info("scan done", "library", lib.Name, "job", jobID,
-		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished,
+		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished, "moved", stat.Moved,
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
 		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk)
 	_ = s.q.FinishJob(bg, model.FinishJobParams{

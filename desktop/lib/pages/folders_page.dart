@@ -451,7 +451,7 @@ class _FoldersPageState extends State<FoldersPage> {
                       for (final f in _data!.files)
                         SizedBox(
                           width: width,
-                          child: _FolderFileCard(api: widget.api, file: f),
+                          child: _FolderFileCard(api: widget.api, file: f, onReturned: () => _load(_path)),
                         ),
                     ],
                   );
@@ -647,24 +647,31 @@ class _FolderCard extends StatelessWidget {
 }
 
 class _FolderFileCard extends StatelessWidget {
-  const _FolderFileCard({required this.api, required this.file});
+  const _FolderFileCard({
+    required this.api,
+    required this.file,
+    this.onReturned,
+  });
   final ApiClient api;
   final FolderFile file;
+  final VoidCallback? onReturned;
 
   @override
   Widget build(BuildContext context) {
     final shape = file.coverShape == 'landscape' ? 3 / 2 : 2 / 3;
     return InkWell(
       onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => WorkDetailPage(
-              api: api,
-              workId: file.workId,
-              title: file.displayTitle,
-            ),
-          ),
-        );
+        Navigator.of(context)
+            .push(
+              MaterialPageRoute<void>(
+                builder: (_) => WorkDetailPage(
+                  api: api,
+                  workId: file.workId,
+                  title: file.displayTitle,
+                ),
+              ),
+            )
+            .then((_) => onReturned?.call());
       },
       borderRadius: BorderRadius.circular(4),
       child: Column(
@@ -1397,15 +1404,19 @@ class _ContentWorksState extends State<_ContentWorks> {
   }
 
   void _openWork(WorkCard w) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => WorkDetailPage(
-          api: widget.api,
-          workId: w.id,
-          title: w.title,
-        ),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => WorkDetailPage(
+              api: widget.api,
+              workId: w.id,
+              title: w.title,
+            ),
+          ),
+        )
+        .then((_) {
+          if (mounted) _refresh();
+        });
   }
 
   @override

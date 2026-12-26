@@ -28,6 +28,7 @@ type C115 interface {
 	CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error)
 	DirectURLs(ctx context.Context, pickcodes []string) (map[string]c115.DirectURL, error)
 	NewRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error)
+	GetFileByID(ctx context.Context, fid string) (*c115.Entry, error)
 }
 
 // Scanner runs one library scan at a time against a DB.
@@ -56,6 +57,7 @@ type Stat struct {
 	New         int   `json:"new"`
 	Changed     int   `json:"changed"`
 	Vanished    int   `json:"vanished"`
+	Moved       int   `json:"moved"`
 	Matched     int   `json:"matched"`
 	Unmatched   int   `json:"unmatched"`
 	Probed      int   `json:"probed"`
@@ -175,6 +177,47 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	var videoTasks, otherTasks []task
 	var probeRetry []model.ListMediaFilesByLibraryRow
 
+	// A 115 file absent from this library's rows may still be known: the same
+	// cid can have been moved here from another Vela library. Adopt that row
+	// (library_id + path follow the file) instead of inserting a duplicate —
+	// a move keeps the record.
+	if lib.Source == "115" && s.C115 != nil {
+		for i := range snaps {
+			sf := &snaps[i]
+			if sf.CID == "" {
+				continue
+			}
+			if _, ok := byKey[sf.Key]; ok {
+				continue
+			}
+			prev, perr := s.Q.GetMediaFileByCid(ctx, ns(sf.CID))
+			if errors.Is(perr, sql.ErrNoRows) {
+				continue
+			}
+			if perr != nil {
+				return st.stat, perr
+			}
+			if prev.LibraryID == lib.ID {
+				continue
+			}
+			if uerr := s.Q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+				LibraryID: lib.ID, ParentCid: ns(sf.ParentCID), RelativePath: sf.RelativePath, FileName: sf.FileName, ID: prev.ID,
+			}); uerr != nil {
+				return st.stat, uerr
+			}
+			moved := rowFromMediaFile(prev)
+			moved.LibraryID = lib.ID
+			moved.ParentCid = ns(sf.ParentCID)
+			moved.RelativePath = sf.RelativePath
+			moved.FileName = sf.FileName
+			if rerr := s.rematchRow(ctx, lib, moved); rerr != nil {
+				return st.stat, rerr
+			}
+			byKey[sf.Key] = moved
+			st.stat.Moved++
+		}
+	}
+
 	seen := make(map[string]bool, len(snaps))
 	for i := range snaps {
 		sf := &snaps[i]
@@ -228,12 +271,33 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	}
 
 	// Vanished files: only reachable because enumeration succeeded above.
+	// On 115 a missing listing entry is confirmed with the source first (a
+	// listing can miss a file it still serves; a file moved to another Vela
+	// library is relocated, not forgotten).
+	var vanished []model.ListMediaFilesByLibraryRow
 	for key, row := range byKey {
 		if !seen[key] && row.Valid == 1 {
-			if err := s.Q.MarkMediaFileInvalid(ctx, row.ID); err != nil {
-				return st.stat, err
+			vanished = append(vanished, row)
+		}
+	}
+	if len(vanished) > 0 && lib.Source == "115" && s.C115 != nil {
+		confirmed, cerr := s.confirmVanished115(ctx, st, vanished)
+		if cerr != nil {
+			return st.stat, cerr
+		}
+		vanished = confirmed
+	}
+	for _, row := range vanished {
+		if err := s.Q.MarkMediaFileInvalid(ctx, row.ID); err != nil {
+			return st.stat, err
+		}
+		st.stat.Vanished++
+		// A work exists only while it has a valid file: losing the last one
+		// deletes the record instead of leaving an orphan work.
+		if row.WorkID.Valid {
+			if _, perr := s.Q.PruneOrphanWork(ctx, row.WorkID.Int64); perr != nil {
+				return st.stat, perr
 			}
-			st.stat.Vanished++
 		}
 	}
 
@@ -687,6 +751,11 @@ func (s *Scanner) processVideo(ctx context.Context, st *scanState, sf *snapFile,
 		}); err != nil {
 			return err
 		}
+		if row.WorkID.Valid && row.WorkID.Int64 != workID.Int64 {
+			if _, err := s.Q.PruneOrphanWork(ctx, row.WorkID.Int64); err != nil {
+				return err
+			}
+		}
 		if prof != nil || probeErr != "" {
 			if err := s.writeProbe(ctx, id, prof, probeErr); err != nil {
 				return err
@@ -760,9 +829,6 @@ func (s *Scanner) writeProbe(ctx context.Context, id int64, prof *probe.Profile,
 }
 
 func (s *Scanner) writeEpisodes(ctx context.Context, id int64, epIDs []int64) error {
-	if len(epIDs) == 0 {
-		return nil
-	}
 	if err := s.Q.DeleteFileEpisodes(ctx, id); err != nil {
 		return err
 	}
@@ -1111,4 +1177,187 @@ func boolInt(b bool) int64 {
 		return 1
 	}
 	return 0
+}
+
+// ---- move / rename continuity ---------------------------------------------
+
+// rowFromMediaFile projects a full media_file row onto the shape the scan
+// pipeline works with (the column list of ListMediaFilesByLibrary).
+func rowFromMediaFile(f model.MediaFile) model.ListMediaFilesByLibraryRow {
+	return model.ListMediaFilesByLibraryRow{
+		ID: f.ID, LibraryID: f.LibraryID, WorkID: f.WorkID, FileKind: f.FileKind,
+		Cid: f.Cid, Pickcode: f.Pickcode, ParentCid: f.ParentCid, MtimeNs: f.MtimeNs,
+		Sha1: f.Sha1, SizeBytes: f.SizeBytes, RelativePath: f.RelativePath, FileName: f.FileName,
+		ParsedNumber: f.ParsedNumber, Edition: f.Edition, ParseError: f.ParseError,
+		MatchStatus: f.MatchStatus, EpisodeRange: f.EpisodeRange, Valid: f.Valid,
+		ProbedAt: f.ProbedAt, ProbeError: f.ProbeError,
+	}
+}
+
+// RematchFile re-parses one existing media_file after its name or location
+// changed: the same naming + work matching a scan runs, without probing.
+// When the file lands on another work and the old work is left without valid
+// files, the old work is pruned.
+func (s *Scanner) RematchFile(ctx context.Context, lib model.Library, fileID int64) error {
+	f, err := s.Q.GetMediaFile(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	return s.rematchRow(ctx, lib, rowFromMediaFile(f))
+}
+
+func (s *Scanner) rematchRow(ctx context.Context, lib model.Library, row model.ListMediaFilesByLibraryRow) error {
+	p := naming.Parse(lib.Kind, dirPartsOf(row.RelativePath), row.FileName)
+	workID, matched, parseErr, epRange, epIDs, err := s.matchWork(ctx, lib, p)
+	if err != nil {
+		return err
+	}
+	status := "unmatched"
+	if matched {
+		status = "matched"
+	}
+	var parsedNumber, edition sql.NullString
+	if p.Number != "" {
+		parsedNumber = ns(p.Number)
+	}
+	if p.Edition != "" {
+		edition = ns(p.Edition)
+	}
+	if err := s.Q.UpdateMediaFileParsed(ctx, model.UpdateMediaFileParsedParams{
+		ParsedNumber: parsedNumber,
+		Edition:      edition,
+		ParseError:   ns(parseErr),
+		MatchStatus:  status,
+		WorkID:       workID,
+		EpisodeRange: ns(epRange),
+		ID:           row.ID,
+	}); err != nil {
+		return err
+	}
+	if err := s.writeEpisodes(ctx, row.ID, epIDs); err != nil {
+		return err
+	}
+	if row.WorkID.Valid && row.WorkID.Int64 != workID.Int64 {
+		if _, err := s.Q.PruneOrphanWork(ctx, row.WorkID.Int64); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// confirmVanished115 checks every vanished 115 row against the source before
+// it is marked invalid. A 115 listing can miss a file it still serves, so a
+// row only counts as gone when its folder is gone or get_info says not-found
+// (any other error leaves the row valid). A file that now sits in another
+// Vela library is relocated instead — a move keeps the record.
+func (s *Scanner) confirmVanished115(ctx context.Context, st *scanState, rows []model.ListMediaFilesByLibraryRow) ([]model.ListMediaFilesByLibraryRow, error) {
+	var libs []model.Library
+	libsLoaded := false
+	dirAlive := map[string]bool{}
+	parentAlive := func(cid string) bool {
+		if v, ok := dirAlive[cid]; ok {
+			return v
+		}
+		alive := true
+		if cid != "" {
+			if _, _, err := s.C115.CategoryPath(ctx, cid); err != nil && c115.IsKind(err, c115.KindNotFound) {
+				alive = false
+			}
+		}
+		dirAlive[cid] = alive
+		return alive
+	}
+	var gone []model.ListMediaFilesByLibraryRow
+	for _, row := range rows {
+		cid := row.Cid.String
+		if cid == "" {
+			gone = append(gone, row)
+			continue
+		}
+		if pid := row.ParentCid.String; pid != "" && !parentAlive(pid) {
+			gone = append(gone, row)
+			continue
+		}
+		entry, err := s.C115.GetFileByID(ctx, cid)
+		if err != nil {
+			if c115.IsKind(err, c115.KindNotFound) {
+				gone = append(gone, row)
+			}
+			continue
+		}
+		if entry == nil || entry.ParentID == row.ParentCid.String {
+			continue
+		}
+		if !libsLoaded {
+			var lerr error
+			libs, lerr = s.Q.ListLibraries(ctx)
+			if lerr != nil {
+				return nil, lerr
+			}
+			libsLoaded = true
+		}
+		moved, merr := s.relocate115Row(ctx, st, row, entry, libs)
+		if merr != nil {
+			return nil, merr
+		}
+		if !moved {
+			gone = append(gone, row)
+		}
+	}
+	return gone, nil
+}
+
+// relocate115Row follows a file that 115 moved out of this library: when its
+// new parent chain sits under another Vela library root the media_file row
+// moves there (library_id, parent_cid, relative_path) and is re-parsed for
+// that library's kind. Returns false when the new place belongs to no Vela
+// library (the file left the library for good).
+func (s *Scanner) relocate115Row(ctx context.Context, st *scanState, row model.ListMediaFilesByLibraryRow, entry *c115.Entry, libs []model.Library) (bool, error) {
+	parent := entry.ParentID
+	if parent == "" {
+		return false, nil
+	}
+	name, anc, err := s.C115.CategoryPath(ctx, parent)
+	if err != nil || name == "" {
+		return false, nil
+	}
+	chain := make([]c115.PathNode, 0, len(anc)+1)
+	chain = append(chain, anc...)
+	chain = append(chain, c115.PathNode{ID: parent, Name: name})
+	for i, n := range chain {
+		var target *model.Library
+		for j := range libs {
+			if libs[j].Source == "115" && libs[j].ID != st.lib.ID && libs[j].RootCid.String != "" && libs[j].RootCid.String == n.ID {
+				target = &libs[j]
+				break
+			}
+		}
+		if target == nil {
+			continue
+		}
+		parts := make([]string, 0, len(chain)-i-1)
+		for _, p := range chain[i+1:] {
+			parts = append(parts, p.Name)
+		}
+		rel := entry.Name
+		if len(parts) > 0 {
+			rel = strings.Join(parts, "/") + "/" + entry.Name
+		}
+		if err := s.Q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+			LibraryID: target.ID, ParentCid: ns(parent), RelativePath: rel, FileName: entry.Name, ID: row.ID,
+		}); err != nil {
+			return false, err
+		}
+		moved := row
+		moved.LibraryID = target.ID
+		moved.ParentCid = ns(parent)
+		moved.RelativePath = rel
+		moved.FileName = entry.Name
+		if err := s.rematchRow(ctx, *target, moved); err != nil {
+			return false, err
+		}
+		st.stat.Moved++
+		return true, nil
+	}
+	return false, nil
 }

@@ -231,11 +231,12 @@ func (b *Babepedia) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraf
 		return nil, fmt.Errorf("babepedia profile identity mismatch: %q", found)
 	}
 	d := &PersonDraft{
-		Source:      "babepedia",
-		SourceID:    strings.TrimPrefix(babepediaURLRe.FindString(finalURL), b.base()+"/babe/"),
-		URL:         finalURL,
-		MatchedName: found,
-		Aliases:     aka,
+		Source:           "babepedia",
+		SourceID:         strings.TrimPrefix(babepediaURLRe.FindString(finalURL), b.base()+"/babe/"),
+		URL:              finalURL,
+		MatchedName:      found,
+		Aliases:          aka,
+		PortraitHeadCrop: true,
 	}
 	if d.SourceID == "" {
 		d.SourceID = found

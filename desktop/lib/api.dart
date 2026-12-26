@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'config.dart';
 import 'models.dart';
 
 /// Error returned by the Vela server (or a transport failure wrapped by it).
@@ -32,8 +33,24 @@ class ApiClient {
   ApiClient(String baseUrl) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), '') {
     _http.connectionTimeout = const Duration(seconds: 8);
     // The server's HTTPS listener uses a self-signed CA (for /vr WebXR);
-    // connection mode talks to the user's own Mac on the LAN.
-    _http.badCertificateCallback = (cert, host, port) => true;
+    // connection mode talks to the user's own Mac on the LAN. Trust on first
+    // use: the first certificate for a host:port is pinned, a later different
+    // one is refused (see TlsPinStore).
+    _http.badCertificateCallback = (cert, host, port) {
+      final ok = TlsPinStore.instance.trust(host, port, _hexFingerprint(cert.sha1));
+      if (!ok) _tlsPinMismatch = '$host:$port';
+      return ok;
+    };
+  }
+
+  String? _tlsPinMismatch;
+
+  static String _hexFingerprint(List<int> bytes) {
+    final b = StringBuffer();
+    for (final v in bytes) {
+      b.write(v.toRadixString(16).padLeft(2, '0'));
+    }
+    return b.toString();
   }
 
   final String baseUrl;
@@ -88,17 +105,33 @@ class ApiClient {
     Map<String, String>? query,
     Object? body,
   }) async {
-    final req = await _http
-        .openUrl(method, resolveUri(path, query))
-        .timeout(const Duration(seconds: 10));
-    req.headers.set('Accept', 'application/json');
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
+    try {
+      final req = await _http
+          .openUrl(method, resolveUri(path, query))
+          .timeout(const Duration(seconds: 10));
+      req.headers.set('Accept', 'application/json');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final resp = await req.close().timeout(const Duration(seconds: 40));
+      final text = await resp.transform(utf8.decoder).join();
+      return await _decodeResponse(resp, text);
+    } on HandshakeException catch (e) {
+      throw _tlsError(e);
     }
-    final resp = await req.close().timeout(const Duration(seconds: 40));
-    final text = await resp.transform(utf8.decoder).join();
-    return _decodeResponse(resp, text);
+  }
+
+  Object _tlsError(HandshakeException e) {
+    final host = _tlsPinMismatch;
+    if (host != null) {
+      return ApiException(
+        0,
+        '服务器证书与首次连接时不一致（$host）：可能是中间人攻击，或服务器重装了证书。'
+        '确认服务器无误后，请在启动页「重置连接」再重新连接。',
+      );
+    }
+    return e;
   }
 
   Future<dynamic> _multipart(
@@ -135,15 +168,19 @@ class ApiClient {
     write('Content-Type: $contentType\r\n\r\n');
     b.add(bytes);
     write('\r\n--$boundary--\r\n');
-    final req = await _http
-        .openUrl(method, resolveUri(path))
-        .timeout(const Duration(seconds: 15));
-    req.headers.set('Accept', 'application/json');
-    req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
-    req.add(b.takeBytes());
-    final resp = await req.close().timeout(const Duration(seconds: 90));
-    final text = await resp.transform(utf8.decoder).join();
-    return _decodeResponse(resp, text);
+    try {
+      final req = await _http
+          .openUrl(method, resolveUri(path))
+          .timeout(const Duration(seconds: 15));
+      req.headers.set('Accept', 'application/json');
+      req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
+      req.add(b.takeBytes());
+      final resp = await req.close().timeout(const Duration(seconds: 90));
+      final text = await resp.transform(utf8.decoder).join();
+      return await _decodeResponse(resp, text);
+    } on HandshakeException catch (e) {
+      throw _tlsError(e);
+    }
   }
 
   Future<dynamic> get(String path, {Map<String, String>? query}) =>
@@ -568,8 +605,23 @@ class ApiClient {
     );
   }
 
-  Future<void> renameFile(int fileId, String name) async {
-    await _request('POST', '/api/files/$fileId/rename', body: {'name': name});
+  /// Renames a media file. The server re-parses and re-matches the file on
+  /// the spot: returns the work it belongs to now (null = unmatched) and
+  /// whether that differs from the work it belonged to before.
+  Future<({int? workId, bool workChanged})> renameFile(
+    int fileId,
+    String name,
+  ) async {
+    final res = await _request(
+      'POST',
+      '/api/files/$fileId/rename',
+      body: {'name': name},
+    );
+    final m = res is Map ? res : const {};
+    return (
+      workId: (m['work_id'] as num?)?.toInt(),
+      workChanged: m['work_changed'] == true,
+    );
   }
 
   Future<void> moveFile(
@@ -589,8 +641,11 @@ class ApiClient {
     );
   }
 
-  Future<void> deleteFile(int fileId) async {
-    await _request('DELETE', '/api/files/$fileId');
+  /// Deletes a media file. Returns true when its work was deleted with it
+  /// (the file was the work's last valid file).
+  Future<bool> deleteFile(int fileId) async {
+    final res = await _request('DELETE', '/api/files/$fileId');
+    return res is Map && res['work_deleted'] == true;
   }
 
   Future<dynamic> browse115(String cid) async {

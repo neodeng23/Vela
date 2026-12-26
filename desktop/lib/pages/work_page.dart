@@ -807,11 +807,30 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             ),
           const SizedBox(width: 6),
           _smallBtn('改名', () async {
-            final ok = await showDialog<bool>(
+            final res = await showDialog<({int? workId, bool workChanged})>(
               context: context,
               builder: (_) => _RenameDialog(api: widget.api, file: f),
             );
-            if (ok == true) widget.onChanged();
+            if (res == null || !mounted) return;
+            // A rename re-matches on the spot: the file may now belong to
+            // another work (or to none) — follow it.
+            if (res.workChanged) {
+              if (res.workId != null) {
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WorkDetailPage(
+                      api: widget.api,
+                      workId: res.workId!,
+                      title: '',
+                    ),
+                  ),
+                );
+              } else {
+                Navigator.of(context).pop(true);
+              }
+              return;
+            }
+            widget.onChanged();
           }),
           const SizedBox(width: 6),
           _smallBtn('移动到', () async {
@@ -827,11 +846,17 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
           ],
           const SizedBox(width: 6),
           _smallBtn('删除', danger: true, () async {
-            final ok = await showDialog<bool>(
+            final res = await showDialog<String>(
               context: context,
               builder: (_) => _DeleteDialog(api: widget.api, file: f),
             );
-            if (ok == true) widget.onChanged();
+            if (res == null || !mounted) return;
+            // The work goes with its last file — leave the detail page.
+            if (res == 'work_deleted') {
+              Navigator.of(context).pop(true);
+              return;
+            }
+            widget.onChanged();
           }),
         ],
       ),
@@ -1729,8 +1754,8 @@ class _RenameDialogState extends State<_RenameDialog> {
       _err = '';
     });
     try {
-      await widget.api.renameFile(widget.file.id, next);
-      if (mounted) Navigator.of(context).pop(true);
+      final res = await widget.api.renameFile(widget.file.id, next);
+      if (mounted) Navigator.of(context).pop(res);
     } catch (e) {
       if (mounted) setState(() => _err = friendlyError(e));
     } finally {
@@ -1804,8 +1829,10 @@ class _DeleteDialogState extends State<_DeleteDialog> {
       _err = '';
     });
     try {
-      await widget.api.deleteFile(widget.file.id);
-      if (mounted) Navigator.of(context).pop(true);
+      final workDeleted = await widget.api.deleteFile(widget.file.id);
+      if (mounted) {
+        Navigator.of(context).pop(workDeleted ? 'work_deleted' : 'ok');
+      }
     } catch (e) {
       if (mounted) setState(() => _err = friendlyError(e));
     } finally {
@@ -1830,7 +1857,7 @@ class _DeleteDialogState extends State<_DeleteDialog> {
             ),
             const SizedBox(height: 10),
             Text(
-              '将删除「${widget.file.fileName}」（${formatBytes(widget.file.sizeBytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；作品记录保留。',
+              '将删除「${widget.file.fileName}」（${formatBytes(widget.file.sizeBytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录（含刮削资料、标签、封面）一并删除。',
               style: TextStyle(
                 fontSize: 12,
                 height: 1.6,

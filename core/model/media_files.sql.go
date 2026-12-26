@@ -24,12 +24,32 @@ func (q *Queries) AttachMediaFileToWork(ctx context.Context, arg AttachMediaFile
 	return err
 }
 
+const countValidMediaFilesByWork = `-- name: CountValidMediaFilesByWork :one
+SELECT COUNT(*) FROM media_file WHERE work_id = ? AND valid = 1
+`
+
+func (q *Queries) CountValidMediaFilesByWork(ctx context.Context, workID sql.NullInt64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countValidMediaFilesByWork, workID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteFileEpisodes = `-- name: DeleteFileEpisodes :exec
 DELETE FROM file_episode WHERE media_file_id = ?
 `
 
 func (q *Queries) DeleteFileEpisodes(ctx context.Context, mediaFileID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteFileEpisodes, mediaFileID)
+	return err
+}
+
+const deleteMediaFilesByWork = `-- name: DeleteMediaFilesByWork :exec
+DELETE FROM media_file WHERE work_id = ?
+`
+
+func (q *Queries) DeleteMediaFilesByWork(ctx context.Context, workID sql.NullInt64) error {
+	_, err := q.db.ExecContext(ctx, deleteMediaFilesByWork, workID)
 	return err
 }
 
@@ -48,6 +68,52 @@ SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, 
 
 func (q *Queries) GetMediaFile(ctx context.Context, id int64) (MediaFile, error) {
 	row := q.db.QueryRowContext(ctx, getMediaFile, id)
+	var i MediaFile
+	err := row.Scan(
+		&i.ID,
+		&i.LibraryID,
+		&i.WorkID,
+		&i.FileKind,
+		&i.Cid,
+		&i.Pickcode,
+		&i.ParentCid,
+		&i.MtimeNs,
+		&i.Sha1,
+		&i.SizeBytes,
+		&i.RelativePath,
+		&i.FileName,
+		&i.ParsedNumber,
+		&i.Edition,
+		&i.ParseError,
+		&i.MatchStatus,
+		&i.Container,
+		&i.VideoCodec,
+		&i.AudioCodec,
+		&i.PixelFormat,
+		&i.Width,
+		&i.Height,
+		&i.Bitrate,
+		&i.Fps,
+		&i.HasBframesNoCtts,
+		&i.DurationSec,
+		&i.Projection,
+		&i.DiscIndex,
+		&i.DiscIndexPinned,
+		&i.EpisodeRange,
+		&i.Valid,
+		&i.ProbeError,
+		&i.ProbedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getMediaFileByCid = `-- name: GetMediaFileByCid :one
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE cid = ? ORDER BY id LIMIT 1
+`
+
+func (q *Queries) GetMediaFileByCid(ctx context.Context, cid sql.NullString) (MediaFile, error) {
+	row := q.db.QueryRowContext(ctx, getMediaFileByCid, cid)
 	var i MediaFile
 	err := row.Scan(
 		&i.ID,

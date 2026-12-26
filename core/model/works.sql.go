@@ -79,6 +79,15 @@ func (q *Queries) CreateWork(ctx context.Context, arg CreateWorkParams) (sql.Res
 	)
 }
 
+const deleteWork = `-- name: DeleteWork :exec
+DELETE FROM work WHERE id = ?
+`
+
+func (q *Queries) DeleteWork(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteWork, id)
+	return err
+}
+
 const findWesternWorkByTitle = `-- name: FindWesternWorkByTitle :one
 SELECT id, kind, tmdb_id, jav_number, imdb_id, external_ids, title, original_title, sort_title, tagline, year, release_date, end_date, duration_sec, synopsis, critic_rating, community_rating, official_rating, homepage_url, production_companies, production_countries, genres, status, air_day_of_week, air_time, display_order, is_hd, aspect_ratio, collection_id, series_id, season_id, episode_number, episode_number_end, air_date, airs_before_season, airs_before_episode, airs_after_season, maker, label, director, series_name, release_family, region, climax_count, is_decoded, user_rating, is_favorite, is_watched, field_owners, updated_at, created_at FROM work WHERE kind = 'jav' AND release_family = 'western' AND title = ? ORDER BY id LIMIT 1
 `
@@ -502,6 +511,33 @@ func (q *Queries) GetWorkByTmdbID(ctx context.Context, tmdbID sql.NullString) (W
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listEpisodesBySeries = `-- name: ListEpisodesBySeries :many
+SELECT id FROM work WHERE series_id = ? ORDER BY id
+`
+
+func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID sql.NullInt64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listEpisodesBySeries, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSeriesValidMediaFiles = `-- name: ListSeriesValidMediaFiles :many

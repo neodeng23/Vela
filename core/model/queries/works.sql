@@ -50,3 +50,9 @@ SELECT mf.* FROM media_file mf
 JOIN work ew ON ew.id = mf.work_id
 WHERE ew.series_id = ? AND ew.kind = 'episode' AND mf.valid = 1
 ORDER BY mf.id;
+
+-- name: ListEpisodesBySeries :many
+SELECT id FROM work WHERE series_id = ? ORDER BY id;
+
+-- name: DeleteWork :exec
+DELETE FROM work WHERE id = ?;

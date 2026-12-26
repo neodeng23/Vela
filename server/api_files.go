@@ -13,9 +13,12 @@ import (
 
 	"sort"
 
+	"log/slog"
+
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/naming"
+	"github.com/neodeng23/Vela/core/scan"
 )
 
 func writeFileOpError(w http.ResponseWriter, err error) {
@@ -117,7 +120,26 @@ func (s *server) handleFileRename(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "file_name": name, "relative_path": newRel})
+	// A rename is usually a correction of the number/title: re-parse and
+	// re-match this file right away instead of waiting for the next scan.
+	if err := (&scan.Scanner{Q: s.q}).RematchFile(ctx, lib, f.ID); err != nil {
+		slog.Warn("rematch after rename failed", "file", f.ID, "err", err)
+	}
+	newWorkID, workChanged := f.WorkID, false
+	if updated, gerr := s.q.GetMediaFile(ctx, f.ID); gerr == nil {
+		if updated.WorkID.Valid != f.WorkID.Valid || (updated.WorkID.Valid && updated.WorkID.Int64 != f.WorkID.Int64) {
+			workChanged = true
+		}
+		newWorkID = updated.WorkID
+	}
+	var workIDOut any
+	if newWorkID.Valid {
+		workIDOut = newWorkID.Int64
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "file_name": name, "relative_path": newRel,
+		"work_id": workIDOut, "work_changed": workChanged,
+	})
 }
 
 type httpStatusError struct {
@@ -137,33 +159,43 @@ func writeOpError(w http.ResponseWriter, err error) {
 }
 
 // deleteMediaFile deletes one file at its source (115 recycle bin / local
-// os.Remove) and marks the media_file row invalid.
-func (s *server) deleteMediaFile(ctx context.Context, f model.MediaFile, lib model.Library) error {
+// os.Remove), marks the media_file row invalid and prunes the work once no
+// valid file is left — a deleted file takes its record with it (no orphan
+// works). Returns true when the work was deleted.
+func (s *server) deleteMediaFile(ctx context.Context, f model.MediaFile, lib model.Library) (bool, error) {
 	switch lib.Source {
 	case "115":
 		cli := s.files115()
 		if cli == nil {
-			return &httpStatusError{http.StatusServiceUnavailable, "115 is not configured"}
+			return false, &httpStatusError{http.StatusServiceUnavailable, "115 is not configured"}
 		}
 		fid := f.Cid.String
 		if fid == "" {
-			return &httpStatusError{http.StatusConflict, "file has no 115 cid"}
+			return false, &httpStatusError{http.StatusConflict, "file has no 115 cid"}
 		}
 		if err := cli.Delete(ctx, []string{fid}, f.ParentCid.String); err != nil {
-			return err
+			return false, err
 		}
 	case "local":
 		full := filepath.Join(lib.RootPath.String, filepath.FromSlash(f.RelativePath))
 		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-			return &httpStatusError{http.StatusInternalServerError, err.Error()}
+			return false, &httpStatusError{http.StatusInternalServerError, err.Error()}
 		}
 	default:
-		return &httpStatusError{http.StatusBadGateway, "unsupported library source"}
+		return false, &httpStatusError{http.StatusBadGateway, "unsupported library source"}
 	}
 	if err := s.q.MarkMediaFileInvalid(ctx, f.ID); err != nil {
-		return &httpStatusError{http.StatusInternalServerError, err.Error()}
+		return false, &httpStatusError{http.StatusInternalServerError, err.Error()}
 	}
-	return nil
+	if !f.WorkID.Valid {
+		return false, nil
+	}
+	deleted, err := s.q.PruneOrphanWork(ctx, f.WorkID.Int64)
+	if err != nil {
+		slog.Warn("prune orphan work failed", "work", f.WorkID.Int64, "err", err)
+		return false, nil
+	}
+	return deleted, nil
 }
 
 // handleFileDelete deletes one media file: 115 goes to the recycle bin
@@ -189,11 +221,12 @@ func (s *server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := s.deleteMediaFile(ctx, f, lib); err != nil {
+	workDeleted, err := s.deleteMediaFile(ctx, f, lib)
+	if err != nil {
 		writeOpError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "work_deleted": workDeleted})
 }
 
 // relativePathFor115Move rebuilds the moved file's relative path inside the

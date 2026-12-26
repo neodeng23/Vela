@@ -132,6 +132,15 @@ func javbusPersonNames(q PersonQuery) []string {
 	return out
 }
 
+// javbusSearchPath mirrors JavBus's own search input: trim, turn spaces into
+// "+", then encode the path segment (a literal "%20" in the path is refused
+// with HTTP 403 by the site).
+func javbusSearchPath(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	name = strings.ReplaceAll(name, " ", "+")
+	return url.PathEscape(name)
+}
+
 func parseJavbusStarCards(page string) []javbusStarCard {
 	var out []javbusStarCard
 	for _, m := range javbusStarCardRe.FindAllStringSubmatch(page, 40) {
@@ -224,7 +233,7 @@ func (b *JavBus) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraft, 
 	}
 	var starID string
 	for _, name := range names {
-		page, err := b.getPage(ctx, b.base()+"/searchstar/"+url.PathEscape(name), false)
+		page, err := b.getPage(ctx, b.base()+"/searchstar/"+javbusSearchPath(name), false)
 		if err != nil {
 			if isNotFound(err) {
 				continue

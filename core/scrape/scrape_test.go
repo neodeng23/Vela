@@ -1809,6 +1809,15 @@ func TestJavBusFetchPerson(t *testing.T) {
 	}
 }
 
+func TestJavbusSearchPath(t *testing.T) {
+	if got := javbusSearchPath("Nanami Kawakami"); got != "Nanami+Kawakami" {
+		t.Fatalf("spaced name path = %q", got)
+	}
+	if got := javbusSearchPath(" 河北彩花 "); got != "%E6%B2%B3%E5%8C%97%E5%BD%A9%E8%8A%B1" {
+		t.Fatalf("ja name path = %q", got)
+	}
+}
+
 func TestServiceScrapePersonJapaneseRoute(t *testing.T) {
 	dir := t.TempDir()
 	db, q, err := model.Open(filepath.Join(dir, "vela.db"))

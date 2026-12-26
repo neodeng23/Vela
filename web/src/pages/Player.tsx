@@ -3,8 +3,17 @@ import { useQuery } from '@tanstack/react-query'
 import { Camera, Expand, Loader2, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX } from 'lucide-react'
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
-import { detectBrowserDecode, useDeviceProfile } from '../device'
+import { probeBrowserDecode, useDeviceProfile } from '../device'
 import { useMonitorFullscreen } from '../fullscreen'
+import {
+  DOUBLE_TAP_MS,
+  DOUBLE_TAP_SEEK_SECONDS,
+  HOLD_DELAY_MS,
+  HOLD_PLAYBACK_RATE,
+  clampSeekTime,
+  doubleTapZone,
+  swipeSeekTarget,
+} from '../gestures'
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -27,7 +36,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const thumbReqRef = useRef(false)
   const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(containerRef, videoRef)
   const [error, setError] = useState('')
-  const [stalled, setStalled] = useState(false)
   const [thumbMeta, setThumbMeta] = useState<ThumbsMeta | null>(null)
   const [thumbHover, setThumbHover] = useState<number | null>(null)
 
@@ -40,19 +48,44 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const [rate, setRate] = useState(prefsRef.current.rate)
   const [showControls, setShowControls] = useState(true)
   const [webFullscreen, setWebFullscreen] = useState(false)
+  const [decodeSupport, setDecodeSupport] = useState<string | null>(null)
+  const [decodeFailedFiles, setDecodeFailedFiles] = useState<Set<number>>(() => new Set())
+  const [gestureHint, setGestureHint] = useState('')
+  const decodeFailedRef = useRef<Set<number>>(new Set())
+  const hintTimerRef = useRef<number | null>(null)
+  const showControlsRef = useRef(true)
+  showControlsRef.current = showControls
 
   const profile = useDeviceProfile()
   const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
   const touch = profile.touch || coarse
   const tablet = profile.tablet || (touch && typeof window !== 'undefined' && window.innerWidth >= 768)
+  const decodeFailed = decodeFailedFiles.has(fileId)
   const caps = useMemo(
     () => ({
-      decode: detectBrowserDecode(),
+      decode: decodeFailed ? '' : (decodeSupport ?? ''),
       maxBitrate: profile.maxBitrate,
       maxWidth: profile.maxWidth,
     }),
-    [profile],
+    [decodeSupport, decodeFailed, profile],
   )
+
+  // Probe HEVC decode asynchronously (canPlayType + mediaCapabilities); the
+  // plan request waits until the probe is done so we never send a wrong codec
+  // claim before the first plan.
+  useEffect(() => {
+    let alive = true
+    probeBrowserDecode()
+      .then((d) => {
+        if (alive) setDecodeSupport(d)
+      })
+      .catch(() => {
+        if (alive) setDecodeSupport('')
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const detail = useQuery({
     queryKey: ['work', workId],
@@ -175,7 +208,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
 
   const plan = useQuery({
     queryKey: ['plan', fileId, audio, forceTranscode, caps],
-    enabled: fileId > 0,
+    enabled: fileId > 0 && decodeSupport !== null,
     queryFn: () => {
       const qs = new URLSearchParams()
       if (caps.decode) qs.set('decode', caps.decode)
@@ -202,7 +235,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
     cleanup()
     setError('')
-    setStalled(false)
     if (p.protocol === 'hls') {
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return
@@ -232,25 +264,64 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [plan.data?.src, plan.data?.protocol, plan.data?.processing])
 
-  // Black-screen watch: after a source starts, if playback time doesn't advance
-  // for 4.5s, surface a "强制转码重试" path.
+  const fallbackToTranscode = useCallback(() => {
+    if (!fileId || decodeFailedRef.current.has(fileId)) return
+    decodeFailedRef.current.add(fileId)
+    const v = videoRef.current
+    pendingSeekRef.current = v?.currentTime ?? 0
+    resumedRef.current = false
+    setError('')
+    setDecodeFailedFiles(new Set(decodeFailedRef.current))
+  }, [fileId])
+
+  // Direct-play failure watch (mirrors Peach decode-support.ts watchDecoding):
+  // error codes 3/4 (decode / src unsupported), or a silent black screen after
+  // 4s of visible playback (time advances while decoded frames = 0 / width 0),
+  // marks this file as undecodable on this page and re-plans with decode=''
+  // so the server serves HLS transcode. Scope: current page, per file.
   useEffect(() => {
+    const v = videoRef.current
     const p = plan.data
-    if (!p?.src || p.processing) return
+    if (!v || !p?.src || p.processing) return
     let cancelled = false
-    const start = videoRef.current?.currentTime ?? 0
-    const timer = window.setTimeout(() => {
-      if (cancelled) return
-      const v = videoRef.current
-      if (!v || document.hidden) return
-      if (v.ended) return
-      if (v.currentTime - start < 0.05 && !v.paused) setStalled(true)
-    }, 4500)
+    let done = false
+    let timer: number | undefined
+    let startedAt = 0
+    const isHls = p.protocol === 'hls'
+    const fail = (reason: string) => {
+      if (done || cancelled) return
+      done = true
+      if (timer) window.clearTimeout(timer)
+      if (isHls) setError('视频解码失败：' + reason)
+      else fallbackToTranscode()
+    }
+    const onErr = () => {
+      const code = v.error?.code
+      if (code === 3 || code === 4) fail('MediaError ' + code)
+    }
+    const onPlaying = () => {
+      if (done || timer) return
+      startedAt = v.currentTime
+      timer = window.setTimeout(() => {
+        timer = undefined
+        if (done || cancelled || v.paused || v.ended) return
+        if (document.visibilityState !== 'visible') return
+        if (v.currentTime - startedAt < 1) return
+        const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null
+        const frames = q ? q.totalVideoFrames : null
+        if ((frames !== null && frames === 0) || !v.videoWidth) fail('静默黑屏（0 帧）')
+        else done = true
+      }, 4000)
+    }
+    v.addEventListener('error', onErr)
+    v.addEventListener('playing', onPlaying)
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
+      if (timer) window.clearTimeout(timer)
+      v.removeEventListener('error', onErr)
+      v.removeEventListener('playing', onPlaying)
     }
-  }, [plan.data?.src, plan.data?.processing])
+  }, [plan.data?.src, plan.data?.protocol, plan.data?.processing, fallbackToTranscode])
 
   // Media element state → React state.
   useEffect(() => {
@@ -451,6 +522,229 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [])
 
+  const showGestureHint = useCallback((text: string, hideMs: number) => {
+    if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+    hintTimerRef.current = null
+    setGestureHint(text)
+    if (hideMs > 0) {
+      hintTimerRef.current = window.setTimeout(() => {
+        setGestureHint('')
+        hintTimerRef.current = null
+      }, hideMs)
+    }
+  }, [])
+
+  const hideGestureHintSoon = useCallback((delay = 600) => {
+    if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+    hintTimerRef.current = window.setTimeout(() => {
+      setGestureHint('')
+      hintTimerRef.current = null
+    }, delay)
+  }, [])
+
+  // Tablet / touch gestures (mirrors Peach touch-controls.ts):
+  // - single tap: show/hide controls
+  // - double tap left/right 35%: seek -/+10s; center: play/pause
+  // - horizontal drag: preview seek, seek only on release (avoids re-buffering)
+  // - long press 500ms: temporary 2x speed, restore on release
+  // - vertical drag in fullscreen on right half: volume
+  useEffect(() => {
+    if (!touch) return
+    const root = containerRef.current
+    const v = videoRef.current
+    if (!root || !v) return
+    type Gesture = {
+      id: number
+      x: number
+      y: number
+      w: number
+      h: number
+      from: number
+      volume: number
+      muted: boolean
+      axis: '' | 'seek' | 'volume' | 'hold' | 'scroll'
+      moved: boolean
+      rate?: number
+      to?: number
+      visible: boolean
+    }
+    let g: Gesture | null = null
+    let holdTimer: number | undefined
+    let tapTimer: number | undefined
+    let lastTap: { at: number; zone: number } | null = null
+    const pointers = new Set<number>()
+    const onSurface = (target: EventTarget | null) =>
+      !(target instanceof Element && target.closest('button, a, input, select, textarea, label, [role="button"], [role="slider"], [data-player-controls]'))
+    const clearHint = () => {
+      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+      hintTimerRef.current = null
+      setGestureHint('')
+    }
+    const cancel = () => {
+      clearTimeout(holdTimer)
+      clearTimeout(tapTimer)
+      lastTap = null
+      if (g?.rate !== undefined) v.playbackRate = g.rate
+      if (g?.axis === 'volume') {
+        v.volume = g.volume
+        v.muted = g.muted
+      }
+      g = null
+      pointers.clear()
+      clearHint()
+    }
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return
+      if (!onSurface(e.target)) return
+      pointers.add(e.pointerId)
+      if (pointers.size > 1) {
+        cancel()
+        return
+      }
+      const rect = root.getBoundingClientRect()
+      g = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        w: Math.max(rect.width, 1),
+        h: Math.max(rect.height, 1),
+        from: v.currentTime,
+        volume: v.volume,
+        muted: v.muted,
+        axis: '',
+        moved: false,
+        visible: showControlsRef.current,
+      }
+      try {
+        root.setPointerCapture?.(e.pointerId)
+      } catch {
+        /* capture unsupported */
+      }
+      poke()
+      holdTimer = window.setTimeout(() => {
+        if (!g || g.axis) return
+        if (v.paused || v.ended) return
+        clearTimeout(tapTimer)
+        lastTap = null
+        g.axis = 'hold'
+        g.rate = v.playbackRate
+        v.playbackRate = Math.max(HOLD_PLAYBACK_RATE, g.rate)
+        showGestureHint(`${v.playbackRate}× 倍速播放中`, 0)
+      }, HOLD_DELAY_MS)
+    }
+    const onMove = (e: PointerEvent) => {
+      const cur = g
+      if (!cur || cur.id !== e.pointerId) return
+      const dx = e.clientX - cur.x
+      const dy = e.clientY - cur.y
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return
+      cur.moved = true
+      if (!cur.axis) {
+        clearTimeout(holdTimer)
+        clearTimeout(tapTimer)
+        lastTap = null
+        const full = isFullscreen || webFullscreen
+        const rect = root.getBoundingClientRect()
+        if (Math.abs(dx) > Math.abs(dy) * 1.2) cur.axis = 'seek'
+        else if (full && cur.x - rect.left > rect.width / 2) cur.axis = 'volume'
+        else cur.axis = 'scroll'
+      }
+      if (cur.axis === 'seek') {
+        if (e.cancelable) e.preventDefault()
+        const total = isFinite(v.duration) ? v.duration : 0
+        const target = swipeSeekTarget(cur.from, dx, cur.w, total)
+        if (target === null) {
+          cur.to = undefined
+          showGestureHint('时长未知', 0)
+          return
+        }
+        cur.to = target
+        const delta = target - cur.from
+        showGestureHint(`${delta >= 0 ? '快进' : '快退'} ${fmtClock(Math.abs(delta))} → ${fmtClock(target)}`, 0)
+      } else if (cur.axis === 'volume') {
+        if (e.cancelable) e.preventDefault()
+        const vol = Math.max(0, Math.min(1, cur.volume - dy / cur.h))
+        v.volume = vol
+        v.muted = vol === 0
+        const supported = Math.abs(v.volume - vol) < 0.01
+        showGestureHint(supported ? `音量 ${Math.round(v.volume * 100)}%` : '请使用设备音量键', 0)
+      }
+    }
+    const onUp = (e: PointerEvent) => {
+      const cur = g
+      if (!cur || cur.id !== e.pointerId) return
+      pointers.delete(e.pointerId)
+      clearTimeout(holdTimer)
+      g = null
+      try {
+        root.releasePointerCapture?.(e.pointerId)
+      } catch {
+        /* already released */
+      }
+      if (cur.rate !== undefined) v.playbackRate = cur.rate
+      if (cur.axis === 'seek') {
+        if (cur.to != null) {
+          seekTo(cur.to)
+          showGestureHint(`已定位到 ${fmtClock(cur.to)}`, 800)
+        } else {
+          setGestureHint('')
+        }
+        return
+      }
+      if (cur.axis === 'hold' || cur.axis === 'volume') {
+        hideGestureHintSoon(700)
+        return
+      }
+      if (cur.axis === 'scroll') {
+        setGestureHint('')
+        return
+      }
+      if (cur.moved) return
+      const rect = root.getBoundingClientRect()
+      const zone = doubleTapZone(cur.x, rect.left, rect.width)
+      if (lastTap && Date.now() - lastTap.at < DOUBLE_TAP_MS && lastTap.zone === zone) {
+        clearTimeout(tapTimer)
+        lastTap = null
+        if (zone !== 0) {
+          const total = isFinite(v.duration) ? v.duration : 0
+          const target = clampSeekTime((v.currentTime || 0) + zone * DOUBLE_TAP_SEEK_SECONDS, total)
+          seekTo(target)
+          showGestureHint(`${zone > 0 ? '快进' : '快退'} ${DOUBLE_TAP_SEEK_SECONDS} 秒 · ${fmtClock(target)}`, 900)
+        } else {
+          togglePlay()
+        }
+      } else {
+        clearTimeout(tapTimer)
+        lastTap = { at: Date.now(), zone }
+        tapTimer = window.setTimeout(() => {
+          lastTap = null
+          if (!v.paused && !v.ended && cur.visible) setShowControls(false)
+          else poke()
+        }, DOUBLE_TAP_MS)
+      }
+    }
+    const onCancel = () => cancel()
+    const onVisibility = () => {
+      if (document.hidden) cancel()
+    }
+    root.addEventListener('pointerdown', onDown)
+    root.addEventListener('pointermove', onMove, { passive: false })
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    document.addEventListener('visibilitychange', onVisibility)
+    v.addEventListener('emptied', onCancel)
+    return () => {
+      root.removeEventListener('pointerdown', onDown)
+      root.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      document.removeEventListener('visibilitychange', onVisibility)
+      v.removeEventListener('emptied', onCancel)
+      clearTimeout(holdTimer)
+      clearTimeout(tapTimer)
+    }
+  }, [touch, isFullscreen, webFullscreen, poke, seekTo, togglePlay, showGestureHint, hideGestureHintSoon])
+
   // Webpage fullscreen (Peach fill mode): player fills the browser viewport
   // without the Fullscreen API or hiding browser chrome. ESC / button exits.
   const toggleWebFullscreen = useCallback(() => {
@@ -495,7 +789,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     const v = videoRef.current
     pendingSeekRef.current = v?.currentTime ?? 0
     resumedRef.current = false
-    setStalled(false)
     setError('')
     setForceTranscode(true)
   }, [])
@@ -546,7 +839,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     setAudio(0)
     setSubKey('off')
     setForceTranscode(false)
-    setStalled(false)
     setError('')
     setFileId(id)
   }
@@ -632,8 +924,12 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             poster={posterUrl}
             playsInline
             className="vela-video absolute inset-0 h-full w-full bg-black object-contain"
-            onClick={onStageClick}
-            onDoubleClick={toggleFullscreen}
+            onClick={() => {
+              if (!touch) onStageClick()
+            }}
+            onDoubleClick={() => {
+              if (!touch) toggleFullscreen()
+            }}
           >
             {subtitleTracks.map((t) => (
               <track
@@ -667,23 +963,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             </div>
           ) : null}
 
-          {stalled ? (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/75 px-4 text-center text-sm text-fg">
-              <div>画面 4 秒未开始播放，可能无法解码当前视频</div>
-              <div className="flex gap-2">
-                <button onClick={retryWithTranscode} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white">
-                  强制转码重试
-                </button>
-                <button
-                  onClick={() => {
-                    setStalled(false)
-                    videoRef.current?.play().catch(() => {})
-                  }}
-                  className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg"
-                >
-                  继续等待
-                </button>
-              </div>
+          {gestureHint ? (
+            <div className="pointer-events-none absolute left-1/2 top-6 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/75 px-4 py-2 text-sm font-medium text-white shadow-lg">
+              {gestureHint}
             </div>
           ) : null}
 
@@ -696,7 +978,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             </div>
           ) : null}
 
-          {plan.data && !error && !stalled && !plan.data.processing && !playing ? (
+          {plan.data && !error && !plan.data.processing && !playing ? (
             <button
               type="button"
               onClick={togglePlay}
@@ -738,7 +1020,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
           ) : null}
 
           {controlsVisible ? (
-            <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-3 pb-2.5 pt-12 text-white">
+            <div data-player-controls className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-3 pb-2.5 pt-12 text-white">
               <input
                 type="range"
                 min={0}
@@ -873,7 +1155,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
             {plan.data.reason ? ` · ${plan.data.reason}` : ''}
           </span>
           <span className="text-dim">
-            {touch ? '点画面显示/隐藏控制栏 · 网页全屏铺满浏览器 · 全屏切显示器全屏' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 显示器全屏 · W 网页全屏 · M 静音 · C 截帧'}
+            {touch ? '点画面显隐控件 · 双击两侧快进/快退10秒 · 横滑拖动定位 · 长按2倍速 · 全屏时右半屏上下滑调音量' : '快捷键：空格 播放/暂停 · ←/→ 10s · F 显示器全屏 · W 网页全屏 · M 静音 · C 截帧'}
           </span>
         </div>
       ) : null}

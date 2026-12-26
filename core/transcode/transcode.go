@@ -112,6 +112,23 @@ func (m *Manager) Exec(ctx context.Context, args []string) error {
 	return nil
 }
 
+// Capture runs ffmpeg and returns its stdout (used for ffmpeg -> WebVTT on
+// stdout), capturing bounded stderr in errors. Cancellation kills the child.
+func (m *Manager) Capture(ctx context.Context, args []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, m.FFmpegPath, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &limitedWriter{buf: &stdout, max: 8 << 20}
+	cmd.Stderr = &limitedWriter{buf: &stderr, max: 4096}
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return nil, fmt.Errorf("ffmpeg: %w: %s", err, msg)
+		}
+		return nil, fmt.Errorf("ffmpeg: %w", err)
+	}
+	return stdout.Bytes(), nil
+}
+
 type limitedWriter struct {
 	buf *bytes.Buffer
 	max int

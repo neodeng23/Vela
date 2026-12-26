@@ -385,6 +385,7 @@ type seriesEpisodeJSON struct {
 	ProgressDur   int64  `json:"progress_duration,omitempty"`
 	Finished      bool   `json:"finished,omitempty"`
 	FileID        int64  `json:"file_id,omitempty"`
+	RelativePath  string `json:"relative_path,omitempty"`
 }
 
 type seriesSeasonJSON struct {
@@ -484,7 +485,8 @@ SELECT ew.id, ew.title, COALESCE(ew.episode_number, 0), COALESCE(ew.season_id, 0
        COALESCE(s.season_number, 0), COALESCE(s.name, ''),
        COALESCE(ew.duration_sec, COALESCE((SELECT mf.duration_sec FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 ORDER BY mf.id LIMIT 1), 0), 0),
        COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0),
-       COALESCE((SELECT mf.id FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), 0)
+       COALESCE((SELECT mf.id FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), 0),
+       COALESCE((SELECT mf.relative_path FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), '')
 FROM work ew
 LEFT JOIN season s ON s.id = ew.season_id
 LEFT JOIN play_progress p ON p.work_id = ew.id
@@ -502,7 +504,7 @@ ORDER BY COALESCE(s.season_number, 0) ASC, COALESCE(ew.episode_number, 0) ASC, e
 		var seasonName string
 		var pos, pdur, finished int64
 		if err := rows.Scan(&ep.ID, &ep.Title, &ep.EpisodeNumber, &seasonID, &seasonNumber, &seasonName,
-			&ep.DurationSec, &pos, &pdur, &finished, &ep.FileID); err != nil {
+			&ep.DurationSec, &pos, &pdur, &finished, &ep.FileID, &ep.RelativePath); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -535,10 +537,13 @@ ORDER BY COALESCE(s.season_number, 0) ASC, COALESCE(ew.episode_number, 0) ASC, e
 }
 
 type folderDirJSON struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	Count     int    `json:"count"`
-	WorkCount int    `json:"work_count"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Count       int    `json:"count"`
+	WorkCount   int    `json:"work_count"`
+	Cover       string `json:"cover,omitempty"`
+	CoverMode   string `json:"cover_mode,omitempty"` // custom | work
+	CoverWorkID int64  `json:"cover_work_id,omitempty"`
 }
 
 type folderFileJSON struct {
@@ -668,6 +673,16 @@ ORDER BY mf.relative_path ASC`, libID)
 	}
 	sort.Slice(dirList, func(i, j int) bool { return dirList[i].Name < dirList[j].Name })
 	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
+	if covers, cerr := s.loadFolderCovers(r.Context(), libID); cerr == nil {
+		for i := range dirList {
+			if row, ok := covers[dirList[i].Path]; ok {
+				dirList[i].Cover, dirList[i].CoverMode = s.folderCoverURL(r.Context(), row)
+				if dirList[i].CoverMode == "work" {
+					dirList[i].CoverWorkID = row.WorkID
+				}
+			}
+		}
+	}
 	segments := []folderSegmentJSON{}
 	if path != "" {
 		parts := strings.Split(path, "/")

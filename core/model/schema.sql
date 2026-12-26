@@ -275,6 +275,17 @@ CREATE INDEX IF NOT EXISTS image_work ON image(work_id);
 CREATE INDEX IF NOT EXISTS image_person ON image(person_id);
 CREATE INDEX IF NOT EXISTS image_media_file ON image(media_file_id);
 
+-- Per-folder cover: either a work inside the folder (auto follows its poster)
+-- or a custom uploaded image stored under dataDir/folder-covers.
+CREATE TABLE IF NOT EXISTS folder_cover (
+  library_id  INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+  folder_path TEXT NOT NULL,
+  work_id     INTEGER REFERENCES work(id) ON DELETE SET NULL,
+  custom_path TEXT NOT NULL DEFAULT '',
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (library_id, folder_path)
+);
+
 CREATE TABLE IF NOT EXISTS play_progress (
   work_id               INTEGER PRIMARY KEY REFERENCES work(id) ON DELETE CASCADE,
   media_file_id         INTEGER REFERENCES media_file(id),

@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -96,6 +102,9 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 	if series.Seasons[0].SeasonNumber != 1 || len(series.Seasons[0].Episodes) != 2 || series.Seasons[0].Episodes[0].FileID != epFile {
 		t.Fatalf("series seasons = %+v", series.Seasons)
 	}
+	if got := series.Seasons[0].Episodes[0].RelativePath; got != "国剧/国产剧集/E01.mp4" {
+		t.Fatalf("episode relative_path = %q", got)
+	}
 
 	rec = doRequest(h, http.MethodGet, "/api/works/"+itoa(ep1), "")
 	if rec.Code != http.StatusOK {
@@ -107,6 +116,9 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 	}
 	if ep.SeriesID == nil || *ep.SeriesID != seriesID || ep.SeriesTitle != "国产剧集" || ep.SeasonNumber == nil || *ep.SeasonNumber != 1 || ep.EpisodeNumber == nil || *ep.EpisodeNumber != 1 {
 		t.Fatalf("episode context = %+v", ep)
+	}
+	if len(ep.Files) != 1 || ep.Files[0].LibraryName != "影视" || ep.Files[0].RelativePath != "国剧/国产剧集/E01.mp4" {
+		t.Fatalf("episode file path = %+v", ep.Files)
 	}
 	if ep.CategoryPath != "国剧" || ep.CategoryLabel != "国产电视剧" || ep.LibraryID != libID || ep.LibraryName != "影视" {
 		t.Fatalf("episode category context = %+v", ep)
@@ -154,8 +166,9 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
-func TestCloudEmbeddedSubtitlesAndThumbsDisabled(t *testing.T) {
+func TestCloudEmbeddedSubtitlesChunkedAndThumbsDisabled(t *testing.T) {
 	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
 	now := "2026-12-26T00:00:00Z"
 	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','root',?)`, now)
 	wid := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','X',?,?)`, now, now)
@@ -173,11 +186,14 @@ VALUES (?, ?, 'video', 'x.mkv', 'a/x.mkv', 1000, 1, 60, ?)`, libID, wid, now)
 	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
 		t.Fatal(err)
 	}
-	if len(tr.Subtitles) != 1 || tr.Subtitles[0].Convertible || tr.Subtitles[0].URL != "" {
-		t.Fatalf("115 embedded subtitle should not be convertible: %+v", tr.Subtitles)
+	if len(tr.Subtitles) != 1 || !tr.Subtitles[0].Convertible || !tr.Subtitles[0].Chunked || tr.Subtitles[0].URL == "" {
+		t.Fatalf("115 embedded text subtitle should be chunk-convertible: %+v", tr.Subtitles)
 	}
 	if rec := doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/subtitles/emb-0.vtt", ""); rec.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("embedded subtitle on 115 = %d", rec.Code)
+		t.Fatalf("whole-file embedded subtitle on 115 = %d", rec.Code)
+	}
+	if rec := doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/subtitles/emb-0.vtt?start=bad", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("chunk subtitle invalid start = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doRequest(h, http.MethodGet, "/api/files/"+itoa(fid)+"/thumbs?generate=1", "")
 	if rec.Code != http.StatusOK {
@@ -191,5 +207,122 @@ VALUES (?, ?, 'video', 'x.mkv', 'a/x.mkv', 1000, 1, 60, ?)`, libID, wid, now)
 	}
 	if tj.Generating {
 		t.Fatal("115 thumbs generation must not start")
+	}
+}
+
+func TestFolderCovers(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := "2026-12-26T00:00:00Z"
+	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('影视','mixed','115','root',?)`, now)
+	movieID := mustInsert(t, db, `INSERT INTO work (kind, title, year, created_at, updated_at) VALUES ('movie','国产片',2024,?,?)`, now, now)
+	otherID := mustInsert(t, db, `INSERT INTO work (kind, title, year, created_at, updated_at) VALUES ('movie','别的片',2024,?,?)`, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','国产片.mp4','国内电影/国产片.mp4',0,1,?)`, libID, movieID, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','别的片.mp4','欧美电影/别的片.mp4',0,1,?)`, libID, otherID, now)
+	mustInsert(t, db, `INSERT INTO image (kind, work_id, path, width, height, created_at) VALUES ('poster', ?, 'posters/p1.jpg', 400, 600, ?)`, movieID, now)
+	h := s.routes()
+	base := "/api/libraries/" + itoa(libID)
+
+	rec := doRequest(h, http.MethodGet, base+"/folders/media?path="+url.QueryEscape("国内电影"), "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"work_id":`+itoa(movieID)) || !strings.Contains(rec.Body.String(), `/image/`) {
+		t.Fatalf("candidates = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodPut, base+"/folder-cover", `{"path":"国内电影","work_id":`+itoa(movieID)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set work cover = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, base+"/folders", "")
+	var folderRoot struct {
+		Dirs []folderDirJSON `json:"dirs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &folderRoot); err != nil {
+		t.Fatal(err)
+	}
+	var coverDir folderDirJSON
+	for _, d := range folderRoot.Dirs {
+		if d.Name == "国内电影" {
+			coverDir = d
+		}
+	}
+	if coverDir.CoverMode != "work" || !strings.HasPrefix(coverDir.Cover, "/image/") {
+		t.Fatalf("work cover dir = %+v", coverDir)
+	}
+	// Work outside the folder is rejected.
+	if rec := doRequest(h, http.MethodPut, base+"/folder-cover", `{"path":"国内电影","work_id":`+itoa(otherID)+`}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("work outside folder status = %d", rec.Code)
+	}
+
+	// Upload a custom PNG cover.
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("path", "国内电影")
+	fw, _ := mw.CreateFormFile("file", "cover.png")
+	_, _ = fw.Write(pngBuf.Bytes())
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, base+"/folder-cover", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("upload cover = %d %s", rr.Code, rr.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, base+"/folders", "")
+	folderRoot.Dirs = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &folderRoot); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range folderRoot.Dirs {
+		if d.Name == "国内电影" {
+			coverDir = d
+		}
+	}
+	if coverDir.CoverMode != "custom" || !strings.Contains(coverDir.Cover, "/folder-cover/file?") {
+		t.Fatalf("custom cover dir = %+v", coverDir)
+	}
+	imagePath := strings.TrimPrefix(coverDir.Cover, "http://")
+	if !strings.HasPrefix(coverDir.Cover, "/") {
+		t.Fatalf("cover url = %s", coverDir.Cover)
+	}
+	rec = doRequest(h, http.MethodGet, coverDir.Cover, "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), pngBuf.Bytes()) {
+		t.Fatalf("cover file = %d %s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	_ = imagePath
+
+	rec = doRequest(h, http.MethodDelete, base+"/folder-cover?path="+url.QueryEscape("国内电影"), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete cover = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, http.MethodGet, base+"/folders", "")
+	folderRoot.Dirs = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &folderRoot)
+	for _, d := range folderRoot.Dirs {
+		if d.Name == "国内电影" && d.Cover != "" {
+			t.Fatalf("cover not cleared: %+v", d)
+		}
+	}
+	if rec := doRequest(h, http.MethodPut, base+"/folder-cover", `{"path":"../etc","work_id":`+itoa(movieID)+`}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("traversal status = %d", rec.Code)
+	}
+}
+
+func TestParseWebVTTCues(t *testing.T) {
+	raw := "WEBVTT\n\n00:00.166 --> 00:01.208\nline one\nline two\n\n00:04.291 --> 00:08.041\nsecond\n"
+	cues := parseWebVTTCues(raw, 60)
+	if len(cues) != 2 {
+		t.Fatalf("cues = %+v", cues)
+	}
+	if cues[0].Start != 60.166 || cues[0].End != 61.208 || cues[0].Text != "line one\nline two" {
+		t.Fatalf("cue0 = %+v", cues[0])
+	}
+	if cues[1].Start != 64.291 || cues[1].End != 68.041 || cues[1].Text != "second" {
+		t.Fatalf("cue1 = %+v", cues[1])
+	}
+	if got := parseWebVTTCues("", 0); len(got) != 0 {
+		t.Fatalf("empty = %+v", got)
 	}
 }

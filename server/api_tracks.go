@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -40,6 +41,7 @@ type subtitleTrackJSON struct {
 	Default     bool   `json:"default"`
 	FileName    string `json:"file_name,omitempty"`
 	Convertible bool   `json:"convertible"`
+	Chunked     bool   `json:"chunked,omitempty"` // 115 embedded text: extracted per 60s window
 	URL         string `json:"url,omitempty"`
 }
 
@@ -140,16 +142,17 @@ func (s *server) handleFileTracks(w http.ResponseWriter, r *http.Request) {
 		case "subtitle":
 			codec := st.Codec.String
 			key := fmt.Sprintf("emb-%d", subOrd)
-			// Embedded subtitle extraction runs ffmpeg over the whole video.
-			// For 115-hosted files that would download the entire movie and
-			// compete with HLS segment transcoding for the c=2 upstream link
-			// (deadlocking playback), so 115 embedded subtitles are not
-			// offered as convertible; sidecar subtitles still work.
-			convertible := lib.Source != "115" && textSubtitleCodec(codec)
+			// Local embedded text tracks are converted whole once (local disk is
+			// fast). 115 hosted movies are extracted in 60s windows aligned with
+			// playback on demand, never by reading the whole cloud file: a
+			// whole-file ffmpeg read used to deadlock HLS playback on the c=2
+			// upstream link and download the entire movie.
+			convertible := textSubtitleCodec(codec)
+			chunked := convertible && lib.Source == "115"
 			item := subtitleTrackJSON{
 				Key: key, Source: "embedded", Ordinal: subOrd, Index: st.Index,
 				Codec: codec, Language: st.Language.String, Title: st.Title.String,
-				Default: st.IsDefault != 0, Convertible: convertible,
+				Default: st.IsDefault != 0, Convertible: convertible, Chunked: chunked,
 			}
 			if item.Convertible {
 				item.URL = fmt.Sprintf("/api/files/%d/subtitles/%s.vtt", id, key)
@@ -304,12 +307,16 @@ func (s *server) handleFileSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "subtitle track not found")
 		return
 	}
-	if lib.Source == "115" {
-		writeError(w, http.StatusUnsupportedMediaType, "embedded subtitles on 115 are not supported; use a sidecar subtitle")
-		return
-	}
 	if !textSubtitleCodec(codec) {
 		writeError(w, http.StatusUnsupportedMediaType, "subtitle track is bitmap ("+codec+"), cannot convert to WebVTT")
+		return
+	}
+	if lib.Source == "115" {
+		if r.URL.Query().Has("start") {
+			s.handleEmbeddedSubtitleChunk(w, r, f, lib, ordinal, codec)
+			return
+		}
+		writeError(w, http.StatusUnsupportedMediaType, "embedded subtitles on 115 use segmented extraction (?start=...)")
 		return
 	}
 	data, err := s.runFFmpegCapture(ctx, s.mediaInput(f, lib), []string{"-map", fmt.Sprintf("0:s:%d", ordinal)})
@@ -318,6 +325,197 @@ func (s *server) handleFileSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeVTT(w, data)
+}
+
+const subtitleChunkSeconds = 60
+
+type subtitleCueJSON struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Text  string  `json:"text"`
+}
+
+type subtitleChunkJSON struct {
+	Start float64           `json:"start"`
+	End   float64           `json:"end"`
+	Cues  []subtitleCueJSON `json:"cues"`
+}
+
+func parseVTTTime(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.SplitN(s, " ", 2)[0])
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, false
+	}
+	secs := 0.0
+	for _, p := range parts {
+		v, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			return 0, false
+		}
+		secs = secs*60 + v
+	}
+	return secs, true
+}
+
+// parseWebVTTCues parses ffmpeg's WebVTT output for one window and shifts cue
+// timestamps by offset (the window start on the movie timeline).
+func parseWebVTTCues(raw string, offset float64) []subtitleCueJSON {
+	cues := []subtitleCueJSON{}
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if !strings.Contains(line, "-->") {
+			continue
+		}
+		left, right, ok := strings.Cut(line, "-->")
+		if !ok {
+			continue
+		}
+		start, ok1 := parseVTTTime(left)
+		end, ok2 := parseVTTTime(right)
+		if !ok1 || !ok2 || end <= start {
+			continue
+		}
+		var textLines []string
+		i++
+		for ; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "" {
+				break
+			}
+			textLines = append(textLines, lines[i])
+		}
+		text := strings.Join(textLines, "\n")
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		cues = append(cues, subtitleCueJSON{Start: round3(start + offset), End: round3(end + offset), Text: text})
+	}
+	return cues
+}
+
+func round3(v float64) float64 {
+	return float64(int64(v*1000+0.5)) / 1000
+}
+
+func (s *server) readSubtitleChunkCache(path string) ([]byte, bool) {
+	data, err := os.ReadFile(path)
+	return data, err == nil && len(data) > 0
+}
+
+// handleEmbeddedSubtitleChunk extracts one embedded text subtitle track for a
+// single 60s window (ffmpeg -ss start -i input -t 60 -map 0:s:N), caches the
+// cues as JSON and serializes 115 reads behind hlsSourceGate so it never
+// contends with HLS segment transcoding on the c=2 link.
+func (s *server) handleEmbeddedSubtitleChunk(w http.ResponseWriter, r *http.Request, f model.MediaFile, lib model.Library, ordinal int, codec string) {
+	if !textSubtitleCodec(codec) {
+		writeError(w, http.StatusUnsupportedMediaType, "subtitle track is bitmap ("+codec+"), cannot convert to WebVTT")
+		return
+	}
+	if s.dataDir == "" {
+		writeError(w, http.StatusBadGateway, "data dir unavailable")
+		return
+	}
+	start, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("start")), 10, 64)
+	if err != nil || start < 0 {
+		writeError(w, http.StatusBadRequest, "invalid start")
+		return
+	}
+	start = (start / subtitleChunkSeconds) * subtitleChunkSeconds
+	duration := f.DurationSec.Int64
+	if duration > 0 && start >= duration {
+		writeJSON(w, http.StatusOK, subtitleChunkJSON{Start: float64(start), End: float64(start), Cues: []subtitleCueJSON{}})
+		return
+	}
+	span := int64(subtitleChunkSeconds)
+	if duration > 0 && start+span > duration {
+		span = duration - start
+	}
+	if span <= 0 {
+		writeJSON(w, http.StatusOK, subtitleChunkJSON{Start: float64(start), End: float64(start), Cues: []subtitleCueJSON{}})
+		return
+	}
+	cacheDir := filepath.Join(s.dataDir, "cache", "subtitles")
+	cachePath := filepath.Join(cacheDir, fmt.Sprintf("v2_f%d_%d_s%d_%d.json", f.ID, f.SizeBytes, ordinal, start))
+	if data, ok := s.readSubtitleChunkCache(cachePath); ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(data)
+		return
+	}
+	input := s.mediaInput(f, lib)
+	m := s.transcodeManager()
+	jobKey := "sub:" + cachePath
+	genErr := func() error {
+		if lib.Source == "115" {
+			gateKey := f.Pickcode.String
+			if gateKey == "" {
+				gateKey = fmt.Sprintf("file:%d", f.ID)
+			}
+			release, aerr := s.hlsSourceGate.acquire(r.Context(), gateKey)
+			if aerr != nil {
+				return aerr
+			}
+			defer release()
+			if _, ok := s.readSubtitleChunkCache(cachePath); ok {
+				return nil
+			}
+		}
+		return m.Run(r.Context(), jobKey, func(jobCtx context.Context) error {
+			if _, ok := s.readSubtitleChunkCache(cachePath); ok {
+				return nil
+			}
+			chunkCtx, cancel := context.WithTimeout(jobCtx, 90*time.Second)
+			defer cancel()
+			args := []string{
+				"-hide_banner", "-loglevel", "error", "-nostdin",
+				"-ss", strconv.FormatInt(start, 10),
+				"-i", input,
+				"-t", strconv.FormatFloat(float64(span), 'f', 3, 64),
+				"-map", fmt.Sprintf("0:s:%d", ordinal),
+				"-c:s", "webvtt", "-f", "webvtt", "pipe:1",
+			}
+			raw, cerr := m.Capture(chunkCtx, args)
+			if cerr != nil {
+				return cerr
+			}
+			payload := subtitleChunkJSON{Start: float64(start), End: float64(start + span), Cues: parseWebVTTCues(string(raw), float64(start))}
+			if payload.Cues == nil {
+				payload.Cues = []subtitleCueJSON{}
+			}
+			data, jerr := json.Marshal(payload)
+			if jerr != nil {
+				return jerr
+			}
+			if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+				return err
+			}
+			tmp := cachePath + ".tmp"
+			if err := os.WriteFile(tmp, data, 0o644); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, cachePath); err != nil {
+				_ = os.Remove(tmp)
+				return err
+			}
+			prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
+			return nil
+		})
+	}()
+	if genErr != nil {
+		if r.Context().Err() != nil || errors.Is(genErr, context.Canceled) {
+			return
+		}
+		writeError(w, http.StatusBadGateway, genErr.Error())
+		return
+	}
+	data, err := os.ReadFile(cachePath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(data)
 }
 
 func writeVTT(w http.ResponseWriter, data []byte) {

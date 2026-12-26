@@ -291,6 +291,14 @@ export function SeriesPage() {
                         {ep.duration_sec ? <span>{fmtDuration(ep.duration_sec)}</span> : null}
                         {ep.finished ? <span>已看完</span> : ep.position_sec ? <span>看到 {fmtDuration(ep.position_sec)}</span> : null}
                       </div>
+                      {ep.relative_path ? (
+                        <div
+                          className="mt-0.5 truncate text-[11px] text-dim"
+                          title={`${s.library_name || ''} / ${ep.relative_path}`}
+                        >
+                          实际路径：{s.library_name ? `${s.library_name} / ` : ''}{ep.relative_path}
+                        </div>
+                      ) : null}
                       {pct > 0 ? (
                         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
                           <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />

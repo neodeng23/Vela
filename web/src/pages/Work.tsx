@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ChevronLeft, ChevronRight, Folder, FolderPlus, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Folder, FolderPlus, History, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
 import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkFile, type WorkList } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
 import { Modal } from '../Modal'
 import { fmtBytes } from '../format'
 import { useLibraryFilter } from '../libraryFilter'
+import { resolvePlaybackResumePosition } from '../resume'
 
 export default function SearchPage() {
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
@@ -112,6 +113,12 @@ export function WorkPage() {
   const poster = w.images?.find((i) => i.kind === 'poster')
   const persons = (w.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
   const videos = files.filter((f) => f.file_kind === 'video')
+  const resumePosition = w.progress && !w.progress.finished
+    ? resolvePlaybackResumePosition(
+        w.progress.position_sec,
+        w.progress.duration_sec || w.duration_sec || 0,
+      )
+    : null
   const setPlayerUrl = (play: boolean, fileId?: number) => {
     const q = play ? `?play=1${fileId ? `&file=${fileId}` : ''}` : ''
     window.history.replaceState(null, '', `/work/${w.id}${q}`)
@@ -221,6 +228,19 @@ export function WorkPage() {
               {w.director ? <span>导演 {w.director}</span> : null}
             </div>
             {w.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{w.synopsis}</p> : null}
+            {videos.length > 0 ? (
+              <div className="mt-3 space-y-1 rounded-lg border border-white/[0.06] bg-bg/40 px-3 py-2 text-xs text-muted">
+                {videos.map((f) => {
+                  const libName = f.library_name || w.library_name
+                  return (
+                    <div key={f.id} className="break-all leading-relaxed">
+                      <span className="text-dim">实际路径：</span>
+                      {libName ? `${libName} / ` : ''}{f.relative_path}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               {videos.length > 0 ? (
                 <button
@@ -228,7 +248,15 @@ export function WorkPage() {
                   onClick={() => openPlayer(videos[0].id)}
                   className="flex h-10 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-bg transition-colors hover:bg-white/90"
                 >
-                  <Play className="h-4 w-4 fill-current" /> 播放
+                  {resumePosition != null ? (
+                    <>
+                      <History className="h-4 w-4" /> 继续播放
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4 fill-current" /> 播放
+                    </>
+                  )}
                 </button>
               ) : null}
               <button
@@ -299,8 +327,11 @@ export function WorkPage() {
             <div className="flex flex-wrap items-center gap-2 bg-surface px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm">{f.file_name}</div>
-                <div className="truncate text-xs text-muted">
-                  {f.relative_path} · {fmtBytes(f.size_bytes)}
+                <div
+                  className="truncate text-xs text-muted"
+                  title={`${f.library_name || w.library_name || ''} / ${f.relative_path}`}
+                >
+                  实际路径：{(f.library_name || w.library_name) ? `${f.library_name || w.library_name} / ` : ''}{f.relative_path} · {fmtBytes(f.size_bytes)}
                 </div>
               </div>
               <select

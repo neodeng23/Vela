@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Camera, Expand, Loader2, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX } from 'lucide-react'
+import { Camera, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, Volume2, VolumeX } from 'lucide-react'
 import { api, fmtClock, type Plan, type ThumbsMeta, type Tracks, type WorkDetail } from '../api'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { probeBrowserDecode, useDeviceProfile } from '../device'
+import { RESUME_PROMPT_TIMEOUT_MS, resolvePlaybackResumePosition } from '../resume'
 import { useMonitorFullscreen } from '../fullscreen'
 import {
   DOUBLE_TAP_MS,
@@ -21,6 +22,12 @@ function subtitleLabel(t: { title?: string; language?: string; codec: string; fi
   return t.title || t.file_name || t.language || t.codec
 }
 
+function unsupportedSubtitleLabel(t: { title?: string; language?: string; codec: string; file_name?: string }): string {
+  const c = (t.codec || '').toLowerCase()
+  const bitmap = c.includes('pgs') || c.includes('dvd_sub') || c.includes('dvb_sub') || c.includes('xsub')
+  return `${subtitleLabel(t)}（${bitmap ? '图形字幕' : '字幕格式'}不支持）`
+}
+
 export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: string; initialFileId?: number }) {
   const [fileId, setFileId] = useState<number>(initialFileId)
   const [audio, setAudio] = useState(0)
@@ -34,6 +41,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const hideTimer = useRef<number | null>(null)
   const prefAppliedRef = useRef(false)
   const thumbReqRef = useRef(false)
+  const customSubTrackRef = useRef<TextTrack | null>(null)
   const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(containerRef, videoRef)
   const [error, setError] = useState('')
   const [thumbMeta, setThumbMeta] = useState<ThumbsMeta | null>(null)
@@ -51,6 +59,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const [decodeSupport, setDecodeSupport] = useState<string | null>(null)
   const [decodeFailedFiles, setDecodeFailedFiles] = useState<Set<number>>(() => new Set())
   const [gestureHint, setGestureHint] = useState('')
+  const [resumePrompt, setResumePrompt] = useState<number | null>(null)
+  const resumeResolvedRef = useRef(true)
+  const resumePromptShownRef = useRef(false)
   const decodeFailedRef = useRef<Set<number>>(new Set())
   const hintTimerRef = useRef<number | null>(null)
   const showControlsRef = useRef(true)
@@ -96,15 +107,51 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     if (!fileId && files.length > 0) setFileId(files[0].id)
   }, [fileId, files])
 
+  const plan = useQuery({
+    queryKey: ['plan', fileId, audio, forceTranscode, caps],
+    enabled: fileId > 0 && decodeSupport !== null,
+    queryFn: () => {
+      const qs = new URLSearchParams()
+      if (caps.decode) qs.set('decode', caps.decode)
+      if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
+      if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
+      if (audio > 0) qs.set('audio', String(audio))
+      if (forceTranscode) qs.set('force', 'transcode')
+      return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
+    },
+    refetchInterval: (query) => (query.state.data?.processing ? 1000 : false),
+  })
+
   const tracks = useQuery({
     queryKey: ['tracks', fileId],
     enabled: fileId > 0,
     queryFn: () => api<Tracks>(`/api/files/${fileId}/tracks`),
   })
+  // 115 原片直放（设备自己解 HEVC）时，播放流占用同一条 c=2 上游链接；
+  // 此时不要再让字幕分块 ffmpeg 去读同一个 115 pickcode，避免再次互等。
+  // HLS 转码（所有 ffmpeg 已在 hlsSourceGate 串行）和本地 remux 缓存可以安全分块。
+  const directUpstreamPlay =
+    plan.data?.protocol === 'range' && !(plan.data?.src || '').includes('remux=1')
   const subtitleTracks = useMemo(
-    () => (tracks.data?.subtitles ?? []).filter((t) => t.convertible && t.url),
+    () =>
+      (tracks.data?.subtitles ?? []).filter(
+        (t) => t.convertible && t.url && (!t.chunked || !directUpstreamPlay),
+      ),
+    [tracks.data, directUpstreamPlay],
+  )
+  const unsupportedSubtitles = useMemo(
+    () => (tracks.data?.subtitles ?? []).filter((t) => !t.convertible),
     [tracks.data],
   )
+  const nativeSubtitleTracks = useMemo(
+    () => subtitleTracks.filter((t) => !t.chunked),
+    [subtitleTracks],
+  )
+  const activeSubTrack = useMemo(
+    () => subtitleTracks.find((t) => t.key === subKey),
+    [subtitleTracks, subKey],
+  )
+  const chunkedSub = activeSubTrack?.chunked ? activeSubTrack : null
 
   const subOrdinalOf = useCallback(
     (key: string): number | null => {
@@ -132,7 +179,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   // Restore remembered audio/subtitle tracks, else pick the default subtitle
   // language from playback prefs (default Chinese).
   useEffect(() => {
-    if (prefAppliedRef.current || !tracks.data || !detail.data) return
+    if (prefAppliedRef.current || !tracks.data || !detail.data || !plan.data) return
     prefAppliedRef.current = true
     const auds = tracks.data.audio ?? []
     const pr = detail.data.progress
@@ -162,7 +209,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       if (found) nextSub = found.key
     }
     if (nextSub !== 'off') setSubKey(nextSub)
-  }, [tracks.data, detail.data, subtitleTracks])
+  }, [tracks.data, detail.data, subtitleTracks, plan.data])
 
   const fetchThumbs = useCallback(
     async (generate: boolean) => {
@@ -205,21 +252,6 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     },
     [fetchThumbs, thumbMeta],
   )
-
-  const plan = useQuery({
-    queryKey: ['plan', fileId, audio, forceTranscode, caps],
-    enabled: fileId > 0 && decodeSupport !== null,
-    queryFn: () => {
-      const qs = new URLSearchParams()
-      if (caps.decode) qs.set('decode', caps.decode)
-      if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
-      if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
-      if (audio > 0) qs.set('audio', String(audio))
-      if (forceTranscode) qs.set('force', 'transcode')
-      return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
-    },
-    refetchInterval: (query) => (query.state.data?.processing ? 1000 : false),
-  })
 
   // Attach the planned source (direct/remux range or HLS) to the video element.
   useEffect(() => {
@@ -403,11 +435,102 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const applySubtitles = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    const idx = subtitleTracks.findIndex((t) => t.key === subKey)
+    const idx = nativeSubtitleTracks.findIndex((t) => t.key === subKey)
+    const custom = customSubTrackRef.current
     for (let i = 0; i < v.textTracks.length; i++) {
-      v.textTracks[i].mode = i === idx ? 'showing' : 'disabled'
+      const tr = v.textTracks[i]
+      if (tr === custom) {
+        tr.mode = chunkedSub ? 'showing' : 'disabled'
+        continue
+      }
+      tr.mode = i === idx ? 'showing' : 'disabled'
     }
-  }, [subKey, subtitleTracks])
+  }, [subKey, nativeSubtitleTracks, chunkedSub])
+
+  // 115 内嵌文本字幕：按 60s 窗口按需取 cue，写进 video 的 TextTrack。
+  // 这样不需要整片读取云端文件，也避开浏览器 <track> 只能一次性加载整份 VTT。
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const prev = customSubTrackRef.current
+    if (prev) {
+      try {
+        prev.mode = 'disabled'
+      } catch {
+        // ignore
+      }
+    }
+    customSubTrackRef.current = null
+    const sub = chunkedSub
+    if (!sub || !fileId) return
+    const tt = v.addTextTrack('subtitles', subtitleLabel(sub), sub.language || 'und')
+    tt.mode = 'showing'
+    customSubTrackRef.current = tt
+    const chunkSecs = 60
+    const cache = new Map<number, { start: number; end: number; text: string }[]>()
+    const loading = new Set<number>()
+    const controllers = new Set<AbortController>()
+    let disposed = false
+    const addCues = (cues: { start: number; end: number; text: string }[]) => {
+      for (const c of cues) {
+        try {
+          tt.addCue(new VTTCue(c.start, c.end, c.text))
+        } catch {
+          // ignore invalid cue
+        }
+      }
+    }
+    const ensureChunk = (idx: number) => {
+      if (idx < 0 || disposed) return
+      if (cache.has(idx) || loading.has(idx)) return
+      loading.add(idx)
+      const ctrl = new AbortController()
+      controllers.add(ctrl)
+      const sep = sub.url?.includes('?') ? '&' : '?'
+      fetch(`${sub.url}${sep}start=${idx * chunkSecs}`, { signal: ctrl.signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data = (await res.json()) as {
+            cues?: { start: number; end: number; text: string }[]
+          }
+          if (disposed) return
+          const cues = data.cues ?? []
+          cache.set(idx, cues)
+          addCues(cues)
+        })
+        .catch((e: unknown) => {
+          if (disposed || (e as Error)?.name === 'AbortError') return
+        })
+        .finally(() => {
+          loading.delete(idx)
+          controllers.delete(ctrl)
+        })
+    }
+    const update = () => {
+      const t = v.currentTime || 0
+      const idx = Math.floor(t / chunkSecs)
+      ensureChunk(idx)
+      if (t - idx * chunkSecs >= 35) ensureChunk(idx + 1)
+    }
+    update()
+    v.addEventListener('timeupdate', update)
+    v.addEventListener('seeked', update)
+    v.addEventListener('loadedmetadata', update)
+    return () => {
+      disposed = true
+      v.removeEventListener('timeupdate', update)
+      v.removeEventListener('seeked', update)
+      v.removeEventListener('loadedmetadata', update)
+      for (const c of controllers) c.abort()
+      controllers.clear()
+      try {
+        tt.mode = 'disabled'
+      } catch {
+        // ignore
+      }
+      if (customSubTrackRef.current === tt) customSubTrackRef.current = null
+    }
+  }, [chunkedSub, fileId])
 
   useEffect(() => {
     const v = videoRef.current
@@ -421,7 +544,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     }
   }, [applySubtitles, plan.data?.src])
 
-  // Resume from saved progress / preserved time after source switches.
+  // Resume from saved progress: start at 0 and offer a bottom-left prompt like
+  // SakuraMedia (resume / start over, auto-dismiss after 8s -> start over).
+  // Explicit preserved time after audio/file/source switches seeks without a prompt.
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
@@ -432,17 +557,55 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       v.playbackRate = prefs.rate
       if (resumedRef.current) return
       resumedRef.current = true
-      const pr = detail.data?.progress
       const pending = pendingSeekRef.current
       pendingSeekRef.current = 0
-      const target = pending > 5 ? pending : pr && !pr.finished ? pr.position_sec : 0
-      if (target > 5 && target < (v.duration || 1e9) - 10) {
-        v.currentTime = target
+      if (pending > 5) {
+        if (!Number.isFinite(v.duration) || pending < v.duration - 1) {
+          v.currentTime = pending
+        }
+        return
+      }
+      if (resumePromptShownRef.current) return
+      const pr = detail.data?.progress
+      if (!pr || pr.finished) return
+      const dur =
+        pr.duration_sec ||
+        (Number.isFinite(v.duration) ? Math.floor(v.duration) : 0) ||
+        detail.data?.duration_sec ||
+        0
+      const pos = resolvePlaybackResumePosition(pr.position_sec, dur)
+      if (pos != null && (!Number.isFinite(v.duration) || pos < v.duration - 2)) {
+        resumePromptShownRef.current = true
+        resumeResolvedRef.current = false
+        setResumePrompt(pos)
       }
     }
     v.addEventListener('loadedmetadata', onMeta)
     return () => v.removeEventListener('loadedmetadata', onMeta)
-  }, [detail.data?.progress, fileId])
+  }, [detail.data?.progress, detail.data?.duration_sec, fileId])
+
+  // Resume prompt auto-dismisses to "start over" after 8s (SakuraMedia default).
+  useEffect(() => {
+    if (resumePrompt == null) return
+    const t = window.setTimeout(() => {
+      resumeResolvedRef.current = true
+      setResumePrompt(null)
+    }, RESUME_PROMPT_TIMEOUT_MS)
+    return () => window.clearTimeout(t)
+  }, [resumePrompt])
+
+  const resolveResumePrompt = useCallback((seekToSaved: boolean) => {
+    const pos = resumePrompt
+    if (pos == null) return
+    resumeResolvedRef.current = true
+    setResumePrompt(null)
+    if (seekToSaved) {
+      const v = videoRef.current
+      if (!v) return
+      v.currentTime = pos
+      v.play().catch(() => {})
+    }
+  }, [resumePrompt])
 
   // Save play progress every 5s, on pause and at end.
   useEffect(() => {
@@ -450,6 +613,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     const save = (finished: boolean) => {
       const v = videoRef.current
       if (!v) return
+      if (!resumeResolvedRef.current) return
       const pos = Math.floor(v.currentTime || 0)
       if (pos <= 0 && !finished) return
       const dur = Math.floor(v.duration || 0)
@@ -472,7 +636,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
       v?.removeEventListener('pause', onPause)
       v?.removeEventListener('ended', onEnded)
       const pos = Math.floor(v?.currentTime || 0)
-      if (pos > 0 && !v?.ended) {
+      if (resumeResolvedRef.current && pos > 0 && !v?.ended) {
         api(`/api/progress/${workId}`, {
           method: 'PUT',
           body: JSON.stringify({ media_file_id: fileId, position_sec: pos, duration_sec: Math.floor(v?.duration || 0), finished: false }),
@@ -511,6 +675,10 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const seekTo = useCallback((t: number) => {
     const v = videoRef.current
     if (!v) return
+    if (!resumeResolvedRef.current) {
+      resumeResolvedRef.current = true
+      setResumePrompt(null)
+    }
     const max = isFinite(v.duration) ? v.duration : t
     const next = Math.max(0, Math.min(max, t))
     v.currentTime = next
@@ -851,6 +1019,9 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     resumedRef.current = false
     prefAppliedRef.current = false
     pendingSeekRef.current = 0
+    resumeResolvedRef.current = true
+    resumePromptShownRef.current = false
+    setResumePrompt(null)
     setAudio(0)
     setSubKey('off')
     setForceTranscode(false)
@@ -879,6 +1050,8 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const onSelectAudio = (ordinal: number) => {
     pendingSeekRef.current = videoRef.current?.currentTime ?? 0
     resumedRef.current = false
+    resumeResolvedRef.current = true
+    setResumePrompt(null)
     setAudio(ordinal)
     saveTrackPrefs(ordinal, subKey)
   }
@@ -946,7 +1119,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
               if (!touch) toggleFullscreen()
             }}
           >
-            {subtitleTracks.map((t) => (
+            {nativeSubtitleTracks.map((t) => (
               <track
                 key={t.key}
                 kind="subtitles"
@@ -981,6 +1154,33 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
           {gestureHint ? (
             <div className="pointer-events-none absolute left-1/2 top-6 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/75 px-4 py-2 text-sm font-medium text-white shadow-lg">
               {gestureHint}
+            </div>
+          ) : null}
+
+          {resumePrompt != null ? (
+            <div
+              className="absolute bottom-[68px] left-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs text-white shadow-xl"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <History className="h-3.5 w-3.5 shrink-0 text-white/70" />
+              <span className="whitespace-nowrap">
+                上次看到 <span className="font-semibold text-accent">{fmtClock(resumePrompt)}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => resolveResumePrompt(true)}
+                className="h-8 rounded-full bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent/85"
+              >
+                继续播放
+              </button>
+              <button
+                type="button"
+                onClick={() => resolveResumePrompt(false)}
+                className="h-8 rounded-full border border-white/20 px-3 text-xs text-white/80 transition-colors hover:text-white"
+              >
+                从头播放
+              </button>
             </div>
           ) : null}
 
@@ -1082,12 +1282,14 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                     <select
                       aria-label="字幕"
                       value={subtitleTracks.length === 0 ? 'off' : subKey}
-                      disabled={subtitleTracks.length === 0}
+                      disabled={subtitleTracks.length === 0 && unsupportedSubtitles.length === 0}
                       onChange={(e) => onSelectSubtitle(e.target.value)}
                       className="h-9 max-w-[140px] rounded-lg border border-white/15 bg-black/70 px-1.5 text-xs text-white disabled:opacity-65 md:max-w-[170px]"
                     >
                       {subtitleTracks.length === 0 ? (
-                        <option value="off">无字幕</option>
+                        <option value="off">
+                          {unsupportedSubtitles.length > 0 ? '图形字幕（暂不支持）' : '无字幕'}
+                        </option>
                       ) : (
                         <>
                           <option value="off">关闭</option>
@@ -1098,6 +1300,11 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                           ))}
                         </>
                       )}
+                      {unsupportedSubtitles.map((t) => (
+                        <option key={t.key} value={t.key} disabled>
+                          {unsupportedSubtitleLabel(t)}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   {audioTracks.length > 1 ? (

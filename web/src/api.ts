@@ -41,6 +41,7 @@ export type Library = {
 export type WorkFile = {
   id: number
   library_id: number
+  library_name?: string
   file_kind: string
   relative_path: string
   file_name: string
@@ -141,6 +142,7 @@ export type SeriesEpisode = {
   progress_duration?: number
   finished?: boolean
   file_id?: number
+  relative_path?: string
 }
 
 export type SeriesSeason = {
@@ -176,7 +178,29 @@ export type SeriesDetail = {
   scrape_records?: { source: string; status: string; scraped_at: string; source_id?: string }[]
 }
 
-export type FolderDir = { name: string; path: string; count: number; work_count: number }
+export type FolderDir = {
+  name: string
+  path: string
+  count: number
+  work_count: number
+  cover?: string
+  cover_mode?: 'custom' | 'work'
+  cover_work_id?: number
+}
+
+export type FolderCoverCandidate = {
+  work_id: number
+  title: string
+  kind: string
+  year?: number
+  poster_id: number
+  poster: string
+}
+
+export type FolderCoverCandidates = {
+  folder: string
+  items: FolderCoverCandidate[]
+}
 export type FolderFile = {
   file_id: number
   work_id: number
@@ -312,6 +336,8 @@ export type SubtitleTrack = {
   default?: boolean
   file_name?: string
   convertible: boolean
+  /** 115 内嵌文本字幕：按 60 秒窗口从服务端取 cue，不整片下载 */
+  chunked?: boolean
   url?: string
 }
 

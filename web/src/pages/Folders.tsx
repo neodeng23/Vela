@@ -1,8 +1,15 @@
-import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Folder, FolderOpen, Play, RefreshCw } from 'lucide-react'
-import { api, fmtDuration, type FolderBrowse } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
+import {
+  api,
+  fmtDuration,
+  type FolderBrowse,
+  type FolderCoverCandidates,
+  type FolderDir,
+} from '../api'
 import { EmptyState, SectionTitle } from '../components'
+import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 
 function syncUrl(libraryId: number, path: string) {
@@ -12,11 +19,306 @@ function syncUrl(libraryId: number, path: string) {
   window.history.replaceState(null, '', `/folders${qs.toString() ? `?${qs.toString()}` : ''}`)
 }
 
+function FolderCoverDialog({
+  libId,
+  dir,
+  onClose,
+  onDone,
+}: {
+  libId: number
+  dir: FolderDir
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [selectedWork, setSelectedWork] = useState<number>(dir.cover_mode === 'work' ? dir.cover_work_id || 0 : 0)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState('')
+  const fileRef = useRef<HTMLInputElement | null>(null)
+
+  const candidates = useQuery({
+    queryKey: ['folder-cover-candidates', libId, dir.path],
+    queryFn: () =>
+      api<FolderCoverCandidates>(
+        `/api/libraries/${libId}/folders/media?path=${encodeURIComponent(dir.path)}`,
+      ),
+  })
+
+  useEffect(() => {
+    if (!file) {
+      setPreview('')
+      return
+    }
+    const url = URL.createObjectURL(file)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  const useWorkCover = async () => {
+    if (!selectedWork) return
+    setBusy(true)
+    setErr('')
+    try {
+      await api(`/api/libraries/${libId}/folder-cover`, {
+        method: 'PUT',
+        body: JSON.stringify({ path: dir.path, work_id: selectedWork }),
+      })
+      onDone()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const uploadCover = async () => {
+    if (!file) return
+    setBusy(true)
+    setErr('')
+    try {
+      const fd = new FormData()
+      fd.append('path', dir.path)
+      fd.append('file', file)
+      const res = await fetch(`/api/libraries/${libId}/folder-cover`, { method: 'POST', body: fd })
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`
+        try {
+          const j = await res.json()
+          if (j && typeof j.error === 'string') msg = j.error
+        } catch {
+          // keep HTTP status
+        }
+        throw new Error(msg)
+      }
+      onDone()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const clearCover = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      await api(`/api/libraries/${libId}/folder-cover?path=${encodeURIComponent(dir.path)}`, {
+        method: 'DELETE',
+      })
+      onDone()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const items = candidates.data?.items ?? []
+
+  return (
+    <Modal
+      open
+      title="设置文件夹封面"
+      subtitle={dir.name}
+      onClose={onClose}
+      widthClass="max-w-2xl"
+    >
+      <div className="space-y-5">
+        {dir.cover ? (
+          <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-bg/60 p-3">
+            <img src={dir.cover} alt="" className="h-16 w-28 shrink-0 rounded-lg object-cover" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-medium text-fg">当前封面</div>
+              <div className="mt-0.5 text-[11px] text-dim">
+                {dir.cover_mode === 'custom' ? '自定义图片' : '来自文件夹里的影片封面'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void clearCover()}
+              disabled={busy}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-red-500/30 px-3 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> 清除封面
+            </button>
+          </div>
+        ) : null}
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-sm font-semibold">用文件夹里的影片封面</h3>
+            {candidates.isFetching ? <span className="text-[11px] text-dim">读取中…</span> : null}
+          </div>
+          {candidates.error ? (
+            <div className="rounded-lg border border-red-500/25 bg-red-500/[0.06] px-3 py-2 text-xs text-red-300">
+              读取候选失败：{(candidates.error as Error).message}
+            </div>
+          ) : items.length === 0 && !candidates.isLoading ? (
+            <div className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-xs text-dim">
+              这个文件夹里的视频还没有可用的海报封面（先刮削出海报，或在下面上传自定义封面）。
+            </div>
+          ) : (
+            <div className="grid max-h-64 grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
+              {items.map((item) => {
+                const active = selectedWork === item.work_id
+                return (
+                  <button
+                    key={`${item.kind}-${item.work_id}`}
+                    type="button"
+                    onClick={() => setSelectedWork(item.work_id)}
+                    title={item.title}
+                    className={`group overflow-hidden rounded-lg border text-left transition-colors ${
+                      active ? 'border-accent bg-accent/10' : 'border-white/10 bg-bg hover:border-white/25'
+                    }`}
+                  >
+                    <span className="relative block aspect-video overflow-hidden bg-surface2">
+                      <img
+                        src={item.poster}
+                        alt={item.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                      {active ? (
+                        <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-white">
+                          <Check className="h-3 w-3" />
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="block truncate px-1.5 py-1 text-[11px] text-muted">{item.title}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => void useWorkCover()}
+              disabled={busy || !selectedWork}
+              className="h-9 rounded-full bg-accent px-5 text-xs font-medium text-white disabled:opacity-40"
+            >
+              {busy ? '保存中…' : '设为封面'}
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/[0.08] bg-bg/60 p-4">
+          <h3 className="mb-3 text-sm font-semibold">自定义封面</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            {preview ? (
+              <img src={preview} alt="" className="h-16 w-28 rounded-lg object-cover" />
+            ) : (
+              <div className="flex h-16 w-28 items-center justify-center rounded-lg border border-dashed border-white/10 text-dim">
+                <ImagePlus className="h-5 w-5" />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null
+                  setFile(f)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-4 text-xs text-muted hover:text-fg"
+              >
+                <Upload className="h-3.5 w-3.5" /> 选择本地图片
+              </button>
+              <button
+                type="button"
+                onClick={() => void uploadCover()}
+                disabled={busy || !file}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-fg px-4 text-xs font-medium text-bg disabled:opacity-40"
+              >
+                {busy ? '上传中…' : '上传并设为封面'}
+              </button>
+            </div>
+          </div>
+          <div className="mt-2 text-[11px] text-dim">JPG / PNG / WebP / GIF，≤ 16 MB；显示时按 16:9 裁切填充。</div>
+        </div>
+
+        {err ? (
+          <div className="rounded-lg border border-red-500/25 bg-red-500/[0.06] px-3 py-2 text-xs text-red-300">{err}</div>
+        ) : null}
+      </div>
+    </Modal>
+  )
+}
+
+function FolderCard({
+  dir,
+  onOpen,
+  onEditCover,
+}: {
+  dir: FolderDir
+  onOpen: () => void
+  onEditCover: () => void
+}) {
+  return (
+    <div className="group relative overflow-hidden rounded-xl border border-white/[0.06] bg-surface transition-colors hover:border-white/20">
+      <button type="button" onClick={onOpen} className="block w-full text-left">
+        <div className="relative aspect-video overflow-hidden bg-surface2">
+          {dir.cover ? (
+            <img
+              src={dir.cover}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-dim">
+              <FolderOpen className="h-10 w-10 text-accent/60" />
+            </div>
+          )}
+          <span className="absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-md bg-black/65 text-accent">
+            <Folder className="h-4 w-4" />
+          </span>
+          <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-fg">
+            {dir.count} 个文件
+          </span>
+        </div>
+        <div className="px-3 py-2.5">
+          <div className="truncate text-sm font-medium text-fg" title={dir.name}>
+            {dir.name}
+          </div>
+          <div className="mt-0.5 text-[11px] text-dim">
+            {dir.work_count} 部作品 · {dir.count} 个文件
+          </div>
+        </div>
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          onEditCover()
+        }}
+        title="设置封面"
+        className="absolute right-2 top-2 flex h-7 items-center gap-1 rounded-full border border-white/15 bg-black/65 px-2.5 text-[11px] text-white transition-opacity hover:bg-black/80 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+      >
+        <ImagePlus className="h-3.5 w-3.5" /> 封面
+      </button>
+    </div>
+  )
+}
+
 export default function FoldersPage() {
   const { libraries, selected, filtered, loading } = useLibraryFilter()
   const initial = new URLSearchParams(window.location.search)
   const [libId, setLibId] = useState<number>(() => Number(initial.get('library') || 0))
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
+  const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
+  const queryClient = useQueryClient()
   const activeLibs = filtered ? libraries.filter((l) => selected.includes(l.id)) : libraries
   const lib = activeLibs.find((l) => l.id === libId)
 
@@ -119,25 +421,14 @@ export default function FoldersPage() {
               {data.dirs.length > 0 ? (
                 <>
                   <SectionTitle hint={`${data.dirs.length} 个文件夹`}>子文件夹</SectionTitle>
-                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                     {data.dirs.map((d) => (
-                      <button
+                      <FolderCard
                         key={d.path}
-                        type="button"
-                        onClick={() => goPath(d.path)}
-                        className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-surface px-3 py-3 text-left transition-colors hover:border-white/20 hover:bg-surface2"
-                      >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-accent">
-                          <Folder className="h-4.5 w-4.5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-fg" title={d.name}>{d.name}</span>
-                          <span className="mt-0.5 block text-[11px] text-dim">
-                            {d.work_count} 部作品 · {d.count} 个文件
-                          </span>
-                        </span>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-dim" />
-                      </button>
+                        dir={d}
+                        onOpen={() => goPath(d.path)}
+                        onEditCover={() => setCoverDir(d)}
+                      />
                     ))}
                   </div>
                 </>
@@ -198,6 +489,18 @@ export default function FoldersPage() {
           )}
         </>
       )}
+
+      {coverDir && libId > 0 ? (
+        <FolderCoverDialog
+          libId={libId}
+          dir={coverDir}
+          onClose={() => setCoverDir(null)}
+          onDone={() => {
+            setCoverDir(null)
+            void queryClient.invalidateQueries({ queryKey: ['folders', libId, path] })
+          }}
+        />
+      ) : null}
     </div>
   )
 }

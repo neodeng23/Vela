@@ -3,41 +3,7 @@ import type { ReactNode } from 'react'
 import { fmtBytes } from '../format'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  CircleAlert,
-  Clock,
-  Copy,
-  Database,
-  Download,
-  ExternalLink,
-  Film,
-  HardDrive,
-  KeyRound,
-  LayoutDashboard,
-  Library as LibraryIcon,
-  ListTodo,
-  Loader2,
-  Plus,
-  QrCode,
-  RefreshCw,
-  Save,
-  ScanLine,
-  Search,
-  Settings,
-  ShieldCheck,
-  Tag as TagIcon,
-  Tags as TagsIcon,
-  Trash2,
-  UserCircle,
-  Users,
-  XCircle,
-} from 'lucide-react'
+import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Database, Download, ExternalLink, FileX2, Film, HardDrive, KeyRound, LayoutDashboard, Library as LibraryIcon, ListTodo, Loader2, Plus, QrCode, RefreshCw, Save, ScanLine, Search, Settings, ShieldCheck, Tag as TagIcon, Tags as TagsIcon, Trash2, UserCircle, Users, XCircle } from 'lucide-react'
 import {
   api,
   type Job,
@@ -48,7 +14,7 @@ import {
   type Tag,
 } from '../api'
 
-type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account'
+type Tab = 'overview' | 'libraries' | 'unmatched' | 'duplicates' | 'invalid' | 'people' | 'tags' | 'jobs' | 'scrape' | 'account' | 'settings'
 type Icon = React.ComponentType<{ className?: string }>
 
 const TABS: { key: Tab; label: string }[] = [
@@ -71,6 +37,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
       { key: 'libraries', label: '媒体库', icon: LibraryIcon },
       { key: 'unmatched', label: '未匹配', icon: CircleAlert },
       { key: 'duplicates', label: '重复媒体', icon: Copy },
+      { key: 'invalid', label: '无效媒体', icon: FileX2 },
       { key: 'people', label: '演员', icon: Users },
       { key: 'tags', label: '标签', icon: TagsIcon },
     ],
@@ -82,7 +49,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
       { key: 'scrape', label: '刮削源', icon: Database },
     ],
   },
-  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }] },
+  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }, { key: 'settings', label: '系统设置', icon: Settings }] },
 ]
 
 const panel = 'rounded-xl border border-white/[0.06] bg-surface'
@@ -180,6 +147,8 @@ export default function AdminPage() {
         {tab === 'libraries' ? <LibrariesTab /> : null}
         {tab === 'unmatched' ? <UnmatchedTab /> : null}
         {tab === 'duplicates' ? <DuplicatesTab /> : null}
+        {tab === 'settings' ? <SettingsTab /> : null}
+        {tab === 'invalid' ? <InvalidMediaTab /> : null}
         {tab === 'people' ? <PeopleTab /> : null}
         {tab === 'tags' ? <TagsTab /> : null}
         {tab === 'jobs' ? <JobsTab /> : null}
@@ -994,6 +963,111 @@ type DuplicateList = {
   total_groups: number
   total_files: number
   wasted_bytes: number
+}
+
+type SettingItem = { key: string; label: string; description: string; secret: boolean; is_set: boolean; value?: string }
+
+function SettingsTab() {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState('')
+  const q = useQuery({ queryKey: ['settings'], queryFn: () => api<{ items: SettingItem[] }>('/api/settings') })
+  const items = q.data?.items ?? []
+  return (
+    <div>
+      <PageHead title="系统设置" desc="保存在数据库 setting 表；改动立即生效（TMDB key / JavBus cookie 每次请求现读）。" />
+      <Notice text={msg} />
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : (
+        <div className="space-y-3">
+          {items.map((it) => <SettingRow key={it.key} item={it} onMsg={(m) => { setMsg(m); qc.invalidateQueries({ queryKey: ['settings'] }) }} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => void }) {
+  const [value, setValue] = useState(item.secret ? '' : (item.value ?? ''))
+  const [busy, setBusy] = useState(false)
+  const save = async (v: string) => {
+    setBusy(true)
+    try {
+      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ key: item.key, value: v }) })
+      onMsg(v === '' ? `已清空「${item.label}」` : `已保存「${item.label}」`)
+      if (item.secret) setValue('')
+    } catch (e) {
+      onMsg('保存失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`${panel} p-4`}>
+      <div className="text-sm font-semibold">{item.label} <span className="ml-1 font-mono text-[11px] text-dim">{item.key}</span>
+        <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${item.is_set ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-muted'}`}>{item.is_set ? '已设置' : '未设置'}</span>
+      </div>
+      <div className="mt-1 text-xs text-muted">{item.description}</div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          type={item.secret ? 'password' : 'text'}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={item.secret ? (item.is_set ? '已设置（留空保持不变）' : '未设置') : ''}
+          className={`${input} min-w-64 flex-1`}
+        />
+        <button type="button" onClick={() => save(value)} disabled={busy || (item.secret && !value.trim())} className={`${btn} h-8`}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
+        </button>
+        {item.is_set ? (
+          <button type="button" onClick={() => save('')} disabled={busy} className={`${btn} h-8`}>清空</button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function InvalidMediaTab() {
+  const qc = useQueryClient()
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const q = useQuery({ queryKey: ['media-invalid'], queryFn: () => api<{ items: { id: number; library_id: number; library_name: string; work_id?: number; work_title?: string; relative_path: string; file_name: string; size_bytes: number; created_at: string }[]; total: number }>('/api/media/invalid?limit=300') })
+  const items = q.data?.items ?? []
+  const cleanup = async () => {
+    if (!confirm(`清理全部 ${q.data?.total ?? 0} 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。`)) return
+    setBusy(true)
+    setMsg('')
+    try {
+      const res = await api<{ deleted: number }>('/api/media/invalid/cleanup', { method: 'POST' })
+      setMsg(`已清理 ${res.deleted} 条失效媒体记录`)
+      qc.invalidateQueries({ queryKey: ['media-invalid'] })
+      qc.invalidateQueries({ queryKey: ['libraries'] })
+    } catch (e) {
+      setMsg('清理失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div>
+      <PageHead title="无效媒体" desc="扫描时发现 115 / 本地已不存在的文件（valid=0）。这些记录只是墓碑，清理会删掉它们（不删作品）。" actions={<button type="button" onClick={cleanup} disabled={busy || !(q.data?.total ?? 0)} className={`${btn} h-8`}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />} 清理全部</button>} />
+      <Notice text={msg} />
+      {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有失效媒体文件</EmptyHint> : (
+        <div className={`${panel} overflow-hidden`}>
+          {items.map((it) => (
+            <div key={it.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/[0.05] px-4 py-3 last:border-0">
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="truncate text-sm">{it.file_name}</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-dim" title={it.relative_path}>{it.library_name} / {it.relative_path}</div>
+              </div>
+              <div className="text-right text-xs text-muted">
+                <div>{fmtBytes(it.size_bytes)}</div>
+                <div className="text-dim">{it.work_title ? it.work_title.slice(0, 24) : '无作品'}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function DuplicatesTab() {

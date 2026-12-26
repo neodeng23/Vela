@@ -69,9 +69,15 @@ SELECT * FROM person WHERE merged_into IS NULL ORDER BY id;
 -- name: ListAllPersonAliases :many
 SELECT * FROM person_alias ORDER BY person_id, id;
 
+-- name: ListPersonAliases :many
+SELECT alias FROM person_alias WHERE person_id = ? ORDER BY id;
+
 -- name: InsertPersonAlias :exec
 INSERT OR IGNORE INTO person_alias (person_id, alias, normalized_alias, source)
 VALUES (?, ?, ?, ?);
+
+-- name: DeletePersonAliases :exec
+DELETE FROM person_alias WHERE person_id = ?;
 
 -- name: UpdatePersonProfile :exec
 UPDATE person SET

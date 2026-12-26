@@ -14,26 +14,28 @@ import (
 
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/personcat"
+	"github.com/neodeng23/Vela/core/scrape"
 )
 
 type personJSON struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	Category   string `json:"category,omitempty"`
-	ImageID    int64  `json:"image_id,omitempty"`
-	WorkCount  int64  `json:"work_count,omitempty"`
-	Birthday   string `json:"birthday,omitempty"`
-	HeightCm   int64  `json:"height_cm,omitempty"`
-	BustCm     int64  `json:"bust_cm,omitempty"`
-	WaistCm    int64  `json:"waist_cm,omitempty"`
-	HipsCm     int64  `json:"hips_cm,omitempty"`
-	Cup        string `json:"cup,omitempty"`
-	Birthplace string `json:"birthplace,omitempty"`
-	DebutYear  int64  `json:"debut_year,omitempty"`
-	Kana       string `json:"kana,omitempty"`
-	Romaji     string `json:"romaji,omitempty"`
-	BloodType  string `json:"blood_type,omitempty"`
+	ID         int64    `json:"id"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Category   string   `json:"category,omitempty"`
+	ImageID    int64    `json:"image_id,omitempty"`
+	WorkCount  int64    `json:"work_count,omitempty"`
+	Birthday   string   `json:"birthday,omitempty"`
+	HeightCm   int64    `json:"height_cm,omitempty"`
+	BustCm     int64    `json:"bust_cm,omitempty"`
+	WaistCm    int64    `json:"waist_cm,omitempty"`
+	HipsCm     int64    `json:"hips_cm,omitempty"`
+	Cup        string   `json:"cup,omitempty"`
+	Birthplace string   `json:"birthplace,omitempty"`
+	DebutYear  int64    `json:"debut_year,omitempty"`
+	Kana       string   `json:"kana,omitempty"`
+	Romaji     string   `json:"romaji,omitempty"`
+	BloodType  string   `json:"blood_type,omitempty"`
+	Aliases    []string `json:"aliases,omitempty"`
 }
 
 type tagJSON struct {
@@ -99,12 +101,14 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	aliases, _ := s.q.ListPersonAliases(r.Context(), id)
 	writeJSON(w, http.StatusOK, personJSON{
 		ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category, ImageID: row.ImageID.Int64,
 		Birthday: row.Birthday.String, HeightCm: row.HeightCm.Int64, BustCm: row.BustCm.Int64,
 		WaistCm: row.WaistCm.Int64, HipsCm: row.HipsCm.Int64, Cup: row.Cup.String,
 		Birthplace: row.Birthplace.String, DebutYear: row.DebutYear.Int64,
 		Kana: row.Kana.String, Romaji: row.Romaji.String, BloodType: row.BloodType.String,
+		Aliases: aliases,
 	})
 }
 
@@ -375,11 +379,25 @@ func (s *server) handleBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 type personPatchRequest struct {
-	Category *string `json:"category"`
+	Category   *string   `json:"category"`
+	Kana       *string   `json:"kana"`
+	Romaji     *string   `json:"romaji"`
+	Gender     *string   `json:"gender"`
+	Birthday   *string   `json:"birthday"`
+	HeightCm   *int64    `json:"height_cm"`
+	BustCm     *int64    `json:"bust_cm"`
+	WaistCm    *int64    `json:"waist_cm"`
+	HipsCm     *int64    `json:"hips_cm"`
+	Cup        *string   `json:"cup"`
+	Birthplace *string   `json:"birthplace"`
+	BloodType  *string   `json:"blood_type"`
+	DebutYear  *int64    `json:"debut_year"`
+	Aliases    *[]string `json:"aliases"`
 }
 
-// handlePatchPerson updates manual person fields; category is marked user-owned
-// so automatic classification never overwrites it.
+// handlePatchPerson updates manual person fields (category + the 9 profile
+// fields) and optionally replaces the alias list; every touched field is
+// marked user-owned so automatic scraping never overwrites it.
 func (s *server) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -391,13 +409,11 @@ func (s *server) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if req.Category == nil {
+	hasProfile := req.Kana != nil || req.Romaji != nil || req.Gender != nil || req.Birthday != nil ||
+		req.HeightCm != nil || req.BustCm != nil || req.WaistCm != nil || req.HipsCm != nil ||
+		req.Cup != nil || req.Birthplace != nil || req.BloodType != nil || req.DebutYear != nil
+	if req.Category == nil && !hasProfile && req.Aliases == nil {
 		writeError(w, http.StatusBadRequest, "no editable fields provided")
-		return
-	}
-	cat := strings.TrimSpace(*req.Category)
-	if !personcat.Valid(cat) {
-		writeError(w, http.StatusBadRequest, "invalid category")
 		return
 	}
 	ctx := r.Context()
@@ -414,16 +430,97 @@ func (s *server) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
 	if p.FieldOwners != "" {
 		_ = json.Unmarshal([]byte(p.FieldOwners), &owners)
 	}
-	owners["category"] = "user"
-	encoded, _ := json.Marshal(owners)
 	now := model.Now()
-	if err := s.q.SetPersonCategory(ctx, model.SetPersonCategoryParams{Category: cat, UpdatedAt: now, ID: id}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	resp := map[string]any{"ok": true}
+	if req.Category != nil {
+		cat := strings.TrimSpace(*req.Category)
+		if !personcat.Valid(cat) {
+			writeError(w, http.StatusBadRequest, "invalid category")
+			return
+		}
+		if err := s.q.SetPersonCategory(ctx, model.SetPersonCategoryParams{Category: cat, UpdatedAt: now, ID: id}); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		owners["category"] = "user"
+		resp["category"] = cat
 	}
+	if hasProfile {
+		str := func(v *string, cur sql.NullString) sql.NullString {
+			if v == nil {
+				return cur
+			}
+			s := strings.TrimSpace(*v)
+			if s == "" {
+				return sql.NullString{}
+			}
+			return sql.NullString{String: s, Valid: true}
+		}
+		num := func(v *int64, cur sql.NullInt64) sql.NullInt64 {
+			if v == nil {
+				return cur
+			}
+			if *v <= 0 {
+				return sql.NullInt64{}
+			}
+			return sql.NullInt64{Int64: *v, Valid: true}
+		}
+		if req.Birthday != nil {
+			b := strings.TrimSpace(*req.Birthday)
+			if b != "" {
+				if _, err := time.Parse("2006-01-02", b); err != nil {
+					writeError(w, http.StatusBadRequest, "birthday must be YYYY-MM-DD")
+					return
+				}
+			}
+		}
+		params := model.UpdatePersonProfileParams{
+			Kana: str(req.Kana, p.Kana), Romaji: str(req.Romaji, p.Romaji), Gender: str(req.Gender, p.Gender),
+			Birthday: str(req.Birthday, p.Birthday), HeightCm: num(req.HeightCm, p.HeightCm),
+			BustCm: num(req.BustCm, p.BustCm), WaistCm: num(req.WaistCm, p.WaistCm), HipsCm: num(req.HipsCm, p.HipsCm),
+			Cup: str(req.Cup, p.Cup), Birthplace: str(req.Birthplace, p.Birthplace), BloodType: str(req.BloodType, p.BloodType),
+			DebutYear: num(req.DebutYear, p.DebutYear), UpdatedAt: now, ID: id,
+		}
+		if err := s.q.UpdatePersonProfile(ctx, params); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for field, touched := range map[string]bool{
+			"kana": req.Kana != nil, "romaji": req.Romaji != nil, "gender": req.Gender != nil,
+			"birthday": req.Birthday != nil, "height_cm": req.HeightCm != nil, "bust_cm": req.BustCm != nil,
+			"waist_cm": req.WaistCm != nil, "hips_cm": req.HipsCm != nil, "cup": req.Cup != nil,
+			"birthplace": req.Birthplace != nil, "blood_type": req.BloodType != nil, "debut_year": req.DebutYear != nil,
+		} {
+			if touched {
+				owners[field] = "user"
+			}
+		}
+	}
+	if req.Aliases != nil {
+		if err := s.q.DeletePersonAliases(ctx, id); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		seen := map[string]bool{p.NormalizedName: true}
+		for _, a := range *req.Aliases {
+			alias := strings.TrimSpace(a)
+			na := scrape.NormalizeName(alias)
+			if alias == "" || na == "" || seen[na] {
+				continue
+			}
+			seen[na] = true
+			if err := s.q.InsertPersonAlias(ctx, model.InsertPersonAliasParams{
+				PersonID: id, Alias: alias, NormalizedAlias: na, Source: "user",
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+	encoded, _ := json.Marshal(owners)
 	if err := s.q.SetPersonOwners(ctx, model.SetPersonOwnersParams{FieldOwners: string(encoded), UpdatedAt: now, ID: id}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "category": cat})
+	writeJSON(w, http.StatusOK, resp)
 }

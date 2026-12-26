@@ -68,6 +68,15 @@ func (q *Queries) DeleteImageByID(ctx context.Context, id int64) error {
 	return err
 }
 
+const deletePersonAliases = `-- name: DeletePersonAliases :exec
+DELETE FROM person_alias WHERE person_id = ?
+`
+
+func (q *Queries) DeletePersonAliases(ctx context.Context, personID int64) error {
+	_, err := q.db.ExecContext(ctx, deletePersonAliases, personID)
+	return err
+}
+
 const deleteWorkPersonsByPerson = `-- name: DeleteWorkPersonsByPerson :exec
 DELETE FROM work_person WHERE person_id = ?
 `
@@ -450,6 +459,33 @@ func (q *Queries) ListMediaStreamsByFile(ctx context.Context, mediaFileID int64)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPersonAliases = `-- name: ListPersonAliases :many
+SELECT alias FROM person_alias WHERE person_id = ? ORDER BY id
+`
+
+func (q *Queries) ListPersonAliases(ctx context.Context, personID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPersonAliases, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var alias string
+		if err := rows.Scan(&alias); err != nil {
+			return nil, err
+		}
+		items = append(items, alias)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

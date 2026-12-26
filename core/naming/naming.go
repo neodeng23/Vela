@@ -164,6 +164,19 @@ func FindYear(s string) (year int, start, end int) {
 	return y, m[2], m[3]
 }
 
+var emptyBracketRe = regexp.MustCompile(`[\(（\[【]\s*[\)）\]】]`)
+
+// cutYear removes the year token s[start:end] and collapses the empty bracket
+// pair it leaves behind ("剧名 (2019)" → "剧名", not "剧名 ( )").
+func cutYear(s string, start, end int) string {
+	if start < 0 || end < start || end > len(s) {
+		return s
+	}
+	out := s[:start] + " " + s[end:]
+	out = emptyBracketRe.ReplaceAllString(out, " ")
+	return multiSpace.ReplaceAllString(out, " ")
+}
+
 var releaseTokenRe = regexp.MustCompile(`(?i)(?:^|[.\s_\-(\[])` +
 	`(?:2160p|1440p|1080[pi]|720p|480p|576p|4k|uhd|fhd|hdrip|hd|hdr10?|dv|dolby|vision|` +
 	`x264|x265|h\.?264|h\.?265|hevc|avc|xvid|divx|10bit|8bit|` +

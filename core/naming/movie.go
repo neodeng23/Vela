@@ -6,8 +6,8 @@ func ParseMovie(stem string) Parsed {
 	s := cleanNoise(stem)
 	year, ys, ye := FindYear(s)
 	title := s
-	if ys > 0 {
-		title = s[:ys] + " " + s[ye:]
+	if ys >= 0 {
+		title = cutYear(s, ys, ye)
 	}
 	title = cutReleaseTokens(title)
 	title = cleanTitleText(title)

@@ -19,6 +19,7 @@ type personRefJSON struct {
 	Role      string `json:"role"`
 	Character string `json:"character,omitempty"`
 	Order     int64  `json:"order"`
+	ImageID   int64  `json:"image_id,omitempty"`
 }
 
 type tagRefJSON struct {
@@ -205,6 +206,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		out.Persons = append(out.Persons, personRefJSON{
 			PersonID: p.PersonID, Name: p.Name, Role: p.Role,
 			Character: p.CharacterName.String, Order: p.OrderIndex,
+			ImageID: p.ImageID.Int64,
 		})
 	}
 	tags, err := s.q.ListWorkTags(ctx, id)

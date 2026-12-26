@@ -466,7 +466,7 @@ func (q *Queries) ListWorkImages(ctx context.Context, workID sql.NullInt64) ([]I
 }
 
 const listWorkPersons = `-- name: ListWorkPersons :many
-SELECT wp.person_id, wp.role, wp.character_name, wp.order_index, p.name
+SELECT wp.person_id, wp.role, wp.character_name, wp.order_index, p.name, p.image_id
 FROM work_person wp JOIN person p ON p.id = wp.person_id
 WHERE wp.work_id = ? ORDER BY wp.role, wp.order_index, wp.person_id
 `
@@ -477,6 +477,7 @@ type ListWorkPersonsRow struct {
 	CharacterName sql.NullString `json:"character_name"`
 	OrderIndex    int64          `json:"order_index"`
 	Name          string         `json:"name"`
+	ImageID       sql.NullInt64  `json:"image_id"`
 }
 
 func (q *Queries) ListWorkPersons(ctx context.Context, workID int64) ([]ListWorkPersonsRow, error) {
@@ -494,6 +495,7 @@ func (q *Queries) ListWorkPersons(ctx context.Context, workID int64) ([]ListWork
 			&i.CharacterName,
 			&i.OrderIndex,
 			&i.Name,
+			&i.ImageID,
 		); err != nil {
 			return nil, err
 		}

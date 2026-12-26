@@ -67,7 +67,7 @@ INSERT INTO image (kind, work_id, path, width, height, source_url, source, creat
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListWorkPersons :many
-SELECT wp.person_id, wp.role, wp.character_name, wp.order_index, p.name
+SELECT wp.person_id, wp.role, wp.character_name, wp.order_index, p.name, p.image_id
 FROM work_person wp JOIN person p ON p.id = wp.person_id
 WHERE wp.work_id = ? ORDER BY wp.role, wp.order_index, wp.person_id;
 

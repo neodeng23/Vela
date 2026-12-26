@@ -87,7 +87,7 @@ export type WorkDetail = {
   climax_count?: number
   cover_shape?: 'landscape' | 'portrait'
   images?: { id: number; kind: string; path: string; width?: number; height?: number }[]
-  persons?: { person_id: number; name: string; role: string; character?: string }[]
+  persons?: { person_id: number; name: string; role: string; character?: string; image_id?: number }[]
   tags?: { id: number; name: string }[]
   files?: WorkFile[]
   scrape_records?: { source: string; status: string; scraped_at: string; source_id?: string }[]

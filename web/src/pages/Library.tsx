@@ -27,6 +27,11 @@ export default function LibraryPage() {
   const [targetLib, setTargetLib] = useState(0)
   const [batchMsg, setBatchMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [yearMin, setYearMin] = useState('')
+  const [yearMax, setYearMax] = useState('')
+  const [ratingMin, setRatingMin] = useState('')
+  const [favOnly, setFavOnly] = useState(false)
+  const [watched, setWatched] = useState('all')
   const { libraries: allLibs, selected: picked, filtered, selectedParam, selectOnly, loading: libsLoading } = useLibraryFilter()
 
   useEffect(() => {
@@ -36,12 +41,17 @@ export default function LibraryPage() {
   }, [libraryId])
 
   const list = useInfiniteQuery({
-    queryKey: ['works', 'library', selectedParam, sort, query],
+    queryKey: ['works', 'library', selectedParam, sort, query, yearMin, yearMax, ratingMin, favOnly, watched],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
       if (selectedParam) qs.set('library', selectedParam)
       if (query) qs.set('q', query)
+      if (yearMin) qs.set('year_min', yearMin)
+      if (yearMax) qs.set('year_max', yearMax)
+      if (ratingMin) qs.set('rating_min', ratingMin)
+      if (favOnly) qs.set('favorite', '1')
+      if (watched !== 'all') qs.set('watched', watched)
       return api<WorkList>('/api/works?' + qs.toString())
     },
     getNextPageParam: (last) => {
@@ -185,6 +195,27 @@ export default function LibraryPage() {
             <option value="title">按标题</option>
             <option value="year">按年份</option>
             <option value="rating">按评分</option>
+          </select>
+          <input value={yearMin} onChange={(e) => setYearMin(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} placeholder="年份≥" inputMode="numeric" aria-label="最小年份"
+            className="h-9 w-20 rounded-full border border-white/10 bg-surface px-3 text-[13px] outline-none placeholder:text-dim focus:border-white/25" />
+          <input value={yearMax} onChange={(e) => setYearMax(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} placeholder="年份≤" inputMode="numeric" aria-label="最大年份"
+            className="h-9 w-20 rounded-full border border-white/10 bg-surface px-3 text-[13px] outline-none placeholder:text-dim focus:border-white/25" />
+          <select value={ratingMin} onChange={(e) => setRatingMin(e.target.value)} aria-label="最低评分"
+            className="h-9 rounded-full border border-white/10 bg-surface px-3 text-[13px] text-muted outline-none focus:border-white/25">
+            <option value="">评分不限</option>
+            <option value="6">评分 ≥6</option>
+            <option value="7">评分 ≥7</option>
+            <option value="8">评分 ≥8</option>
+          </select>
+          <button type="button" onClick={() => setFavOnly((v) => !v)}
+            className={`h-9 rounded-full border px-3 text-[13px] transition-colors ${favOnly ? 'border-amber-400/50 bg-amber-400/10 text-amber-300' : 'border-white/10 text-muted hover:text-fg'}`}>
+            ★ 收藏
+          </button>
+          <select value={watched} onChange={(e) => setWatched(e.target.value)} aria-label="观看状态"
+            className="h-9 rounded-full border border-white/10 bg-surface px-3 text-[13px] text-muted outline-none focus:border-white/25">
+            <option value="all">已看状态</option>
+            <option value="1">已看</option>
+            <option value="0">未看</option>
           </select>
           <button
             type="button"

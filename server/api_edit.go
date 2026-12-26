@@ -158,6 +158,10 @@ type workPatchRequest struct {
 	SeriesName    *string  `json:"series_name"`
 	ReleaseFamily *string  `json:"release_family"`
 	CriticRating  *float64 `json:"critic_rating"`
+	IsFavorite    *bool    `json:"is_favorite"`
+	IsWatched     *bool    `json:"is_watched"`
+	UserRating    *int64   `json:"user_rating"`
+	ClimaxCount   *int64   `json:"climax_count"`
 }
 
 func nullStr(v string) sql.NullString {
@@ -284,8 +288,58 @@ func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
 		}
 		changed["critic_rating"] = true
 	}
-	if len(changed) == 0 {
+	// user dimensions (favorite / watched / user rating / climax count) live in
+	// their own columns and are never scrape-managed, so they do not go into
+	// field_owners.
+	dims := model.UpdateWorkUserDimsParams{
+		IsFavorite: wk.IsFavorite, IsWatched: wk.IsWatched, UserRating: wk.UserRating,
+		ClimaxCount: wk.ClimaxCount, UpdatedAt: model.Now(), ID: id,
+	}
+	dimsChanged := false
+	if req.IsFavorite != nil {
+		if *req.IsFavorite {
+			dims.IsFavorite = 1
+		} else {
+			dims.IsFavorite = 0
+		}
+		dimsChanged = true
+	}
+	if req.IsWatched != nil {
+		if *req.IsWatched {
+			dims.IsWatched = 1
+		} else {
+			dims.IsWatched = 0
+		}
+		dimsChanged = true
+	}
+	if req.UserRating != nil {
+		if *req.UserRating < 0 || *req.UserRating > 10 {
+			writeError(w, http.StatusBadRequest, "user_rating must be 0-10")
+			return
+		}
+		dims.UserRating = sql.NullInt64{Int64: *req.UserRating, Valid: *req.UserRating > 0}
+		dimsChanged = true
+	}
+	if req.ClimaxCount != nil {
+		if *req.ClimaxCount < 0 || *req.ClimaxCount > 999 {
+			writeError(w, http.StatusBadRequest, "climax_count must be 0-999")
+			return
+		}
+		dims.ClimaxCount = sql.NullInt64{Int64: *req.ClimaxCount, Valid: *req.ClimaxCount > 0}
+		dimsChanged = true
+	}
+	if dimsChanged {
+		if err := s.q.UpdateWorkUserDims(ctx, dims); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if len(changed) == 0 && !dimsChanged {
 		writeError(w, http.StatusBadRequest, "no editable fields provided")
+		return
+	}
+	if len(changed) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	for f := range changed {

@@ -82,6 +82,10 @@ SELECT alias FROM person_alias WHERE person_id = ? ORDER BY id;
 INSERT OR IGNORE INTO person_alias (person_id, alias, normalized_alias, source)
 VALUES (?, ?, ?, ?);
 
+-- name: UpdateWorkUserDims :exec
+UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, updated_at = ?
+WHERE id = ?;
+
 -- name: DeletePersonAliases :exec
 DELETE FROM person_alias WHERE person_id = ?;
 

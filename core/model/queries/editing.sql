@@ -54,6 +54,12 @@ ON CONFLICT(work_id) DO UPDATE SET
 -- name: ListSubtitleFilesByWork :many
 SELECT * FROM media_file WHERE work_id = ? AND file_kind = 'subtitle' AND valid = 1 ORDER BY file_name;
 
+-- name: DemoteWorkPosters :exec
+UPDATE image SET kind = 'still' WHERE work_id = ? AND kind = 'poster';
+
+-- name: SetWorkFieldOwners :exec
+UPDATE work SET field_owners = ?, updated_at = ? WHERE id = ?;
+
 -- name: SetImageMidPath :exec
 UPDATE image SET mid_path = ? WHERE id = ?;
 

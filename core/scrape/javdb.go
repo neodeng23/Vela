@@ -140,7 +140,6 @@ var (
 	jdbCoverImg   = regexp.MustCompile(`(?s)<img[^>]*class="[^"]*video-cover[^"]*"[^>]*>`)
 	jdbSrcAttr    = regexp.MustCompile(`src="([^"]+)"`)
 	jdbDuration   = regexp.MustCompile(`(\d+)\s*(?:分|分钟|min)`)
-	jdbScore      = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*分`)
 	jdbTag        = regexp.MustCompile(`<[^>]+>`)
 	jdbSpace      = regexp.MustCompile(`\s+`)
 )
@@ -280,12 +279,6 @@ func (j *JavDB) Fetch(ctx context.Context, c Candidate) (*Draft, error) {
 				d.SeriesName = stripTags(l[2])
 			} else {
 				d.SeriesName = text
-			}
-		case "評分", "评分":
-			if mm := jdbScore.FindStringSubmatch(text); mm != nil {
-				if v, err := strconv.ParseFloat(mm[1], 64); err == nil {
-					d.CriticRating = v
-				}
 			}
 		case "演員", "演员":
 			for _, l := range jdbActorLink.FindAllStringSubmatch(body, 40) {

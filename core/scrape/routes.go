@@ -32,7 +32,6 @@ var priorityByKind = map[Kind]map[string][]string{
 		"series_name":    {"javdb", "dmm", "r18dev"},
 		"director":       {"javdb", "dmm", "r18dev"},
 		"synopsis":       {"dmm", "javdb"},
-		"critic_rating":  {"javdb"},
 		"actors":         {"javdb", "dmm", "r18dev"},
 		"tags":           {"javdb", "dmm", "r18dev"},
 	},
@@ -58,7 +57,6 @@ func uncensoredPriority() map[string][]string {
 		"series_name":    official,
 		"director":       official,
 		"synopsis":       official,
-		"critic_rating":  {"javdb"},
 		"actors":         official,
 		"tags":           official,
 	}
@@ -78,7 +76,6 @@ func fc2Priority() map[string][]string {
 		"series_name":    {"javdb"},
 		"director":       {"javdb"},
 		"synopsis":       {"javdb"},
-		"critic_rating":  {"javdb"},
 		"actors":         {"javdb", "fc2cmadb"},
 		"tags":           {"javdb", "fc2cmadb"},
 	}

@@ -111,8 +111,11 @@ export function WorkPage() {
   const [fileModal, setFileModal] = useState<{ kind: 'rename' | 'move' | 'delete'; file: WorkFile } | null>(null)
   const [editing, setEditing] = useState(false)
   const [scrapeOpen, setScrapeOpen] = useState(false)
-  const [playerFileId, setPlayerFileId] = useState<number>(() => Number(new URLSearchParams(window.location.search).get('file') || 0))
-  const [playing, setPlaying] = useState<boolean>(() => new URLSearchParams(window.location.search).get('play') === '1')
+  // The player only ever opens from an explicit click: entering a work detail
+  // (link, history, refresh, or the same route with another workId) must
+  // never start playback on its own.
+  const [playerFileId, setPlayerFileId] = useState<number>(0)
+  const [playing, setPlaying] = useState<boolean>(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
@@ -124,6 +127,17 @@ export function WorkPage() {
     }, 100)
     return () => window.clearTimeout(t)
   }, [playing, playerFileId, hasVideoForScroll])
+
+  // Switching to another work on the same route (/work/A → /work/B) keeps
+  // this component mounted: clear every per-work UI state so the next work
+  // never inherits an open player.
+  useEffect(() => {
+    setPlaying(false)
+    setPlayerFileId(0)
+    setEditing(false)
+    setFileModal(null)
+    setScrapeOpen(false)
+  }, [workId])
 
   if (detail.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
@@ -139,19 +153,14 @@ export function WorkPage() {
         w.progress.duration_sec || w.duration_sec || 0,
       )
     : null
-  const setPlayerUrl = (play: boolean, fileId?: number) => {
-    const q = play ? `?play=1${fileId ? `&file=${fileId}` : ''}` : ''
-    window.history.replaceState(null, '', `/work/${w.id}${q}`)
-  }
   const openPlayer = (fileId?: number) => {
     setEditing(false)
     setPlayerFileId(fileId || videos[0]?.id || 0)
     setPlaying(true)
-    setPlayerUrl(true, fileId || videos[0]?.id || 0)
   }
   const closePlayer = () => {
     setPlaying(false)
-    setPlayerUrl(false)
+    setPlayerFileId(0)
   }
   const goBack = () => {
     if (window.history.length > 1) window.history.back()

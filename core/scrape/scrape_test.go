@@ -25,7 +25,7 @@ func TestSettlePriority(t *testing.T) {
 	drafts := []*Draft{
 		{Source: "dmm", Title: "DMM 标题", CoverURL: "https://dmm/cover.jpg", ReleaseDate: "2023-01-24", DurationSec: 7799,
 			Actors: []Actor{{Name: "DMM 女优", Gender: "female"}}, Tags: []string{"DMM 标签"}},
-		{Source: "javdb", Title: "JavDB 标题", ReleaseDate: "2023-01-25", CriticRating: 4.44,
+		{Source: "javdb", Title: "JavDB 标题", ReleaseDate: "2023-01-25",
 			Actors: []Actor{{Name: "山手梨愛", Gender: "female"}}, Tags: []string{"巨乳"}},
 	}
 	sel := settle(KindJAVCensored, route, drafts)
@@ -45,7 +45,8 @@ func TestSettlePriority(t *testing.T) {
 	if len(actors) != 1 || actors[0].Name != "山手梨愛" {
 		t.Fatalf("actors = %v", actors)
 	}
-	if sel.values["critic_rating"] != 4.44 || sel.owners["critic_rating"] != "scrape:javdb" {
+	// JavDB no longer contributes a rating (neo: drop the javdb score).
+	if sel.values["critic_rating"] != nil {
 		t.Fatalf("rating = %v", sel.values["critic_rating"])
 	}
 	if sel.values["synopsis"] == nil {
@@ -117,8 +118,8 @@ func TestJavDBSearchAndFetch(t *testing.T) {
 	if d.Director != "紋℃" || d.Maker != "S1 NO.1 STYLE" || d.SeriesName != "SSS-BODY" {
 		t.Fatalf("crew = %q %q %q", d.Director, d.Maker, d.SeriesName)
 	}
-	if d.CriticRating != 4.44 {
-		t.Fatalf("rating = %v", d.CriticRating)
+	if d.CriticRating != 0 {
+		t.Fatalf("javdb must not contribute a rating, got %v", d.CriticRating)
 	}
 	if len(d.Actors) != 2 || d.Actors[0].Name != "山手梨愛" || d.Actors[0].Gender != "female" || d.Actors[1].Gender != "male" {
 		t.Fatalf("actors = %+v", d.Actors)

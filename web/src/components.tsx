@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  FolderOpen,
   Home,
   PanelLeftClose,
   PanelLeftOpen,
@@ -249,6 +250,10 @@ export function Shell() {
               <Home className="h-4 w-4" />
               首页
             </Link>
+            <Link to="/folders" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
+              <FolderOpen className="h-4 w-4" />
+              文件夹
+            </Link>
             <Link to="/search" className={navLink} activeProps={{ className: 'bg-white/[0.06] text-fg' }}>
               <Search className="h-4 w-4" />
               搜索
@@ -295,6 +300,7 @@ export function Shell() {
         className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-surface px-2 py-1.5 shadow-2xl md:hidden"
       >
         <MobileNavItem to="/" label="首页" icon={<Home className="h-4.5 w-4.5" />} />
+        <MobileNavItem to="/folders" label="文件夹" icon={<FolderOpen className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/search" label="搜索" icon={<Search className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/admin" label="管理" icon={<Settings className="h-4.5 w-4.5" />} />
       </nav>
@@ -395,7 +401,11 @@ export function PosterCard({
             {work.rating.toFixed(1)}
           </span>
         ) : null}
-        {work.duration_sec ? (
+        {work.kind === 'series' && work.episode_count ? (
+          <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] text-fg">
+            {work.season_count || 1} 季 · {work.episode_count} 集
+          </span>
+        ) : work.duration_sec ? (
           <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] text-fg">
             {fmtDuration(work.duration_sec)}
           </span>
@@ -410,7 +420,7 @@ export function PosterCard({
         {work.title}
       </div>
       <div className="truncate text-xs text-muted">
-        {[work.jav_number, work.year ? String(work.year) : ''].filter(Boolean).join(' · ') || work.release_family || ''}
+        {[work.jav_number, work.year ? String(work.year) : '', work.kind === 'series' ? '剧集' : ''].filter(Boolean).join(' · ') || work.release_family || ''}
       </div>
     </>
   )
@@ -419,6 +429,13 @@ export function PosterCard({
       <button type="button" onClick={onToggle} className="group block min-w-0 content-vis text-left">
         {body}
       </button>
+    )
+  }
+  if (work.kind === 'series') {
+    return (
+      <Link to="/series/$seriesId" params={{ seriesId: String(work.id) }} className="group block min-w-0 content-vis">
+        {body}
+      </Link>
     )
   }
   return (

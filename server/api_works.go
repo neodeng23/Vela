@@ -83,6 +83,15 @@ type workDetailJSON struct {
 	Label               string             `json:"label,omitempty"`
 	Director            string             `json:"director,omitempty"`
 	SeriesName          string             `json:"series_name,omitempty"`
+	SeriesID            *int64             `json:"series_id,omitempty"`
+	SeasonID            *int64             `json:"season_id,omitempty"`
+	SeasonNumber        *int64             `json:"season_number,omitempty"`
+	EpisodeNumber       *int64             `json:"episode_number,omitempty"`
+	SeriesTitle         string             `json:"series_title,omitempty"`
+	CategoryPath        string             `json:"category_path,omitempty"`
+	CategoryLabel       string             `json:"category_label,omitempty"`
+	LibraryID           int64              `json:"library_id,omitempty"`
+	LibraryName         string             `json:"library_name,omitempty"`
 	ReleaseFamily       string             `json:"release_family,omitempty"`
 	CoverShape          string             `json:"cover_shape,omitempty"`
 	IsDecoded           int64              `json:"is_decoded"`
@@ -114,7 +123,7 @@ func rawOrEmpty(s string) json.RawMessage {
 }
 
 func workToJSON(w model.Work) workDetailJSON {
-	return workDetailJSON{
+	out := workDetailJSON{
 		ID: w.ID, Kind: w.Kind, Title: w.Title, OriginalTitle: w.OriginalTitle.String,
 		SortTitle: w.SortTitle.String, Year: w.Year.Int64, ReleaseDate: w.ReleaseDate.String,
 		EndDate: w.EndDate.String, DurationSec: w.DurationSec.Int64, Synopsis: w.Synopsis.String,
@@ -131,6 +140,19 @@ func workToJSON(w model.Work) workDetailJSON {
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},
 		Files: []fileRefJSON{}, ScrapeRecords: []scrapeRecordJSON{},
 	}
+	if w.SeriesID.Valid {
+		v := w.SeriesID.Int64
+		out.SeriesID = &v
+	}
+	if w.SeasonID.Valid {
+		v := w.SeasonID.Int64
+		out.SeasonID = &v
+	}
+	if w.EpisodeNumber.Valid {
+		v := w.EpisodeNumber.Int64
+		out.EpisodeNumber = &v
+	}
+	return out
 }
 
 func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +224,29 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, f := range files {
 		out.Files = append(out.Files, fileRefJSON{ID: f.ID, LibraryID: f.LibraryID, FileKind: f.FileKind, RelativePath: f.RelativePath, FileName: f.FileName, SizeBytes: f.SizeBytes, Valid: f.Valid, Projection: f.Projection})
+	}
+	if wk.SeriesID.Valid {
+		var seriesTitle string
+		if err := s.db.QueryRowContext(ctx, `SELECT title FROM work WHERE id = ?`, wk.SeriesID.Int64).Scan(&seriesTitle); err == nil {
+			out.SeriesTitle = seriesTitle
+		}
+	}
+	if wk.SeasonID.Valid {
+		var seasonNumber int64
+		if err := s.db.QueryRowContext(ctx, `SELECT season_number FROM season WHERE id = ?`, wk.SeasonID.Int64).Scan(&seasonNumber); err == nil {
+			out.SeasonNumber = &seasonNumber
+		}
+	}
+	if len(files) > 0 {
+		lib, lerr := s.q.GetLibrary(ctx, files[0].LibraryID)
+		if lerr == nil {
+			out.LibraryID = lib.ID
+			out.LibraryName = lib.Name
+			if lib.Kind == "mixed" {
+				out.CategoryPath = topFolder(files[0].RelativePath)
+				out.CategoryLabel = categoryLabel(out.CategoryPath)
+			}
+		}
 	}
 	records, err := s.q.ListScrapeRecordsByWork(ctx, id)
 	if err != nil {

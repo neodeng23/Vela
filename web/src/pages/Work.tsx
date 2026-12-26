@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ChevronLeft, Folder, FolderPlus, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Folder, FolderPlus, Loader2, Play, Search as SearchIcon, Star, Trash2, X } from 'lucide-react'
 import { api, fmtDuration, type Library, type ScrapePreview, type ScrapeSource, type WorkDetail, type WorkFile, type WorkList } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
@@ -126,9 +126,49 @@ export function WorkPage() {
     setPlaying(false)
     setPlayerUrl(false)
   }
+  const goBack = () => {
+    if (window.history.length > 1) window.history.back()
+    else window.location.href = '/'
+  }
 
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <button
+          type="button"
+          onClick={goBack}
+          className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" /> 返回
+        </button>
+        <Link to="/" className="hover:text-fg">首页</Link>
+        {w.library_name ? (
+          <>
+            <ChevronRight className="h-3 w-3 text-dim" />
+            <span>{w.library_name}</span>
+          </>
+        ) : null}
+        {w.category_path && w.library_id ? (
+          <>
+            <ChevronRight className="h-3 w-3 text-dim" />
+            <Link
+              to="/category/$libraryId/$categoryPath"
+              params={{ libraryId: String(w.library_id), categoryPath: w.category_path }}
+              className="hover:text-fg"
+            >
+              {w.category_label || w.category_path}
+            </Link>
+          </>
+        ) : null}
+        {w.series_id ? (
+          <>
+            <ChevronRight className="h-3 w-3 text-dim" />
+            <Link to="/series/$seriesId" params={{ seriesId: String(w.series_id) }} className="hover:text-fg">
+              {w.series_title || '剧集'}
+            </Link>
+          </>
+        ) : null}
+      </div>
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
         {(w.images?.find((i) => i.kind === 'backdrop') ?? poster) ? (
           <div className="absolute inset-0" aria-hidden>
@@ -166,7 +206,9 @@ export function WorkPage() {
               {w.jav_number ? <span className="font-mono tracking-normal">{w.jav_number}</span> : null}
               {w.release_family ? <span>{w.release_family}</span> : null}
             </div>
-            <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">{w.title}</h1>
+            <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">
+              {w.kind === 'episode' && w.series_title ? `${w.series_title} · ${w.title}` : w.title}
+            </h1>
             {w.original_title ? <div className="mt-1 text-sm text-muted">{w.original_title}</div> : null}
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
               {w.release_date ? <span>{w.release_date}</span> : w.year ? <span>{w.year}</span> : null}

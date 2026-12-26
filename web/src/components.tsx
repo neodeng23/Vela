@@ -567,7 +567,7 @@ export function ContinueCard({
       : 0
   return (
     <a
-      href={`/work/${item.work_id}?play=1`}
+      href={`/work/${item.work_id}`}
       className="group block w-56 shrink-0 md:w-64"
     >
       <div className="relative aspect-video overflow-hidden rounded-lg bg-surface2">

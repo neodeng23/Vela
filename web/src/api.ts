@@ -118,36 +118,6 @@ export type LibraryCategory = {
   poster?: string
 }
 
-export type SeriesCard = {
-  id: number
-  type: 'series'
-  kind: 'series'
-  title: string
-  year?: number
-  rating?: number
-  rating_source?: string
-  poster_id?: number
-  poster?: string
-  cover_shape?: 'portrait'
-  episode_count: number
-  season_count: number
-}
-
-export type CategoryResponse = {
-  category: {
-    path: string
-    label: string
-    kind: 'series' | 'movie' | 'mixed'
-    work_count: number
-    video_count: number
-    episode_count?: number
-    series_count?: number
-    movie_count?: number
-  }
-  items: (WorkCard | SeriesCard)[]
-  total: number
-}
-
 export type SeriesEpisode = {
   id: number
   title: string

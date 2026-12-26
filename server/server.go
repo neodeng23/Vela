@@ -122,7 +122,6 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/unmatched/{id}/create", s.handleUnmatchedCreate)
 	mux.HandleFunc("POST /api/unmatched/{id}/ignore", s.handleUnmatchedIgnore)
 	mux.HandleFunc("GET /api/libraries/{id}/categories", s.handleLibraryCategories)
-	mux.HandleFunc("GET /api/libraries/{id}/category", s.handleLibraryCategoryItems)
 	mux.HandleFunc("GET /api/libraries/{id}/folders", s.handleLibraryFolders)
 	mux.HandleFunc("GET /api/libraries/{id}/folders/media", s.handleFolderCoverCandidates)
 	mux.HandleFunc("PUT /api/libraries/{id}/folder-cover", s.handleFolderCoverSet)

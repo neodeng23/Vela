@@ -184,8 +184,8 @@ export function WorkPage() {
           <>
             <ChevronRight className="h-3 w-3 text-dim" />
             <Link
-              to="/category/$libraryId/$categoryPath"
-              params={{ libraryId: String(w.library_id), categoryPath: w.category_path }}
+              to="/folders"
+              search={{ library: w.library_id, category: w.category_path }}
               className="hover:text-fg"
             >
               {w.category_label || w.category_path}

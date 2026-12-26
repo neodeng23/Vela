@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ArrowLeft, ChevronRight, Clapperboard, FolderOpen, Play, Star, Tv } from 'lucide-react'
-import { api, fmtDuration, type CategoryResponse, type SeriesCard, type SeriesDetail, type WorkCard } from '../api'
+import { ArrowLeft, ChevronRight, Play, Star } from 'lucide-react'
+import { api, fmtDuration, type SeriesDetail } from '../api'
 import { ManualScrapeDialog } from '../Scrape'
 import { ratingScale, ratingSourceLabel } from '../format'
-import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
-import { useLibraryFilter } from '../libraryFilter'
+import { EmptyState, SectionTitle } from '../components'
 
 function backOrHome() {
   if (window.history.length > 1) window.history.back()
@@ -30,132 +29,6 @@ function BackRow({ links }: { links?: { label: string; href: string }[] }) {
           <a href={l.href} className="hover:text-fg">{l.label}</a>
         </span>
       ))}
-    </div>
-  )
-}
-
-export function SeriesPosterCard({ s }: { s: SeriesCard }) {
-  return (
-    <Link
-      to="/series/$seriesId"
-      params={{ seriesId: String(s.id) }}
-      className="group block min-w-0 content-vis"
-    >
-      <div className="relative overflow-hidden rounded-[4px] bg-surface2">
-        {s.poster ? (
-          <img
-            src={s.poster + '?w=300'}
-            alt={s.title}
-            loading="lazy"
-            decoding="async"
-            data-shape="portrait"
-            className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div data-shape="portrait" className="poster-cover flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-surface2 to-surface p-3 text-center text-sm font-semibold text-muted">
-            <Tv className="h-6 w-6 text-dim" />
-            <span className="line-clamp-3">{s.title}</span>
-          </div>
-        )}
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/20 group-hover:opacity-100">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white">
-            <Play className="ml-0.5 h-4.5 w-4.5 fill-current" />
-          </span>
-        </span>
-        <span className="absolute bottom-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] text-fg">
-          {s.season_count} 季 · {s.episode_count} 集
-        </span>
-        {s.rating ? (
-          <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-amber-400">
-            <Star className="h-2.5 w-2.5 fill-current" />
-            {s.rating.toFixed(1)}
-          </span>
-        ) : null}
-      </div>
-      <div className="mt-2 truncate text-[13px] font-medium leading-5 text-fg" title={s.title}>
-        {s.title}
-      </div>
-      <div className="truncate text-xs text-muted">{[s.year ? String(s.year) : '', '剧集'].filter(Boolean).join(' · ')}</div>
-    </Link>
-  )
-}
-
-export function CategoryPage() {
-  const params = useParams({ strict: false }) as { libraryId?: string; categoryPath?: string }
-  const libraryId = Number(params.libraryId || 0)
-  const categoryPath = params.categoryPath || ''
-  const { libraries } = useLibraryFilter()
-  const lib = libraries.find((l) => l.id === libraryId)
-  const q = useQuery({
-    queryKey: ['category', libraryId, categoryPath],
-    enabled: libraryId > 0 && !!categoryPath,
-    queryFn: () =>
-      api<CategoryResponse>(
-        `/api/libraries/${libraryId}/category?path=${encodeURIComponent(categoryPath)}`,
-      ),
-  })
-  const cat = q.data?.category
-  const items = q.data?.items ?? []
-  const series = items.filter((it): it is SeriesCard => (it as SeriesCard).type === 'series')
-  const movies = items.filter((it): it is WorkCard => (it as SeriesCard).type !== 'series')
-
-  return (
-    <div>
-      <BackRow
-        links={[
-          { label: lib?.name || '媒体库', href: libraryId > 0 ? `/library/${libraryId}` : '/' },
-          ...(cat ? [{ label: cat.label, href: `/category/${libraryId}/${encodeURIComponent(categoryPath)}` }] : []),
-        ]}
-      />
-      <div className="mb-4 flex flex-wrap items-end gap-x-3 gap-y-2">
-        <div className="mr-auto min-w-0">
-          <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-dim">
-            <span>{lib?.name || '媒体库'}</span>
-            <span>{cat?.kind === 'series' ? '电视剧' : cat?.kind === 'movie' ? '电影' : '分类'}</span>
-          </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight md:text-[28px]">{cat?.label || categoryPath}</h1>
-          {q.data ? (
-            <div className="mt-1 text-xs text-muted">
-              {cat?.kind === 'series'
-                ? `${series.length} 部剧集 · ${cat?.episode_count ?? 0} 集`
-                : `${cat?.work_count ?? items.length} 部影片`}
-            </div>
-          ) : null}
-        </div>
-        {libraryId > 0 ? (
-          <a
-            href={`/folders?library=${libraryId}&path=${encodeURIComponent(categoryPath)}&mode=folders`}
-            className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
-          >
-            <FolderOpen className="h-3.5 w-3.5" /> 目录结构
-          </a>
-        ) : null}
-      </div>
-      {q.isLoading ? (
-        <PosterGridSkeleton count={18} />
-      ) : q.error ? (
-        <div className="rounded-xl border border-red-500/20 bg-surface p-4 text-sm text-red-400">
-          加载失败：{(q.error as Error).message}
-        </div>
-      ) : items.length === 0 ? (
-        <EmptyState icon={<Clapperboard className="h-7 w-7" />} title="这个分类里还没有内容" />
-      ) : (
-        <>
-          {series.length > 0 ? (
-            <div className="poster-grid">
-              {series.map((s) => (
-                <SeriesPosterCard key={s.id} s={s} />
-              ))}
-            </div>
-          ) : null}
-          {movies.length > 0 ? (
-            <>
-              {series.length > 0 ? <SectionTitle hint={`${movies.length} 部电影`}>电影</SectionTitle> : null}
-              <PosterGrid works={movies} />
-            </>
-          ) : null}
-        </>
-      )}
     </div>
   )
 }
@@ -193,7 +66,7 @@ export function SeriesPage() {
         links={[
           { label: s.library_name || '媒体库', href: s.library_id ? `/library/${s.library_id}` : '/' },
           ...(s.category_path && s.library_id
-            ? [{ label: s.category_label || s.category_path, href: `/category/${s.library_id}/${encodeURIComponent(s.category_path)}` }]
+            ? [{ label: s.category_label || s.category_path, href: `/folders?library=${s.library_id}&category=${encodeURIComponent(s.category_path)}` }]
             : []),
           { label: s.title, href: `/series/${s.id}` },
         ]}

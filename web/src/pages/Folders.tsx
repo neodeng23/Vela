@@ -701,8 +701,9 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
 }
 
 export default function FoldersPage() {
-  const { libraries, selected, filtered, loading } = useLibraryFilter()
+  const { libraries, selected, filtered, loading, selectOnly } = useLibraryFilter()
   const initial = new URLSearchParams(window.location.search)
+  const initialCategory = useRef(initial.get('category') || '').current
   const [mode, setMode] = useState<'works' | 'folders'>(() =>
     initial.get('mode') === 'folders' || (!!initial.get('path') && initial.get('mode') !== 'works') ? 'folders' : 'works',
   )
@@ -715,11 +716,20 @@ export default function FoldersPage() {
 
   useEffect(() => {
     if (loading) return
+    // 分类入口固定在该库（等下面的 selectOnly 把侧栏切过去）
+    if (initialCategory && libId > 0) return
     if (!libId || !activeLibs.some((l) => l.id === libId)) {
       setLibId(activeLibs[0]?.id || 0)
       setPath('')
     }
-  }, [activeLibs, libId, loading])
+  }, [activeLibs, libId, loading, initialCategory])
+
+  // 分类入口（/folders?library=8&category=欧美剧集）：把侧栏切到只选中该库，
+  // 与媒体库页 /library/{id} 一样，分类 tab 才会显示。
+  useEffect(() => {
+    if (loading || !initialCategory || libId <= 0) return
+    if (!(selected.length === 1 && selected[0] === libId)) selectOnly(libId)
+  }, [loading, initialCategory, libId, selected, selectOnly])
 
   const q = useQuery({
     queryKey: ['folders', libId, path],
@@ -800,7 +810,11 @@ export default function FoldersPage() {
       ) : activeLibs.length === 0 || libId === 0 ? (
         <EmptyState icon={<Folder className="h-7 w-7" />} title="没有可浏览的媒体库" hint="先在左侧打开至少一个媒体库" />
       ) : mode === 'works' ? (
-        <ContentWorks libId={libId} libKind={lib?.kind} singleLibrary={activeLibs.length === 1} />
+        initialCategory && libId > 0 && !(selected.length === 1 && selected[0] === libId) ? (
+          <div className="py-8 text-sm text-muted">加载中…</div>
+        ) : (
+          <ContentWorks libId={libId} libKind={lib?.kind} singleLibrary={activeLibs.length === 1} />
+        )
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-surface px-3 py-2 text-xs text-muted">

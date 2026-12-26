@@ -8,10 +8,11 @@ import '../models.dart';
 import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'category_page.dart';
+import 'folders_page.dart';
 import 'entity_page.dart';
 import 'library_page.dart';
 import 'player_page.dart';
+import 'series_page.dart';
 
 class WorkDetailPage extends StatefulWidget {
   const WorkDetailPage({
@@ -19,15 +20,11 @@ class WorkDetailPage extends StatefulWidget {
     required this.api,
     required this.workId,
     required this.title,
-    this.autoplay = false,
-    this.initialFileId = 0,
   });
 
   final ApiClient api;
   final int workId;
   final String title;
-  final bool autoplay;
-  final int initialFileId;
 
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
@@ -61,21 +58,6 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (nextActive != null) {
         final updated = d.files.where((f) => f.id == nextActive!.id).toList();
         nextActive = updated.isEmpty ? null : updated.first;
-      }
-      if ((widget.autoplay || widget.initialFileId > 0) && nextActive == null) {
-        final videos = d.files
-            .where((f) => f.valid != 0 && f.fileKind == 'video')
-            .toList();
-        if (videos.isNotEmpty) {
-          if (widget.initialFileId > 0) {
-            final match = videos
-                .where((f) => f.id == widget.initialFileId)
-                .toList();
-            nextActive = match.isNotEmpty ? match.first : videos.first;
-          } else {
-            nextActive = videos.first;
-          }
-        }
       }
       setState(() {
         _detail = d;
@@ -246,11 +228,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
               InkWell(
                 onTap: () => _openLink(
-                  CategoryPage(
+                  FoldersPage(
                     api: widget.api,
-                    libraryId: d.libraryId,
-                    categoryPath: d.categoryPath,
-                    libraryName: d.libraryName,
+                    initialLibraryId: d.libraryId,
+                    initialCategory: d.categoryPath,
                   ),
                 ),
                 child: Text(

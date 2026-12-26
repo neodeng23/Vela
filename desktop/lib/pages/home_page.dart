@@ -5,7 +5,8 @@ import '../library_scope.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'category_page.dart';
+import 'folders_page.dart';
+import 'series_page.dart';
 import 'work_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -125,16 +126,12 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _openWork(int workId, String title, {bool autoplay = false}) {
+  void _openWork(int workId, String title) {
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
-            builder: (_) => WorkDetailPage(
-              api: widget.api,
-              workId: workId,
-              title: title,
-              autoplay: autoplay,
-            ),
+            builder: (_) =>
+                WorkDetailPage(api: widget.api, workId: workId, title: title),
           ),
         )
         .then((_) => _load(silent: true));
@@ -214,11 +211,11 @@ class _HomePageState extends State<HomePage> {
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => CategoryPage(
+                                builder: (_) => FoldersPage(
                                   api: widget.api,
-                                  libraryId: lib.id,
-                                  categoryPath: c.path,
-                                  libraryName: lib.name,
+                                  scope: widget.scope,
+                                  initialLibraryId: lib.id,
+                                  initialCategory: c.path,
                                 ),
                               ),
                             );
@@ -234,7 +231,7 @@ class _HomePageState extends State<HomePage> {
             _ContinueRow(
               api: widget.api,
               items: _continue,
-              onTap: (c) => _openWork(c.workId, c.title, autoplay: true),
+              onTap: (c) => _openWork(c.workId, c.title),
             ),
           ],
         ],
@@ -377,22 +374,6 @@ class _HomePageState extends State<HomePage> {
                                 backgroundColor: Colors.white,
                                 foregroundColor: VelaColors.bg,
                               ),
-                              onPressed: () => _openWork(
-                                featured.id,
-                                featured.title,
-                                autoplay: true,
-                              ),
-                              icon: const Icon(Icons.play_arrow, size: 18),
-                              label: const Text('立即播放'),
-                            ),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(color: Colors.white24),
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.1,
-                                ),
-                              ),
                               onPressed: () =>
                                   _openWork(featured.id, featured.title),
                               icon: const Icon(Icons.info_outline, size: 16),
@@ -517,7 +498,7 @@ class _HomePageState extends State<HomePage> {
             _ContinueRow(
               api: widget.api,
               items: _continue,
-              onTap: (c) => _openWork(c.workId, c.title, autoplay: true),
+              onTap: (c) => _openWork(c.workId, c.title),
             ),
           ],
           SectionTitle(

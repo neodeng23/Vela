@@ -6,7 +6,7 @@ import LibraryPage from './pages/Library'
 import SearchPage, { NotFound, WorkPage } from './pages/Work'
 import { PersonPage, TagPage } from './pages/Entity'
 import SettingsPlaybackPage from './pages/SettingsPlayback'
-import { CategoryPage, SeriesPage } from './pages/Category'
+import { SeriesPage } from './pages/Series'
 import FoldersPage from './pages/Folders'
 
 const AdminPage = lazy(() => import('./pages/Admin'))
@@ -26,7 +26,6 @@ const rootRoute = createRootRoute({
 
 const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage })
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/library/$libraryId', component: LibraryPage })
-const categoryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/category/$libraryId/$categoryPath', component: CategoryPage })
 const seriesRoute = createRoute({ getParentRoute: () => rootRoute, path: '/series/$seriesId', component: SeriesPage })
 const foldersRoute = createRoute({ getParentRoute: () => rootRoute, path: '/folders', component: FoldersPage })
 const workRoute = createRoute({ getParentRoute: () => rootRoute, path: '/work/$workId', component: WorkPage })
@@ -36,7 +35,7 @@ const personRoute = createRoute({ getParentRoute: () => rootRoute, path: '/perso
 const tagRoute = createRoute({ getParentRoute: () => rootRoute, path: '/tag/$id', component: TagPage })
 const playbackSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/playback', component: SettingsPlaybackPage })
 
-const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, categoryRoute, seriesRoute, foldersRoute, workRoute, searchRoute, adminRoute, personRoute, tagRoute, playbackSettingsRoute])
+const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, seriesRoute, foldersRoute, workRoute, searchRoute, adminRoute, personRoute, tagRoute, playbackSettingsRoute])
 
 export const router = createRouter({ routeTree, defaultPreload: 'intent' })
 

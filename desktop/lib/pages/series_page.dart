@@ -5,7 +5,7 @@ import '../models.dart';
 import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
-import 'category_page.dart';
+import 'folders_page.dart';
 import 'work_page.dart';
 
 class SeriesPage extends StatefulWidget {
@@ -64,8 +64,6 @@ class _SeriesPageState extends State<SeriesPage> {
           api: widget.api,
           workId: ep.id,
           title: ep.title,
-          autoplay: true,
-          initialFileId: ep.fileId,
         ),
       ),
     );
@@ -141,11 +139,10 @@ class _SeriesPageState extends State<SeriesPage> {
               InkWell(
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => CategoryPage(
+                    builder: (_) => FoldersPage(
                       api: widget.api,
-                      libraryId: d.libraryId,
-                      categoryPath: d.categoryPath,
-                      libraryName: d.libraryName,
+                      initialLibraryId: d.libraryId,
+                      initialCategory: d.categoryPath,
                     ),
                   ),
                 ),

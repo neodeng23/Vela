@@ -53,6 +53,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   MediaFileRef? _activeFile;
   bool _editing = false;
   bool _descExpanded = false;
+  bool _redirecting = false;
 
   @override
   void initState() {
@@ -70,6 +71,21 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     try {
       final d = await widget.api.work(widget.workId);
       if (!mounted) return;
+      // 剧集作品没有自己的媒体源：不管从哪个入口点进来，统一转剧集详情页。
+      if (d.kind == 'series') {
+        if (_redirecting) return;
+        _redirecting = true;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => SeriesPage(
+              api: widget.api,
+              seriesId: d.id,
+              title: d.title.isNotEmpty ? d.title : widget.title,
+            ),
+          ),
+        );
+        return;
+      }
       var nextActive = _activeFile;
       if (nextActive != null) {
         final updated = d.files.where((f) => f.id == nextActive!.id).toList();
@@ -562,7 +578,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 ),
                                 label: const Text('在浏览器中打开 VR'),
                               ),
-                              if (d.libraryKind != 'mixed')
+                              // 高潮次数是 JAV 指标；影视库(mixed)/剧集一律不显示（web 同规则）
+                              if (d.kind == 'jav' && d.libraryKind != 'mixed')
                                 _ClimaxButton(
                                   api: widget.api,
                                   workId: d.id,

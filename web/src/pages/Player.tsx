@@ -7,6 +7,7 @@ import { usePlayerRefs } from './player/usePlayerRefs'
 import { useWorkFiles } from './player/useWorkFiles'
 import { usePlan } from './player/usePlan'
 import { useHls } from './player/useHls'
+import { usePlaybackDiag } from './player/usePlaybackDiag'
 import { useStreamStats } from './player/useStreamStats'
 import { subtitleLabel, unsupportedSubtitleLabel, useSubtitles } from './player/useSubtitles'
 import { useResume } from './player/useResume'
@@ -57,6 +58,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
     refs,
   })
   useHls({ plan, fallbackToTranscode, setError, refs })
+  usePlaybackDiag({ fileId, plan: plan.data, refs })
   const { speedText } = useStreamStats({ fileId, playing })
   const { selectableSubtitles, unsupportedSubtitles, nativeSubtitleTracks, burnSub, audioTracks, onSelectAudio, onSelectSubtitle } = useSubtitles({
     fileId,

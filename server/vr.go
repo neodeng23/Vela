@@ -116,6 +116,36 @@ select{height:40px;font-size:14px;background:#141414;color:#f0f0f0;border:1px so
   var fileSel=document.getElementById('fileSel');
   var projEl=document.getElementById('proj');
   var hls=null;
+  // 播放诊断：批量 POST /api/client-log（服务端 logs/client.log），
+  // 头显浏览器里看不到 devtools，卡顿/报错靠这里回传。
+  var dq=[],dt=null;
+  function dlog(tag,data){
+    var e={t:Math.round(performance.now()),ev:tag};
+    if(data){for(var k in data){if(Object.prototype.hasOwnProperty.call(data,k))e[k]=data[k];}}
+    dq.push(e); if(!dt){ dt=setTimeout(function(){df(false);},2000); }
+  }
+  function df(beacon){
+    if(dt){clearTimeout(dt);dt=null;}
+    if(!dq.length){return;}
+    var b=JSON.stringify({vw:window.innerWidth,vh:window.innerHeight,events:dq}); dq=[];
+    if(beacon&&navigator.sendBeacon){try{if(navigator.sendBeacon('/api/client-log',new Blob([b],{type:'application/json'}))){return;}}catch(e){}}
+    try{fetch('/api/client-log',{method:'POST',headers:{'Content-Type':'application/json'},body:b,keepalive:true}).catch(function(){});}catch(e){}
+  }
+  window.addEventListener('pagehide',function(){df(true);});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState!=='visible')df(true);});
+  function vstat(){
+    var buf=0; try{if(video.buffered.length)buf=Math.max(0,video.buffered.end(video.buffered.length-1)-video.currentTime);}catch(e){}
+    var q=null; try{if(typeof video.getVideoPlaybackQuality==='function')q=video.getVideoPlaybackQuality();}catch(e){}
+    return {t:Math.round(video.currentTime*10)/10,dur:isFinite(video.duration)?Math.round(video.duration*10)/10:0,rs:video.readyState,paused:video.paused,buf:Math.round(buf*10)/10,w:video.videoWidth,h:video.videoHeight,dropped:q?q.droppedVideoFrames:0,frames:q?q.totalVideoFrames:0};
+  }
+  ['loadstart','loadedmetadata','canplay','playing','waiting','stalled','seeking','seeked','ended','error','pause'].forEach(function(ev){
+    video.addEventListener(ev,function(){
+      var s=vstat(); s.ev=ev;
+      if(video.error){s.errCode=video.error.code;s.errMsg=video.error.message;}
+      dlog('video',s);
+    });
+  });
+  setInterval(function(){if(!video.paused){var s=vstat(); s.ev='hb'; dlog('hb',s);}},5000);
   function currentFile(){
     if(fileSel) return fileSel.options[fileSel.selectedIndex];
     return null;
@@ -133,14 +163,20 @@ select{height:40px;font-size:14px;background:#141414;color:#f0f0f0;border:1px so
   function loadPlan(id){
     statusEl.textContent='准备中…';
     fetch('/api/files/'+id+'/plan?maxBitrate=8000000&maxWidth=1920').then(function(r){return r.json();}).then(function(p){
-      if(!p||p.error){statusEl.textContent='失败：'+(p&&p.error||'unknown');return;}
+      if(!p||p.error){statusEl.textContent='失败：'+(p&&p.error||'unknown');dlog('plan',{id:id,error:p&&p.error||'unknown'});return;}
       if(p.processing){setTimeout(function(){loadPlan(id);},1000);return;}
+      dlog('plan',{id:id,level:p.level,protocol:p.protocol,reason:p.reason});
       statusEl.textContent='level '+p.level+' · '+p.protocol;
       projEl.textContent=projection();
       if(hls){hls.destroy();hls=null;}
       if(p.protocol==='hls'){
         loadScript('/hls.min.js').then(function(){
-          if(window.Hls&&Hls.isSupported()){hls=new Hls();hls.loadSource(p.src);hls.attachMedia(video);}
+          if(window.Hls&&Hls.isSupported()){
+            hls=new Hls();
+            hls.on(Hls.Events.MANIFEST_PARSED,function(){dlog('hls',{ev2:'manifest'});});
+            hls.on(Hls.Events.ERROR,function(ev,data){dlog('hls',{ev2:'error',hlsType:data.type,details:data.details,fatal:!!data.fatal,status:data.response&&data.response.code});});
+            hls.loadSource(p.src);hls.attachMedia(video);
+          }
           else{video.src=p.src;}
         }).catch(function(){video.src=p.src;});
       } else {

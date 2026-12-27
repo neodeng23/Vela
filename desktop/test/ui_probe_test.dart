@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vela_desktop/api.dart';
 import 'package:vela_desktop/library_scope.dart';
+import 'package:vela_desktop/models.dart';
 import 'package:vela_desktop/pages/admin_page.dart';
 import 'package:vela_desktop/pages/entity_page.dart';
 import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/pages/home_page.dart';
+import 'package:vela_desktop/pages/series_page.dart';
 import 'package:vela_desktop/pages/work_page.dart';
 import 'package:vela_desktop/theme.dart';
 import 'package:vela_desktop/widgets.dart';
@@ -127,6 +129,43 @@ void main() {
         'folders-pushed-with-scope',
         FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
       );
+      // 面包屑「库名」入口：不带 scope、只带 initialLibraryId（混库要出分类而不是一级库选择）
+      await probe(
+        'folders-pushed-bare-lib8',
+        FoldersPage(api: api, initialLibraryId: 8),
+      );
+      await probe(
+        'folders-pushed-lib9',
+        FoldersPage(api: api, initialLibraryId: 9),
+      );
+      // 剧集作品没有媒体源：从任何入口进 WorkDetailPage 都要转 SeriesPage
+      WorkDetail? seriesProbe;
+      try {
+        seriesProbe = await api.work(917);
+      } catch (_) {
+        seriesProbe = null;
+      }
+      if (seriesProbe != null && seriesProbe.kind == 'series') {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildVelaTheme(),
+            home: WorkDetailPage(
+              api: api,
+              workId: 917,
+              title: seriesProbe.title,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        // 真网络请求在 runAsync 里等真实时间，再 pump 推路由动画
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.byType(SeriesPage), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
       await tester.pumpWidget(
         MaterialApp(
           theme: buildVelaTheme(),

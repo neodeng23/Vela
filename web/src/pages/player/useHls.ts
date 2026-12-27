@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { Plan } from '../../api'
+import { diagLog } from '../../diag'
 import type { PlayerRefs } from './usePlayerRefs'
 
 /** 把 plan 的播放源挂到 video 元素（range/remux 直放或 hls.js），并监听直放失败回退转码。 */
@@ -57,9 +58,18 @@ export function useHls({
         hls.loadSource(p.src!)
         hls.attachMedia(v)
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          diagLog('hls', { fileIdHint: p.src, ev: 'manifest' })
           if (!cancelled) v.play().catch(() => {})
         })
         hls.on(Hls.Events.ERROR, (_evt, data) => {
+          diagLog('hls', {
+            ev: 'error',
+            errType: data.type,
+            details: data.details,
+            fatal: !!data.fatal,
+            status: data.response?.code,
+            url: data.url || data.frag?.url || data.context?.url || '',
+          })
           if (data.fatal) setError('HLS 播放失败：' + (data.details || data.type))
         })
       })

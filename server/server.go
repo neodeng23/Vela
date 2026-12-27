@@ -188,6 +188,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("OPTIONS /api/files/{id}/hls/{name}", withPlaybackCORS(s.handleMediaHLS))
 	mux.HandleFunc("POST /api/works/{id}/scrape", s.handleScrapeWork)
 	mux.HandleFunc("GET /api/files/{id}/stream-stats", s.handleStreamStats)
+	mux.HandleFunc("POST /api/client-log", s.handleClientLog)
 	mux.HandleFunc("GET /api/ui/library-filter", s.handleGetUILibraryFilter)
 	mux.HandleFunc("PUT /api/ui/library-filter", s.handlePutUILibraryFilter)
 	mux.HandleFunc("POST /api/duplicates/dismiss", s.handleDismissDuplicate)

@@ -54,7 +54,7 @@ export function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () 
         </span>
         {work.user_rating ? <span className="text-[11px] text-dim">{work.user_rating} 星</span> : null}
       </span>
-      {work.library_kind !== 'mixed' ? <ClimaxButton work={work} onChanged={onChanged} /> : null}
+      {work.kind === 'jav' && work.library_kind !== 'mixed' ? <ClimaxButton work={work} onChanged={onChanged} /> : null}
       {msg ? <span className="text-red-400">{msg}</span> : null}
     </div>
   )

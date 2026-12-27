@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -47,7 +49,9 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
-	return r.ResponseWriter.Write(b)
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
 }
 
 // Flush keeps streaming handlers (playback relay) able to flush through the
@@ -66,7 +70,23 @@ func logRequests(next http.Handler) http.Handler {
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		slog.Info("http", "method", r.Method, "path", r.URL.Path, "status", rec.status, "ms", time.Since(start).Milliseconds())
+		p := r.URL.Path
+		// Playback endpoints log extra detail (query / Range / bytes / UA):
+		// range-request behaviour is what explains browser stutter and the UA
+		// tells desktop Chrome apart from the Pico browser.
+		if strings.HasSuffix(p, "/plan") || strings.HasSuffix(p, "/stream") ||
+			strings.Contains(p, "/hls/") || p == "/api/client-log" ||
+			strings.HasSuffix(p, "/tracks") || strings.HasSuffix(p, "/subtitles") {
+			ua := r.UserAgent()
+			if len(ua) > 120 {
+				ua = ua[:120]
+			}
+			slog.Info("http", "method", r.Method, "path", p, "status", rec.status,
+				"ms", time.Since(start).Milliseconds(),
+				"bytes", rec.bytes, "q", r.URL.RawQuery, "range", r.Header.Get("Range"), "ua", ua)
+			return
+		}
+		slog.Info("http", "method", r.Method, "path", p, "status", rec.status, "ms", time.Since(start).Milliseconds())
 	})
 }
 

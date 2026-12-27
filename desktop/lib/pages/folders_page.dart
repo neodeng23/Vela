@@ -10,6 +10,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
+import 'series_page.dart';
 
 class FoldersPage extends StatefulWidget {
   const FoldersPage({
@@ -89,6 +90,11 @@ class _FoldersPageState extends State<FoldersPage> {
   List<Library> get _activeLibs {
     final all = _libraries;
     final scope = widget.scope;
+    // 被 push 进来且指定了库（影片/剧集面包屑的库名）：只显示该库，等同
+    // web 的 selectOnly(libId)——混库里才会出现分类标签而不是一级库选择。
+    if (scope == null && widget.initialLibraryId > 0) {
+      return all.where((l) => l.id == widget.initialLibraryId).toList();
+    }
     if (scope == null || !scope.filtered) return all;
     return all.where((l) => scope.contains(l.id)).toList();
   }
@@ -1465,10 +1471,12 @@ class _ContentWorksState extends State<_ContentWorks> {
 
   void _openWork(WorkCard w) {
     // 返回时不刷新列表：随机种子已固定，重拉会换一批影片、也丢滚动位置。
+    // 剧集卡进剧集详情页：剧集作品本身没有媒体源。
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
+        builder: (_) => w.isSeries
+            ? SeriesPage(api: widget.api, seriesId: w.id, title: w.title)
+            : WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
       ),
     );
   }

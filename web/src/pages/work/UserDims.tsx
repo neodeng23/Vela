@@ -47,7 +47,7 @@ export function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () 
                 onClick={() => patch({ user_rating: rating === n ? 0 : n })}
                 className="p-0.5 transition-transform hover:scale-110 disabled:opacity-50"
               >
-                <Star className={`h-4 w-4 ${on ? 'fill-amber-400 text-amber-400' : 'text-dim'}`} />
+                <Star className={`h-4 w-4 ${on ? 'fill-amber-400 text-amber-400' : 'text-muted hover:text-amber-300'}`} />
               </button>
             )
           })}

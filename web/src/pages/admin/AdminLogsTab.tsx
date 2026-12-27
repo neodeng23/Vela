@@ -12,7 +12,7 @@ export function LogsTab() {
     <div>
       <PageHead
         title="日志"
-        desc={`服务端 slog 输出（${q.data?.path ?? ''}）。最多取最后 2000 行，每 5 秒刷新。`}
+        desc="服务端 slog 输出；每 5 秒刷新。右上角选择取最后多少行（最多 2000 行）。"
         actions={
           <div className="flex items-center gap-2">
             <select value={String(lines)} onChange={(e) => setLines(Number(e.target.value))} className={input}>

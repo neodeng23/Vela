@@ -105,34 +105,34 @@ function LibrarySideRail({
         )}
       </button>
       <div className={`h-px bg-white/[0.08] ${expanded ? 'w-full' : 'w-7'}`} />
-      {filtered ? (
-        <button
-          type="button"
-          onClick={() => onDetail(clear)}
-          title="显示全部媒体库"
-          aria-label="显示全部媒体库"
-          className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
-            expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
-          }`}
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          {expanded ? <span>全部显示</span> : null}
-        </button>
-      ) : null}
-      {selected.length > 0 ? (
-        <button
-          type="button"
-          onClick={() => onDetail(selectNone)}
-          title="全不选（隐藏全部媒体库）"
-          aria-label="全不选"
-          className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg ${
-            expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
-          }`}
-        >
-          <SquareX className="h-3.5 w-3.5" />
-          {expanded ? <span>全不选</span> : null}
-        </button>
-      ) : null}
+      {/* 两个按键常驻（不按条件消失）：双击媒体库时第一下会改状态，若按键随状态
+          出现/消失，列表整体下移，双击第二下就点到别的行。不可用时置灰禁用。 */}
+      <button
+        type="button"
+        onClick={() => onDetail(clear)}
+        disabled={!filtered}
+        title="显示全部媒体库"
+        aria-label="显示全部媒体库"
+        className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg disabled:pointer-events-none disabled:opacity-35 ${
+          expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
+        }`}
+      >
+        <RotateCcw className="h-3.5 w-3.5" />
+        {expanded ? <span>全部显示</span> : null}
+      </button>
+      <button
+        type="button"
+        onClick={() => onDetail(selectNone)}
+        disabled={selected.length === 0}
+        title="全不选（隐藏全部媒体库）"
+        aria-label="全不选"
+        className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg disabled:pointer-events-none disabled:opacity-35 ${
+          expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
+        }`}
+      >
+        <SquareX className="h-3.5 w-3.5" />
+        {expanded ? <span>全不选</span> : null}
+      </button>
       <div className={`flex flex-col gap-1.5 ${expanded ? 'w-full items-stretch' : 'w-full items-center'}`} role="group" aria-label="媒体库显示开关">
         {loading
           ? Array.from({ length: 6 }).map((_, i) => (

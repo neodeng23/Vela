@@ -38,6 +38,7 @@ class WorkDetailPage extends StatefulWidget {
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
 }
+
 class _WorkDetailPageState extends State<WorkDetailPage> {
   final _playerKey = GlobalKey();
   bool _loading = true;
@@ -45,6 +46,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   WorkDetail? _detail;
   MediaFileRef? _activeFile;
   bool _editing = false;
+  bool _descExpanded = false;
 
   @override
   void initState() {
@@ -164,7 +166,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     final posterW = landscape ? 360.0 : 200.0;
     final posterH = landscape ? 240.0 : 300.0;
     final meta = [
-      if (d.releaseDate.isNotEmpty) d.releaseDate else if (d.year > 0) '${d.year}',
+      if (d.releaseDate.isNotEmpty)
+        d.releaseDate
+      else if (d.year > 0)
+        '${d.year}',
       if (d.rating > 0) '★ ${d.rating.toStringAsFixed(1)}',
       if (d.durationSec > 0) formatDuration(d.durationSec),
       if (d.maker.isNotEmpty) d.maker,
@@ -190,15 +195,6 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(Icons.chevron_left, size: 16),
-              label: const Text('返回'),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-            ),
             TextButton(
               onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
               child: const Text('首页'),
@@ -369,7 +365,14 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                             runSpacing: 6,
                             children: [
                               if (d.kind.isNotEmpty && d.kind != 'jav')
-                                VelaTag(const {'movie': '电影', 'series': '剧集', 'episode': '单集'}[d.kind] ?? d.kind),
+                                VelaTag(
+                                  const {
+                                        'movie': '电影',
+                                        'series': '剧集',
+                                        'episode': '单集',
+                                      }[d.kind] ??
+                                      d.kind,
+                                ),
                               if (d.javNumber.isNotEmpty)
                                 Text(
                                   d.javNumber,
@@ -418,7 +421,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                     ? '${ratingSourceLabel(d.ratingSource)} · ${d.rating.toStringAsFixed(1)} / ${ratingScale(d.ratingSource)}'
                                     : meta,
                                 child: Text(
-                                  d.rating > 0 && ratingScale(d.ratingSource) == 5
+                                  d.rating > 0 &&
+                                          ratingScale(d.ratingSource) == 5
                                       ? '$meta /5 · JavDB'
                                       : meta,
                                   style: const TextStyle(
@@ -428,18 +432,93 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 ),
                               ),
                             ),
+                          if (d.genres.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const Text(
+                                    '类型',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: VelaColors.dim,
+                                    ),
+                                  ),
+                                  for (final g in d.genres) VelaTag(g),
+                                ],
+                              ),
+                            ),
                           if (d.synopsis.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                d.synopsis,
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.6,
-                                  color: VelaColors.muted,
-                                ),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  const style = TextStyle(
+                                    fontSize: 13,
+                                    height: 1.6,
+                                    color: VelaColors.muted,
+                                  );
+                                  final painter = TextPainter(
+                                    text: TextSpan(
+                                      text: d.synopsis,
+                                      style: style,
+                                    ),
+                                    maxLines: 4,
+                                    textDirection: TextDirection.ltr,
+                                    textScaler: MediaQuery.textScalerOf(
+                                      context,
+                                    ),
+                                  )..layout(maxWidth: constraints.maxWidth);
+                                  final canExpand = painter.didExceedMaxLines;
+                                  final shown = painter
+                                      .computeLineMetrics()
+                                      .fold<double>(0, (a, m) => a + m.height);
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (_descExpanded)
+                                        Text(d.synopsis, style: style)
+                                      else
+                                        SizedBox(
+                                          height: shown,
+                                          child: Text(
+                                            d.synopsis,
+                                            maxLines: 4,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: style,
+                                          ),
+                                        ),
+                                      if (canExpand)
+                                        TextButton(
+                                          onPressed: () => setState(
+                                            () =>
+                                                _descExpanded = !_descExpanded,
+                                          ),
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                            ),
+                                            minimumSize: const Size(0, 24),
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          child: Text(
+                                            _descExpanded ? '收起' : '展开全部',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: VelaColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                           if (videos.isNotEmpty)
@@ -589,7 +668,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                       placeholderIcon: Icons.person_outline,
                                     )
                                   : Container(
-                                      color: Colors.white.withValues(alpha: 0.08),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.08,
+                                      ),
                                       alignment: Alignment.center,
                                       child: Text(
                                         p.name.isNotEmpty
@@ -651,7 +732,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     api: widget.api,
                     detail: d,
                     file: f,
-                    onPlay: f.fileKind == 'video' ? () => _play(d, f) : null,
+                    onPlay: f.fileKind == 'video' && playable.length > 1
+                        ? () => _play(d, f)
+                        : null,
                     onScrape: () => _openScrapeDialog(d),
                     onChanged: () => _load(silent: true),
                   ),
@@ -679,7 +762,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   children: [
                     const Text(
                       '刮削',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const Spacer(),
                     IconButton(
@@ -696,7 +782,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   records: d.scrapeRecords,
                   onDone: () {
                     _load(silent: true);
-                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                    if (dialogContext.mounted)
+                      Navigator.of(dialogContext).pop();
                   },
                 ),
               ],

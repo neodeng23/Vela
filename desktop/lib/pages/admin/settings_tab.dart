@@ -48,7 +48,7 @@ class _SettingsTabState extends State<_SettingsTab> {
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
         const Text(
-          '系统设置',
+          '服务端设置',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 2),
@@ -254,7 +254,9 @@ class _SettingRowState extends State<_SettingRow> {
     try {
       await widget.api.putSetting(asStr(widget.item['key']), v);
       widget.onMsg(
-        v.isEmpty ? '已清空「${asStr(widget.item['label'])}」' : '已保存「${asStr(widget.item['label'])}」',
+        v.isEmpty
+            ? '已清空「${asStr(widget.item['label'])}」'
+            : '已保存「${asStr(widget.item['label'])}」',
       );
       if (_secret) _ctrl.clear();
     } catch (e) {
@@ -269,6 +271,8 @@ class _SettingRowState extends State<_SettingRow> {
     final it = widget.item;
     final isSet = asBool(it['is_set']);
     final label = asStr(it['label']);
+    final unchanged = !_secret && _ctrl.text == asStr(it['value']);
+    final canSave = !_busy && _ctrl.text.trim().isNotEmpty && !unchanged;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -310,9 +314,7 @@ class _SettingRowState extends State<_SettingRow> {
                   isSet ? '已设置' : '未设置',
                   style: TextStyle(
                     fontSize: 10,
-                    color: isSet
-                        ? const Color(0xFF6EE7B7)
-                        : VelaColors.muted,
+                    color: isSet ? const Color(0xFF6EE7B7) : VelaColors.muted,
                   ),
                 ),
               ),
@@ -331,19 +333,18 @@ class _SettingRowState extends State<_SettingRow> {
                   controller: _ctrl,
                   obscureText: _secret,
                   style: const TextStyle(fontSize: 13),
+                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: _secret
                         ? (isSet ? '已设置（留空保持不变）' : '未设置')
-                        : '',
+                        : (isSet ? '' : '未设置'),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: _busy || (_secret && _ctrl.text.trim().isEmpty)
-                    ? null
-                    : () => _save(_ctrl.text),
+                onPressed: canSave ? () => _save(_ctrl.text) : null,
                 icon: const Icon(Icons.save_outlined, size: 15),
                 label: Text(_busy ? '保存中…' : '保存'),
               ),

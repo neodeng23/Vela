@@ -29,6 +29,7 @@ type client115 interface {
 // (move / delete / rename / mkdir / browse).
 type files115 interface {
 	ListDir(ctx context.Context, cid string, offset, limit int) ([]c115.Entry, int, error)
+	ListAllDir(ctx context.Context, cid string) ([]c115.Entry, error)
 	Move(ctx context.Context, fids []string, parentCID string) error
 	Delete(ctx context.Context, fids []string, parentCID string) error
 	Rename(ctx context.Context, fid, newName string) error
@@ -175,6 +176,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/files/{id}/move", s.handleFileMove)
 	mux.HandleFunc("DELETE /api/files/{id}", s.handleFileDelete)
 	mux.HandleFunc("GET /api/115/browse", s.handle115Browse)
+	mux.HandleFunc("GET /api/115/files", s.handle115Files)
+	mux.HandleFunc("POST /api/115/files/rename", s.handle115FileRename)
+	mux.HandleFunc("POST /api/115/files/delete", s.handle115FilesDelete)
+	mux.HandleFunc("POST /api/115/files/move", s.handle115FilesMove)
 	mux.HandleFunc("GET /api/fs/browse", s.handleFSBrowse)
 	mux.HandleFunc("POST /api/folders", s.handleCreateFolder)
 	mux.HandleFunc("GET /api/files/{id}/stream", withPlaybackCORS(s.handleMediaStream))

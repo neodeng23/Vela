@@ -71,6 +71,7 @@ export type WorkDetail = {
   maker?: string
   label?: string
   director?: string
+  genres?: string[]
   series_name?: string
   series_id?: number
   season_id?: number

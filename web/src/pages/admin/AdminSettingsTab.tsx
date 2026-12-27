@@ -13,7 +13,7 @@ export function SettingsTab() {
   const items = q.data?.items ?? []
   return (
     <div>
-      <PageHead title="系统设置" desc="保存在数据库 setting 表；改动立即生效（TMDB key / JavBus cookie 每次请求现读）。" />
+      <PageHead title="服务端设置" desc="保存在数据库 setting 表；改动立即生效（TMDB key / JavBus cookie 每次请求现读）。" />
       <Notice text={msg} />
       {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="space-y-3">
@@ -50,10 +50,23 @@ function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => 
           type={item.secret ? 'password' : 'text'}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={item.secret ? (item.is_set ? '已设置（留空保持不变）' : '未设置') : ''}
+          placeholder={
+            item.secret
+              ? item.is_set
+                ? '已设置（留空保持不变）'
+                : '未设置'
+              : item.is_set
+                ? ''
+                : '未设置'
+          }
           className={`${input} min-w-64 flex-1`}
         />
-        <button type="button" onClick={() => save(value)} disabled={busy || (item.secret && !value.trim())} className={`${btn} h-8`}>
+        <button
+          type="button"
+          onClick={() => save(value)}
+          disabled={busy || !value.trim() || (!item.secret && value === (item.value ?? ''))}
+          className={`${btn} h-8`}
+        >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
         </button>
         {item.is_set ? (

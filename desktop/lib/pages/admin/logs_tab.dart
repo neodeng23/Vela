@@ -67,14 +67,20 @@ class _LogsTabState extends State<_LogsTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '日志',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  Tooltip(
+                    message: _path.isEmpty ? '服务端日志' : '日志文件：$_path',
+                    child: const Text(
+                      '日志',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    '服务端 slog 输出（$_path）。最多取最后 2000 行，每 5 秒刷新。',
-                    style: const TextStyle(
+                  const Text(
+                    '服务端 slog 输出；每 5 秒刷新。右上角选择取最后多少行（最多 2000 行）。',
+                    style: TextStyle(
                       fontSize: 12,
                       color: VelaColors.muted,
                     ),
@@ -87,10 +93,22 @@ class _LogsTabState extends State<_LogsTab> {
               value: _lines,
               underline: const SizedBox.shrink(),
               items: const [
-                DropdownMenuItem(value: 100, child: Text('100 行', style: TextStyle(fontSize: 12))),
-                DropdownMenuItem(value: 300, child: Text('300 行', style: TextStyle(fontSize: 12))),
-                DropdownMenuItem(value: 1000, child: Text('1000 行', style: TextStyle(fontSize: 12))),
-                DropdownMenuItem(value: 2000, child: Text('2000 行', style: TextStyle(fontSize: 12))),
+                DropdownMenuItem(
+                  value: 100,
+                  child: Text('100 行', style: TextStyle(fontSize: 12)),
+                ),
+                DropdownMenuItem(
+                  value: 300,
+                  child: Text('300 行', style: TextStyle(fontSize: 12)),
+                ),
+                DropdownMenuItem(
+                  value: 1000,
+                  child: Text('1000 行', style: TextStyle(fontSize: 12)),
+                ),
+                DropdownMenuItem(
+                  value: 2000,
+                  child: Text('2000 行', style: TextStyle(fontSize: 12)),
+                ),
               ],
               onChanged: (v) {
                 if (v == null) return;

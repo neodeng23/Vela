@@ -53,7 +53,7 @@ class _AdminPageState extends State<AdminPage> {
     ('jobs', '任务中心', Icons.task_alt),
     ('scrape', '刮削源', Icons.storage_outlined),
     ('account', '115 账号', Icons.account_circle_outlined),
-    ('settings', '系统设置', Icons.settings_outlined),
+    ('settings', '服务端设置', Icons.settings_outlined),
     ('logs', '日志', Icons.article_outlined),
   ];
 

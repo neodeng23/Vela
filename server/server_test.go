@@ -649,8 +649,14 @@ type fakeFiles115 struct {
 		name      string
 		ancestors []c115.PathNode
 	}
-	movedFID string
-	movedTo  string
+	movedFID    string
+	movedTo     string
+	movedFIDs   []string
+	deletedFIDs []string
+	deleteP     string
+	renamedFID  string
+	renamedTo   string
+	opErr       error
 	// dirs, when set, is served page by page like 115's paginated listing.
 	dirs []c115.Entry
 }
@@ -666,15 +672,40 @@ func (f *fakeFiles115) ListDir(ctx context.Context, cid string, offset, limit in
 	}
 	return f.dirs[offset:end], total, nil
 }
+func (f *fakeFiles115) ListAllDir(ctx context.Context, cid string) ([]c115.Entry, error) {
+	if f.opErr != nil {
+		return nil, f.opErr
+	}
+	all, _, err := f.ListDir(ctx, cid, 0, 1<<30)
+	return all, err
+}
 func (f *fakeFiles115) Move(ctx context.Context, fids []string, parentCID string) error {
+	if f.opErr != nil {
+		return f.opErr
+	}
 	if len(fids) > 0 {
 		f.movedFID = fids[0]
 	}
+	f.movedFIDs = append([]string(nil), fids...)
 	f.movedTo = parentCID
 	return nil
 }
-func (f *fakeFiles115) Delete(ctx context.Context, fids []string, parentCID string) error { return nil }
-func (f *fakeFiles115) Rename(ctx context.Context, fid, newName string) error             { return nil }
+func (f *fakeFiles115) Delete(ctx context.Context, fids []string, parentCID string) error {
+	if f.opErr != nil {
+		return f.opErr
+	}
+	f.deletedFIDs = append([]string(nil), fids...)
+	f.deleteP = parentCID
+	return nil
+}
+func (f *fakeFiles115) Rename(ctx context.Context, fid, newName string) error {
+	if f.opErr != nil {
+		return f.opErr
+	}
+	f.renamedFID = fid
+	f.renamedTo = newName
+	return nil
+}
 func (f *fakeFiles115) Mkdir(ctx context.Context, parentCID, name string) (string, error) {
 	return "newcid", nil
 }

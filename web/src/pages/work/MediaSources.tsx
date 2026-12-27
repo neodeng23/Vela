@@ -22,6 +22,7 @@ export function MediaSources({
   onScrape: () => void
 }) {
   const qc = useQueryClient()
+  const videoCount = files.filter((f) => f.file_kind === 'video').length
   return (
     <>
       <SectionTitle hint="选择投影、查看文件操作或播放">媒体源（{files.length}）</SectionTitle>
@@ -60,7 +61,7 @@ export function MediaSources({
                 <option value="stereo_sbs">3D 左右</option>
                 <option value="stereo_tb">3D 上下</option>
               </select>
-              {f.file_kind === 'video' ? (
+              {f.file_kind === 'video' && videoCount > 1 ? (
                 <button
                   type="button"
                   onClick={() => onPlay(f.id)}

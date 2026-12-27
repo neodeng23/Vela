@@ -484,7 +484,9 @@ class _RailButton extends StatelessWidget {
 
   final bool expanded;
   final double height;
-  final VoidCallback onTap;
+
+  /// null = 禁用态（置灰不可点），位置仍占着——不随状态出现/消失，避免布局跳动。
+  final VoidCallback? onTap;
   final Widget child;
   final String? tooltip;
   final Color? background;
@@ -495,15 +497,18 @@ class _RailButton extends StatelessWidget {
     final button = InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
-      child: Container(
-        width: expanded ? double.infinity : 40,
-        height: height,
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: borderColor ?? VelaColors.line),
+      child: Opacity(
+        opacity: onTap == null ? 0.35 : 1,
+        child: Container(
+          width: expanded ? double.infinity : 40,
+          height: height,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor ?? VelaColors.line),
+          ),
+          child: child,
         ),
-        child: child,
       ),
     );
     if (tooltip == null) return button;
@@ -670,62 +675,61 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                 color: VelaColors.line,
               ),
               const SizedBox(height: 8),
-              if (scope.filtered) ...[
-                _RailButton(
-                  expanded: expanded,
-                  height: 32,
-                  onTap: scope.clear,
-                  tooltip: '显示全部媒体库',
-                  background: VelaColors.surface.withValues(alpha: 0.5),
-                  borderColor: VelaColors.line,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.restart_alt,
-                        size: 15,
-                        color: VelaColors.dim,
+              // 两个按键常驻（不按条件消失）：双击媒体库时第一下会改状态，若按键随
+              // 状态出现/消失，下面的列表会整体位移，双击的第二下就点到别的行。
+              // 不可用时置灰禁用（onTap: null）。
+              _RailButton(
+                expanded: expanded,
+                height: 32,
+                onTap: scope.filtered ? scope.clear : null,
+                tooltip: '显示全部媒体库',
+                background: VelaColors.surface.withValues(alpha: 0.5),
+                borderColor: VelaColors.line,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.restart_alt,
+                      size: 15,
+                      color: VelaColors.dim,
+                    ),
+                    if (expanded) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        '全部显示',
+                        style: TextStyle(fontSize: 11, color: VelaColors.dim),
                       ),
-                      if (expanded) ...[
-                        const SizedBox(width: 6),
-                        const Text(
-                          '全部显示',
-                          style: TextStyle(fontSize: 11, color: VelaColors.dim),
-                        ),
-                      ],
                     ],
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 6),
-              ],
-              if (!scope.isNone) ...[
-                _RailButton(
-                  expanded: expanded,
-                  height: 32,
-                  onTap: scope.selectNone,
-                  tooltip: '全不选（隐藏全部媒体库）',
-                  background: VelaColors.surface.withValues(alpha: 0.5),
-                  borderColor: VelaColors.line,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.check_box_outline_blank,
-                        size: 15,
-                        color: VelaColors.dim,
+              ),
+              const SizedBox(height: 6),
+              _RailButton(
+                expanded: expanded,
+                height: 32,
+                onTap: scope.isNone ? null : scope.selectNone,
+                tooltip: '全不选（隐藏全部媒体库）',
+                background: VelaColors.surface.withValues(alpha: 0.5),
+                borderColor: VelaColors.line,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.check_box_outline_blank,
+                      size: 15,
+                      color: VelaColors.dim,
+                    ),
+                    if (expanded) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        '全不选',
+                        style: TextStyle(fontSize: 11, color: VelaColors.dim),
                       ),
-                      if (expanded) ...[
-                        const SizedBox(width: 6),
-                        const Text(
-                          '全不选',
-                          style: TextStyle(fontSize: 11, color: VelaColors.dim),
-                        ),
-                      ],
                     ],
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 6),
-              ],
+              ),
+              const SizedBox(height: 6),
               if (scope.loading)
                 const Padding(
                   padding: EdgeInsets.all(12),

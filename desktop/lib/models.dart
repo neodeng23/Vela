@@ -346,6 +346,7 @@ class WorkDetail {
     this.libraryKind = '',
     this.climaxCount = 0,
     this.ratingSource = '',
+    this.genres = const [],
     this.isFavorite = 0,
     this.isWatched = 0,
     this.userRating = 0,
@@ -371,6 +372,7 @@ class WorkDetail {
   final String region;
   final String regionLabel;
   final String coverShape;
+  final List<String> genres;
   final List<PersonRef> persons;
   final List<TagRef> tags;
   final List<ImageRef> images;
@@ -427,6 +429,9 @@ class WorkDetail {
       region: asStr(j['region']),
       regionLabel: asStr(j['region_label']),
       coverShape: asStr(j['cover_shape']),
+      genres: j['genres'] is List
+          ? (j['genres'] as List).map((e) => '$e').toList()
+          : const [],
       persons: asMapList(j['persons']).map(PersonRef.fromJson).toList(),
       tags: asMapList(j['tags']).map(TagRef.fromJson).toList(),
       images: asMapList(j['images']).map(ImageRef.fromJson).toList(),
@@ -506,19 +511,18 @@ class LibraryCategory {
   final int posterId;
   final String poster;
 
-  factory LibraryCategory.fromJson(Map<String, dynamic> j) =>
-      LibraryCategory(
-        path: asStr(j['path']),
-        label: asStr(j['label']),
-        kind: asStr(j['kind']),
-        workCount: asInt(j['work_count']),
-        videoCount: asInt(j['video_count']),
-        episodeCount: asInt(j['episode_count']),
-        seriesCount: asInt(j['series_count']),
-        movieCount: asInt(j['movie_count']),
-        posterId: asInt(j['poster_id']),
-        poster: asStr(j['poster']),
-      );
+  factory LibraryCategory.fromJson(Map<String, dynamic> j) => LibraryCategory(
+    path: asStr(j['path']),
+    label: asStr(j['label']),
+    kind: asStr(j['kind']),
+    workCount: asInt(j['work_count']),
+    videoCount: asInt(j['video_count']),
+    episodeCount: asInt(j['episode_count']),
+    seriesCount: asInt(j['series_count']),
+    movieCount: asInt(j['movie_count']),
+    posterId: asInt(j['poster_id']),
+    poster: asStr(j['poster']),
+  );
 }
 
 class SeriesEpisode {

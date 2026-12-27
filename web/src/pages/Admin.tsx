@@ -37,7 +37,7 @@ const NAV: { label: string; items: { key: Tab; label: string; icon: Icon }[] }[]
       { key: 'scrape', label: '刮削源', icon: Database },
     ],
   },
-  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }, { key: 'settings', label: '系统设置', icon: Settings }, { key: 'logs', label: '日志', icon: FileX2 }] },
+  { label: '系统', items: [{ key: 'account', label: '115 账号', icon: UserCircle }, { key: 'settings', label: '服务端设置', icon: Settings }, { key: 'logs', label: '日志', icon: FileX2 }] },
 ]
 
 // 侧栏分组 NAV 是 tab 的唯一来源：移动端胶囊行和 ?tab= 校验都由它派生，

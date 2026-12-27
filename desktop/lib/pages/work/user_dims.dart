@@ -44,7 +44,9 @@ class _UserDimsRowState extends State<_UserDimsRow> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: on ? (color ?? VelaColors.accent).withValues(alpha: 0.12) : null,
+          color: on
+              ? (color ?? VelaColors.accent).withValues(alpha: 0.12)
+              : null,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
             color: on
@@ -109,7 +111,7 @@ class _UserDimsRowState extends State<_UserDimsRow> {
                         child: Icon(
                           Icons.star,
                           size: 18,
-                          color: n <= rating ? Colors.amber : VelaColors.dim,
+                          color: n <= rating ? Colors.amber : VelaColors.muted,
                         ),
                       ),
                     ),

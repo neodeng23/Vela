@@ -65,6 +65,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   double _speedBps = 0;
   bool _disposed = false;
   bool _volumeReady = false;
+  Future<void>? _mpvSettingsDone;
   bool _tracksLoaded = false;
   bool _prefsReady = false;
   bool _resumeResolved = true;
@@ -104,6 +105,10 @@ class _PlayerPanelState extends State<PlayerPanel> {
       ),
     );
     _controller = VideoController(_player);
+    // mpv 选项必须在第一次 open 之前设好（顺序有确定性）：media_kit 初始化时强制
+    // cache-on-disk=yes，后设会晚一步 —— 打开时 demux 已按磁盘缓存建 cache，
+    // 建失败就报 "mkv: Failed to create file cache."。
+    _mpvSettingsDone = _applyMpvSettings();
     _tracksSub = _player.stream.tracks.listen((t) {
       if (!_disposed && mounted) setState(() => _nativeTracks = t);
     });
@@ -164,7 +169,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
     // 先把音量/倍速设好再开放 prefs 写入，避免启动期的初始事件被当成用户改动。
     await _player.setVolume(initialVolume);
     await _player.setRate(PlayerPrefs.rate);
-    unawaited(_applyMpvSettings());
     _volumeReady = true;
     if (mounted) {
       setState(() {
@@ -461,6 +465,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
       });
       final wasOpened = _opened;
       _opened = true;
+      await (_mpvSettingsDone ?? Future<void>.value());
+      if (_disposed) return;
       await _player.open(Media(url), play: true);
       if (resumeAt != null && resumeAt.inSeconds > 2) {
         _programmaticSeek = true;

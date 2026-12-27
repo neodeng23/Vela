@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { History, Play, Star } from 'lucide-react'
@@ -27,6 +28,20 @@ export function WorkHero({
   const coverShape = work.cover_shape === 'landscape' ? 'landscape' : 'portrait'
   const coverFrame = coverShape === 'landscape' ? 'w-full max-w-[28rem] shrink-0 md:w-[26rem]' : 'w-32 shrink-0 md:w-48'
   const poster = work.images?.find((i) => i.kind === 'poster')
+  const genres = work.genres ?? []
+  const [descExpanded, setDescExpanded] = useState(false)
+  const [descClamped, setDescClamped] = useState(false)
+  const descRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    // 折叠态才能测出是否超过 4 行；展开后保持之前的结果（否则 scrollHeight == clientHeight 会把「收起」吞掉）。
+    if (descExpanded) return
+    const el = descRef.current
+    if (!el) return
+    const check = () => setDescClamped(el.scrollHeight > el.clientHeight + 1)
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [work.synopsis, descExpanded])
   const persons = (work.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
   const resumePosition = work.progress && !work.progress.finished
     ? resolvePlaybackResumePosition(
@@ -92,7 +107,33 @@ export function WorkHero({
             {work.series_name ? <span>{work.series_name}</span> : null}
             {work.director ? <span>导演 {work.director}</span> : null}
           </div>
-          {work.synopsis ? <p className="mt-3 line-clamp-4 max-w-3xl text-sm leading-relaxed text-muted">{work.synopsis}</p> : null}
+          {genres.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+              <span className="mr-1 text-dim">类型</span>
+              {genres.map((g) => (
+                <span key={g} className="rounded-full bg-white/[0.06] px-2.5 py-0.5">{g}</span>
+              ))}
+            </div>
+          ) : null}
+          {work.synopsis ? (
+            <div className="mt-3 max-w-3xl">
+              <p
+                ref={descRef}
+                className={`text-sm leading-relaxed text-muted ${descExpanded ? '' : 'line-clamp-4'}`}
+              >
+                {work.synopsis}
+              </p>
+              {descClamped ? (
+                <button
+                  type="button"
+                  onClick={() => setDescExpanded((v) => !v)}
+                  className="mt-1 text-xs text-muted transition-colors hover:text-fg"
+                >
+                  {descExpanded ? '收起' : '展开全部'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {videos.length > 0 ? (
             <div className="mt-3 space-y-0.5 text-xs leading-relaxed text-dim">
               {videos.map((f) => {

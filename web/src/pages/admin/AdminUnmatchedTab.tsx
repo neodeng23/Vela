@@ -16,13 +16,15 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
   const [rescanning, setRescanning] = useState<number | null>(null)
   const [createFor, setCreateFor] = useState<UnmatchedItem | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [batching, setBatching] = useState(false)
   const q = useQuery({
     queryKey: ['unmatched', libFilter],
     queryFn: () =>
       api<{ items: UnmatchedItem[] }>(
         libFilter === 'all'
-          ? '/api/unmatched?limit=300'
-          : `/api/unmatched?library_id=${encodeURIComponent(libFilter)}&limit=300`,
+          ? '/api/unmatched?limit=500'
+          : `/api/unmatched?library_id=${encodeURIComponent(libFilter)}&limit=500`,
       ),
   })
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
@@ -33,6 +35,37 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
     if (!needle) return true
     return it.relative_path.toLowerCase().includes(needle) || it.file_name.toLowerCase().includes(needle) || (it.parse_error ?? '').toLowerCase().includes(needle)
   })
+  const selectedIds = items.filter((it) => selected.has(it.id)).map((it) => it.id)
+  const allSelected = items.length > 0 && selectedIds.length === items.length
+  const toggleAll = () =>
+    setSelected(allSelected ? new Set() : new Set(items.map((it) => it.id)))
+  const toggleOne = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  // 批量忽略：放过去不再管（离开未匹配池，文件本身不动）
+  const ignoreSelected = async () => {
+    if (selectedIds.length === 0) return
+    if (!confirm(`忽略所选 ${selectedIds.length} 个未匹配文件？它们会离开未匹配列表，文件本身不动。`)) return
+    setBatching(true)
+    setMsg('')
+    try {
+      const res = await api<{ ignored: number }>('/api/unmatched/ignore', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedIds }),
+      })
+      setMsg(`已忽略 ${res.ignored} 个文件（文件本身未动）`)
+      setSelected(new Set())
+      refreshAfterAction()
+    } catch (e) {
+      setMsg('批量忽略失败：' + (e as Error).message)
+    } finally {
+      setBatching(false)
+    }
+  }
   const refreshAfterAction = () => {
     qc.invalidateQueries({ queryKey: ['unmatched'] })
     qc.invalidateQueries({ queryKey: ['libraries'] })
@@ -62,6 +95,12 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
     try {
       await api(`/api/unmatched/${it.id}/ignore`, { method: 'POST' })
       setMsg(`已忽略「${it.file_name}」`)
+      setSelected((prev) => {
+        if (!prev.has(it.id)) return prev
+        const next = new Set(prev)
+        next.delete(it.id)
+        return next
+      })
       refreshAfterAction()
     } catch (e) {
       setMsg('忽略失败：' + (e as Error).message)
@@ -85,14 +124,35 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
   }
   return (
     <div>
-      <PageHead title="未匹配" desc="扫描后未能识别番号或匹配到作品的视频文件。最多加载 300 条；可重新扫描所在媒体库，或到作品里手动编辑字段。" />
+      <PageHead title="未匹配" desc="扫描后未能识别番号或匹配到作品的视频文件。最多加载 500 条；可批量勾选忽略（离开列表、文件不动），或重扫所在媒体库、挂到作品/新建作品。" />
       <Notice text={msg} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
+          <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="全选当前列表" className="h-3.5 w-3.5 accent-current" />
+          全选当前
+        </label>
+        <button
+          type="button"
+          onClick={ignoreSelected}
+          disabled={selectedIds.length === 0 || batching}
+          className={`${btn} h-8 border-amber-500/30 px-3 text-amber-200`}
+        >
+          {batching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          批量忽略（{selectedIds.length}）
+        </button>
         <div className="relative min-w-48 flex-1 sm:max-w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="筛选文件名 / 错误…" className={`${input} w-full pl-9`} />
         </div>
-        <select value={libFilter} onChange={(e) => setLibFilter(e.target.value)} className={input} aria-label="按媒体库筛选">
+        <select
+          value={libFilter}
+          onChange={(e) => {
+            setLibFilter(e.target.value)
+            setSelected(new Set())
+          }}
+          className={input}
+          aria-label="按媒体库筛选"
+        >
           <option value="all">全部媒体库</option>
           {libraries.map((l) => <option key={l.id} value={String(l.id)}>{l.name}（{l.unmatched_count}）</option>)}
         </select>
@@ -101,7 +161,19 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
       {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有未匹配文件</EmptyHint> : (
         <div className={`${panel} overflow-hidden`}>
           {items.map((it) => (
-            <div key={it.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/[0.05] px-4 py-3 last:border-0">
+            <div
+              key={it.id}
+              className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/[0.05] px-4 py-3 last:border-0 ${
+                selected.has(it.id) ? 'bg-white/[0.035]' : ''
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={selected.has(it.id)}
+                onChange={() => toggleOne(it.id)}
+                aria-label={`选择 ${it.file_name}`}
+                className="h-3.5 w-3.5 shrink-0 accent-current"
+              />
               <div className="min-w-0 flex-1 basis-64">
                 <div className="truncate text-sm">{it.file_name}</div>
                 <div className="mt-0.5 truncate font-mono text-[11px] text-dim" title={it.relative_path}>{it.relative_path}</div>

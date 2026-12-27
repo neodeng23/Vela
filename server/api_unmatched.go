@@ -131,6 +131,48 @@ func (s *server) handleUnmatchedCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "work_id": workID})
 }
 
+// handleUnmatchedIgnoreBatch marks many unmatched files ignored in one go so
+// they leave the unmatched pool (file itself untouched). The unmatched page's
+// 批量忽略 uses it: ids are only honored while the row is still in the pool
+// (unmatched + no work), so a stale selection can never touch a matched file.
+func (s *server) handleUnmatchedIgnoreBatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > 500 {
+		writeError(w, http.StatusBadRequest, "ids must contain 1-500 ids")
+		return
+	}
+	seen := make(map[int64]bool, len(req.IDs))
+	args := make([]any, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		args = append(args, id)
+	}
+	if len(args) == 0 {
+		writeError(w, http.StatusBadRequest, "ids must contain 1-500 ids")
+		return
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(args)), ",")
+	res, err := s.db.ExecContext(r.Context(),
+		`UPDATE media_file SET match_status = 'ignored'
+		 WHERE match_status = 'unmatched' AND work_id IS NULL AND id IN (`+placeholders+`)`,
+		args...)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ignored, _ := res.RowsAffected()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ignored": ignored})
+}
+
 // handleUnmatchedIgnore marks the file ignored so it leaves the unmatched pool.
 func (s *server) handleUnmatchedIgnore(w http.ResponseWriter, r *http.Request) {
 	id, err := strconvParseID(r.PathValue("id"))

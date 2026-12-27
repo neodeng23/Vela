@@ -71,6 +71,7 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "unmatched.attach", "method": "POST", "path": "/api/unmatched/{id}/attach", "body": map[string]any{"work_id": 0}, "description": "未匹配池出口：把未匹配文件挂到已有作品"},
 			{"id": "unmatched.create", "method": "POST", "path": "/api/unmatched/{id}/create", "body": map[string]any{"kind": "movie", "title": "", "year": 0}, "description": "未匹配池出口：新建作品并挂上该文件"},
 			{"id": "unmatched.ignore", "method": "POST", "path": "/api/unmatched/{id}/ignore", "description": "未匹配池出口：忽略该文件（离开未匹配列表）"},
+			{"id": "unmatched.ignore_batch", "method": "POST", "path": "/api/unmatched/ignore", "body": map[string]any{"ids": []int{}}, "description": "未匹配池批量出口：一次忽略多个未匹配文件（仅池内行生效，离开列表，文件不动）"},
 			{"id": "duplicates.media.list", "method": "GET", "path": "/api/duplicates/media", "description": "按内容 sha1 分组列出重复媒体文件"},
 			{"id": "duplicates.media.resolve", "method": "POST", "path": "/api/duplicates/media/resolve", "body": map[string]any{"keep_file_id": 0, "delete_file_ids": []int{}}, "description": "保留一个重复文件并删除同组其余文件"},
 			{"id": "persons.list", "method": "GET", "path": "/api/persons?category=&limit=", "description": "演员列表（domestic/western/western_adult/japanese_adult/other）"},

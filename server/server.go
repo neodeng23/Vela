@@ -127,6 +127,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
 	mux.HandleFunc("GET /api/unmatched", s.handleUnmatched)
+	mux.HandleFunc("POST /api/unmatched/ignore", s.handleUnmatchedIgnoreBatch)
 	mux.HandleFunc("POST /api/unmatched/{id}/attach", s.handleUnmatchedAttach)
 	mux.HandleFunc("POST /api/unmatched/{id}/create", s.handleUnmatchedCreate)
 	mux.HandleFunc("POST /api/unmatched/{id}/ignore", s.handleUnmatchedIgnore)

@@ -752,8 +752,18 @@ class ApiClient {
 
   Future<dynamic> job(int id) => _request('GET', '/api/jobs/$id');
 
-  Future<dynamic> unmatched({int limit = 300}) =>
+  Future<dynamic> unmatched({int limit = 500}) =>
       _request('GET', '/api/unmatched', query: {'limit': '$limit'});
+
+  /// 批量忽略未匹配文件（离开未匹配池，文件本身不动），返回实际忽略数。
+  Future<int> unmatchedIgnoreBatch(List<int> ids) async {
+    final j = await _request(
+      'POST',
+      '/api/unmatched/ignore',
+      body: {'ids': ids},
+    );
+    return asInt(asMap(j)['ignored']);
+  }
 
   Future<dynamic> duplicates() => _request('GET', '/api/duplicates/media');
 

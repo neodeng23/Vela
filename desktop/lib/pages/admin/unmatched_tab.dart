@@ -27,6 +27,8 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
   String _text = '';
   int? _rescanning;
   String _msg = '';
+  Set<int> _selected = {};
+  bool _batching = false;
 
   @override
   void initState() {
@@ -36,7 +38,7 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
 
   Future<void> _load() async {
     try {
-      final res = await widget.api.unmatched(limit: 300);
+      final res = await widget.api.unmatched(limit: 500);
       final libs = await widget.api.libraries();
       if (!mounted) return;
       setState(() {
@@ -58,6 +60,52 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _toggleAll(List<Map<String, dynamic>> items) async {
+    final all =
+        items.isNotEmpty &&
+        items.every((it) => _selected.contains(asInt(it['id'])));
+    setState(() {
+      _selected = all ? {} : {for (final it in items) asInt(it['id'])};
+    });
+  }
+
+  Future<void> _toggleOne(int id) async {
+    setState(() {
+      final next = {..._selected};
+      if (!next.remove(id)) next.add(id);
+      _selected = next;
+    });
+  }
+
+  // 批量忽略：放过去不再管（离开未匹配池，文件本身不动）
+  Future<void> _ignoreSelected(List<int> ids) async {
+    if (ids.isEmpty) return;
+    final ok = await confirmAction(
+      context,
+      title: '忽略未匹配文件',
+      message: '忽略所选 ${ids.length} 个未匹配文件？它们会离开未匹配列表，文件本身不动。',
+      confirmLabel: '忽略',
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _batching = true;
+      _msg = '';
+    });
+    try {
+      final n = await widget.api.unmatchedIgnoreBatch(ids);
+      if (!mounted) return;
+      setState(() {
+        _msg = '已忽略 $n 个文件（文件本身未动）';
+        _selected = {};
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '批量忽略失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _batching = false);
     }
   }
 
@@ -97,6 +145,10 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
           asStr(it['file_name']).toLowerCase().contains(needle) ||
           asStr(it['parse_error']).toLowerCase().contains(needle);
     }).toList();
+    final selectedIds = items
+        .map((it) => asInt(it['id']))
+        .where(_selected.contains)
+        .toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
@@ -106,7 +158,7 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
         ),
         const SizedBox(height: 2),
         const Text(
-          '扫描后未能识别番号或匹配到作品的视频文件。最多加载 300 条；可重新扫描所在媒体库，或到作品里手动编辑字段。',
+          '扫描后未能识别番号或匹配到作品的视频文件。最多加载 500 条；可勾选批量忽略（离开列表、文件不动），或重扫所在媒体库。',
           style: TextStyle(fontSize: 12, color: VelaColors.muted),
         ),
         if (_msg.isNotEmpty)
@@ -146,9 +198,47 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
                     child: Text('${l.name}（${l.unmatchedCount}）'),
                   ),
               ],
-              onChanged: (v) => setState(() => _filter = v ?? 'all'),
+              onChanged: (v) => setState(() {
+                _filter = v ?? 'all';
+                _selected = {};
+              }),
             ),
             const Spacer(),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value:
+                      items.isNotEmpty &&
+                      items.every((it) => _selected.contains(asInt(it['id']))),
+                  onChanged: items.isEmpty ? null : (_) => _toggleAll(items),
+                  visualDensity: VisualDensity.compact,
+                ),
+                const Text(
+                  '全选当前',
+                  style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+              ],
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 140,
+              child: OutlinedButton(
+                onPressed: _batching || selectedIds.isEmpty
+                    ? null
+                    : () => _ignoreSelected(selectedIds),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: Colors.amber.shade200,
+                  side: BorderSide(color: Colors.amber.shade700),
+                ),
+                child: Text(
+                  _batching ? '忽略中…' : '批量忽略（${selectedIds.length}）',
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
             Text(
               '显示 ${items.length} / 已加载 ${_items.length}',
               style: const TextStyle(fontSize: 12, color: VelaColors.muted),
@@ -195,6 +285,11 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
                     ),
                     child: Row(
                       children: [
+                        Checkbox(
+                          value: _selected.contains(asInt(it['id'])),
+                          onChanged: (_) => _toggleOne(asInt(it['id'])),
+                          visualDensity: VisualDensity.compact,
+                        ),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

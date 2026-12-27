@@ -43,8 +43,10 @@ class _PlayerPanelState extends State<PlayerPanel> {
   late final Player _player;
   late final VideoController _controller;
   final _fsController = OverlayPortalController();
+  final _winFsController = OverlayPortalController();
   final _focusNode = FocusNode(debugLabel: 'vela-player');
   bool _fullscreen = false;
+  bool _windowFullscreen = false;
   Timer? _progressTimer;
   Timer? _retryTimer;
   Timer? _shareTimer;
@@ -681,6 +683,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Future<void> _toggleFullscreen() async {
     final entering = !_fullscreen;
     if (entering) {
+      // 窗口全屏 → 显示器全屏：先收起窗口全屏层，再进 OS 全屏
+      if (_windowFullscreen) {
+        _winFsController.hide();
+        setState(() => _windowFullscreen = false);
+      }
       _fsController.show();
     } else {
       _fsController.hide();
@@ -691,6 +698,20 @@ class _PlayerPanelState extends State<PlayerPanel> {
     } catch (_) {
       // ignore platform fullscreen errors
     }
+    _focusNode.requestFocus();
+    _bumpControls();
+  }
+
+  /// 窗口全屏（网页全屏的桌面版）：播放器铺满程序窗口（盖住应用全部 UI），
+  /// 不动 OS 窗口状态。Esc / W / 按钮退出。
+  void _toggleWindowFullscreen() {
+    final entering = !_windowFullscreen;
+    if (entering) {
+      _winFsController.show();
+    } else {
+      _winFsController.hide();
+    }
+    setState(() => _windowFullscreen = entering);
     _focusNode.requestFocus();
     _bumpControls();
   }
@@ -771,8 +792,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
       unawaited(_toggleMute());
     } else if (key == LogicalKeyboardKey.keyF) {
       unawaited(_toggleFullscreen());
+    } else if (key == LogicalKeyboardKey.keyW && !_fullscreen) {
+      _toggleWindowFullscreen();
     } else if (key == LogicalKeyboardKey.escape && _fullscreen) {
       unawaited(_toggleFullscreen());
+    } else if (key == LogicalKeyboardKey.escape && _windowFullscreen) {
+      _toggleWindowFullscreen();
     } else {
       return KeyEventResult.ignored;
     }
@@ -957,6 +982,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     _rateMenu(),
                     _subtitleMenu(),
                     if (audioMenu != null) audioMenu,
+                    _controlButton(
+                      Icons.open_in_full,
+                      _windowFullscreen ? '退出窗口全屏（Esc）' : '窗口全屏（W）',
+                      _toggleWindowFullscreen,
+                      size: 20,
+                    ),
                     _controlButton(
                       _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
                       _fullscreen ? '退出全屏（Esc）' : '全屏（F）',
@@ -1278,16 +1309,73 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
+  /// 窗口全屏：播放器铺满程序窗口（含顶栏/侧栏），不切 OS 全屏。
+  /// 右上角常驻一个退出胶囊，Esc / W 也能退。
+  Widget _buildWindowFullscreen(BuildContext context) {
+    return Positioned.fill(
+      child: Material(
+        color: Colors.black,
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: _onKeyEvent,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _videoStack(),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _toggleWindowFullscreen,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.close, size: 16, color: Colors.white70),
+                          SizedBox(width: 4),
+                          Text(
+                            '退出窗口全屏 (Esc)',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _onKeyEvent,
       child: OverlayPortal(
-        controller: _fsController,
+        controller: _winFsController,
         overlayLocation: OverlayChildLocation.rootOverlay,
-        overlayChildBuilder: _buildFullscreen,
-        child: _buildPanel(context),
+        overlayChildBuilder: _buildWindowFullscreen,
+        child: OverlayPortal(
+          controller: _fsController,
+          overlayLocation: OverlayChildLocation.rootOverlay,
+          overlayChildBuilder: _buildFullscreen,
+          child: _buildPanel(context),
+        ),
       ),
     );
   }

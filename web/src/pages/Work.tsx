@@ -172,7 +172,7 @@ export function WorkPage() {
           <>
             <ChevronRight className="h-3 w-3 text-dim" />
             {w.library_id ? (
-              <Link to="/library/$libraryId" params={{ libraryId: String(w.library_id) }} className="hover:text-fg">
+              <Link to="/folders" search={{ library: w.library_id }} className="hover:text-fg">
                 {w.library_name}
               </Link>
             ) : (

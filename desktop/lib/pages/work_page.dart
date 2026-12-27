@@ -11,7 +11,6 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
 import 'entity_page.dart';
-import 'library_page.dart';
 import 'player_page.dart';
 import 'series_page.dart';
 
@@ -211,18 +210,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               if (d.libraryId > 0)
                 InkWell(
                   onTap: () => _openLink(
-                    LibraryPage(
-                      api: widget.api,
-                      library: Library(
-                        id: d.libraryId,
-                        name: d.libraryName,
-                        kind: d.libraryKind,
-                        source: '',
-                        videoCount: 0,
-                        matchedCount: 0,
-                        unmatchedCount: 0,
-                      ),
-                    ),
+                    FoldersPage(api: widget.api, initialLibraryId: d.libraryId),
                   ),
                   child: Text(
                     d.libraryName,
@@ -304,21 +292,16 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1100),
-                    child: PlayerPanel(
-                      key: ValueKey(_activeFile!.id),
-                      api: widget.api,
-                      workId: d.id,
-                      fileId: _activeFile!.id,
-                      detail: d,
-                      files: d.files
-                          .where((f) => f.valid != 0 && f.fileKind == 'video')
-                          .toList(),
-                      onSwitchFile: (f) => setState(() => _activeFile = f),
-                    ),
-                  ),
+                PlayerPanel(
+                  key: ValueKey(_activeFile!.id),
+                  api: widget.api,
+                  workId: d.id,
+                  fileId: _activeFile!.id,
+                  detail: d,
+                  files: d.files
+                      .where((f) => f.valid != 0 && f.fileKind == 'video')
+                      .toList(),
+                  onSwitchFile: (f) => setState(() => _activeFile = f),
                 ),
               ],
             ),

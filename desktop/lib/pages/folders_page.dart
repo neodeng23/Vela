@@ -160,6 +160,20 @@ class _FoldersPageState extends State<FoldersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final body = _buildScroll(context);
+    if (widget.scope != null) return body; // Shell 的内容 tab：顶栏由 Shell 提供
+    // 从别的页面 push 进来：补上带返回键的页头，否则整页没有出口
+    return Scaffold(
+      body: Column(
+        children: [
+          const VelaHeader(title: '内容', leading: VelaBackButton()),
+          Expanded(child: body),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScroll(BuildContext context) {
     final active = _activeLibs;
     final lib = active.where((l) => l.id == _libId).firstOrNull;
     final showBody = !_libsLoading && active.isNotEmpty;

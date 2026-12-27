@@ -241,7 +241,7 @@ function LibraryCard({ l, scanning, scraping, onScan, onScrape, onOpenUnmatched,
         <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
         </button>
-        <button type="button" onClick={onScrape} disabled={scraping} className={`${btn} ml-auto h-8 border-white/15`}>
+        <button type="button" onClick={onScrape} disabled={scraping} className={`${btn} ml-auto h-8 border-white/20 text-fg`}>
           {scraping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           {scraping ? '刮削中…' : '刮削'}
         </button>

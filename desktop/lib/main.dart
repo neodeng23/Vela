@@ -3,6 +3,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'config.dart';
+import 'route_observer.dart';
 import 'desktop_state.dart';
 import 'pages/setup_page.dart';
 import 'shell.dart';
@@ -110,6 +111,7 @@ class _VelaRootState extends State<VelaRoot> {
       title: 'Vela',
       debugShowCheckedModeBanner: false,
       theme: buildVelaTheme(),
+      navigatorObservers: [velaRouteObserver],
       home: _loading
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _config == null

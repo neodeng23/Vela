@@ -11,6 +11,7 @@ import '../api.dart';
 import '../models.dart';
 import '../player_prefs.dart';
 import '../resume.dart';
+import '../route_observer.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -39,7 +40,7 @@ class PlayerPanel extends StatefulWidget {
   State<PlayerPanel> createState() => _PlayerPanelState();
 }
 
-class _PlayerPanelState extends State<PlayerPanel> {
+class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   late final Player _player;
   late final VideoController _controller;
   final _fsController = OverlayPortalController();
@@ -238,9 +239,30 @@ class _PlayerPanelState extends State<PlayerPanel> {
     return '#FFFFFF';
   }
 
+  PageRoute<dynamic>? _hostRoute;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && !identical(route, _hostRoute)) {
+      if (_hostRoute != null) velaRouteObserver.unsubscribe(this);
+      _hostRoute = route;
+      velaRouteObserver.subscribe(this, route);
+    }
+  }
+
+  // 从详情页跳到演员/标签等新页面时，当前页被盖住：立即暂停，别在底下继续出声。
+  @override
+  void didPushNext() {
+    if (_disposed) return;
+    unawaited(_player.pause());
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    if (_hostRoute != null) velaRouteObserver.unsubscribe(this);
     _speedTimer?.cancel();
     _retryTimer?.cancel();
     _progressTimer?.cancel();

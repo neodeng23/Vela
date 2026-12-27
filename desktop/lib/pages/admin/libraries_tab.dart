@@ -615,26 +615,51 @@ class _LibraryCardState extends State<_LibraryCard> {
                 child: Text(_saving ? '保存中…' : '保存'),
               ),
               const Spacer(),
-              OutlinedButton.icon(
+              _rowActionButton(
+                icon: Icons.auto_awesome,
+                label: widget.scraping ? '刮削中…' : '刮削',
                 onPressed: widget.scraping ? null : widget.onScrape,
-                icon: const Icon(Icons.auto_awesome, size: 15),
-                label: Text(widget.scraping ? '刮削中…' : '刮削'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
               ),
               const SizedBox(width: 6),
-              OutlinedButton.icon(
+              _rowActionButton(
+                icon: Icons.radar,
+                label: widget.scanning ? '扫描中…' : '扫描',
                 onPressed: widget.scanning ? null : widget.onScan,
-                icon: const Icon(Icons.radar, size: 15),
-                label: Text(widget.scanning ? '扫描中…' : '扫描'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  // 刮削/扫描共用同一套按钮尺寸与字体基线，避免两个按钮文字高低/大小不一。
+  Widget _rowActionButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 15),
+      label: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 12,
+          height: 1.2,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        minimumSize: const Size(0, 32),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(
+          fontSize: 12,
+          height: 1.2,
+          fontWeight: FontWeight.w500,
+        ),
       ),
     );
   }

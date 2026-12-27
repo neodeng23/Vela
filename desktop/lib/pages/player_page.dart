@@ -12,13 +12,6 @@ import '../resume.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-class _SubtitleCue {
-  _SubtitleCue(this.start, this.end, this.text);
-  final double start;
-  final double end;
-  final String text;
-}
-
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
 /// playback; resume prompt, server tracks (subtitle/audio) and PGS hints mirror
 /// the web player.
@@ -75,12 +68,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
   int? _resumePromptPos;
   int _audioOrdinal = 0;
   String _subKey = 'off';
-  String _planProtocol = '';
-  SubtitleTrackInfo? _chunkSub;
-  final Map<int, List<_SubtitleCue>> _chunkCache = {};
-  final Set<int> _chunkLoading = {};
-  int _chunkIdx = -1;
-  String _activeCue = '';
   String _status = '正在准备播放…';
   String? _error;
   int _lastPositionSec = 0;
@@ -91,7 +78,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _pollSpeed();
     });
-    _player = Player();
+    // libass: subtitles (text + PGS/DVD bitmaps) are rendered by mpv itself.
+    // media_kit defaults to libass:false, which sets sub-visibility=no and
+    // renders text via a Flutter overlay — bitmap subtitles then never show.
+    // 128MB demuxer cache (~40s at 4K) smooths cloud/Wi-Fi jitter.
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        libass: true,
+        bufferSize: 128 * 1024 * 1024,
+      ),
+    );
     _controller = VideoController(_player);
     _tracksSub = _player.stream.tracks.listen((t) {
       if (!_disposed && mounted) setState(() => _nativeTracks = t);
@@ -115,7 +111,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
         }
       }
       _lastPositionSec = sec;
-      _onSubtitlePosition(sec);
     });
     _durationSub = _player.stream.duration.listen((d) {
       if (d.inSeconds > 0) _maybeShowResumePrompt(d.inSeconds);
@@ -137,8 +132,64 @@ class _PlayerPanelState extends State<PlayerPanel> {
       PlayerPrefs.muted ? 0 : (PlayerPrefs.volume * 100).clamp(0, 100),
     );
     await _player.setRate(PlayerPrefs.rate);
+    unawaited(_applyMpvSettings());
     if (mounted) setState(() => _prefsReady = true);
     _restoreTrackPrefs();
+  }
+
+  /// mpv options media_kit leaves at defaults that matter for streaming
+  /// playback through Vela's 115 relay:
+  /// - cache-on-disk=yes (media_kit default) writes the demuxer cache to disk;
+  ///   keep the 128MB cache in memory instead;
+  /// - network-timeout=5 aborts the HTTP stream on a 5s CDN stall; allow 20s;
+  /// - subtitle appearance prefs map onto mpv's libass style (subtitles are now
+  ///   rendered by mpv, not Flutter).
+  Future<void> _applyMpvSettings() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty('cache-on-disk', 'no');
+      await platform.setProperty('network-timeout', '20');
+      await platform.setProperty(
+        'sub-font-size',
+        (PlayerPrefs.subtitleSize * 1.2).round().toString(),
+      );
+      await platform.setProperty(
+        'sub-color',
+        _mpvColor(PlayerPrefs.subtitleColor),
+      );
+      await platform.setProperty(
+        'sub-back-color',
+        _mpvColor(PlayerPrefs.subtitleBackground),
+      );
+      await platform.setProperty(
+        'sub-border-style',
+        PlayerPrefs.subtitleBackground == 'transparent'
+            ? 'outline-and-shadow'
+            : 'opaque-box',
+      );
+    } catch (_) {
+      // mpv option names differ across libmpv builds; styling is best-effort.
+    }
+  }
+
+  String _mpvColor(String value) {
+    final v = value.trim();
+    if (v == 'transparent') return '#00000000';
+    if (v.startsWith('#') && v.length == 7) return v;
+    if (v.startsWith('rgba')) {
+      final parts = v.replaceAll('rgba(', '').replaceAll(')', '').split(',');
+      if (parts.length == 4) {
+        final r = int.tryParse(parts[0].trim()) ?? 0;
+        final g = int.tryParse(parts[1].trim()) ?? 0;
+        final b = int.tryParse(parts[2].trim()) ?? 0;
+        final a = (((double.tryParse(parts[3].trim()) ?? 1.0) * 255).round())
+            .clamp(0, 255);
+        String hex(int n) => n.toRadixString(16).padLeft(2, '0');
+        return '#${hex(a)}${hex(r)}${hex(g)}${hex(b)}';
+      }
+    }
+    return '#FFFFFF';
   }
 
   @override
@@ -217,83 +268,69 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
-  List<SubtitleTrackInfo> get _usableSubtitles =>
+  // Desktop plays the original file through libmpv: embedded subtitles (text
+  // SRT/ASS and bitmap PGS/DVD) are selected by mpv's own sid (native render,
+  // no server conversion). Only external sidecars the server converts to
+  // WebVTT go through SubtitleTrack.uri.
+  bool _isNativeSub(SubtitleTrackInfo s) => s.source == 'embedded';
+
+  List<SubtitleTrackInfo> get _selectableSubtitles =>
       (_serverTracks?.subtitles ?? const [])
           .where(
             (s) =>
-                s.convertible &&
-                s.url.isNotEmpty &&
-                (!s.chunked || _planProtocol != 'range'),
+                _isNativeSub(s) ||
+                (!_isNativeSub(s) && s.convertible && s.url.isNotEmpty),
           )
           .toList();
 
-  // 内嵌图形字幕（PGS/DVD）：libmpv 原生支持位图字幕渲染，按 mpv 的 sid 直接选轨。
-  List<SubtitleTrackInfo> get _burnableSubtitles =>
-      (_serverTracks?.subtitles ?? const [])
-          .where((s) => s.burnable && s.source == 'embedded')
-          .toList();
-
-  List<SubtitleTrackInfo> get _selectableSubtitles => [
-    ..._usableSubtitles,
-    ..._burnableSubtitles,
-  ];
-
   List<SubtitleTrackInfo> get _unsupportedSubtitles =>
       (_serverTracks?.subtitles ?? const [])
-          .where((s) => !s.convertible && !s.burnable)
+          .where(
+            (s) =>
+                !_isNativeSub(s) &&
+                !(!_isNativeSub(s) && s.convertible && s.url.isNotEmpty),
+          )
           .toList();
 
-  /// 找到服务端字幕轨对应的 mpv subtitle track id（mpv 的 sid 从 1 起）。
+  /// 找到服务端内嵌字幕轨对应的 mpv subtitle track id（mpv 的 sid 从 1 起，
+  /// 与内嵌字幕顺序一致；先按 codec + 语言/标题精确匹配，兜底用 ordinal+1）。
   String _mpvSubtitleSid(SubtitleTrackInfo s) {
     final native = _nativeTracks?.subtitle ?? const <SubtitleTrack>[];
+    final codec = s.codec.toLowerCase();
+    final lang = s.language.toLowerCase();
+    for (final t in native) {
+      if (t.id == 'no' || t.id == 'auto') continue;
+      final tCodec = (t.codec ?? '').toLowerCase();
+      final tLang = (t.language ?? '').toLowerCase();
+      if (codec.isNotEmpty &&
+          tCodec == codec &&
+          (lang.isEmpty || tLang == lang)) {
+        if (s.title.isEmpty || (t.title ?? '') == s.title) return t.id;
+      }
+    }
     for (final t in native) {
       if (t.id == 'no' || t.id == 'auto') continue;
       if (s.title.isNotEmpty && (t.title ?? '') == s.title) return t.id;
-      final codec = (t.codec ?? '').toLowerCase();
-      if (s.isBitmap &&
-          (codec.contains('pgs') ||
-              codec.contains('dvd_sub') ||
-              codec.contains('dvb_sub'))) {
-        if (s.language.isNotEmpty &&
-            (t.language ?? '').toLowerCase() == s.language.toLowerCase()) {
-          return t.id;
-        }
-      }
     }
     return '${s.ordinal + 1}';
   }
 
   Future<void> _applySubtitle() async {
     if (_disposed) return;
-    if (_subKey == 'off') {
-      _clearChunkedSubtitle();
-      await _player.setSubtitleTrack(SubtitleTrack.no());
-      return;
-    }
-    final found = _selectableSubtitles.where((s) => s.key == _subKey).toList();
+    final found = _subKey == 'off'
+        ? const <SubtitleTrackInfo>[]
+        : _selectableSubtitles.where((s) => s.key == _subKey).toList();
     if (found.isEmpty) {
-      _clearChunkedSubtitle();
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
     final s = found.first;
-    if (s.burnable) {
-      _clearChunkedSubtitle();
-      await _player.setSubtitleTrack(SubtitleTrack(_mpvSubtitleSid(s), null, null));
+    if (_isNativeSub(s)) {
+      await _player.setSubtitleTrack(
+        SubtitleTrack(_mpvSubtitleSid(s), null, null),
+      );
       return;
     }
-    if (s.chunked) {
-      _chunkSub = s;
-      _chunkCache.clear();
-      _chunkLoading.clear();
-      _chunkIdx = -1;
-      _activeCue = '';
-      await _player.setSubtitleTrack(SubtitleTrack.no());
-      _ensureChunk(_lastPositionSec ~/ 60);
-      _updateActiveCue(_lastPositionSec);
-      return;
-    }
-    _clearChunkedSubtitle();
     await _player.setSubtitleTrack(
       SubtitleTrack.uri(
         widget.api.resolveUrl(s.url),
@@ -301,92 +338,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
         language: s.language,
       ),
     );
-  }
-
-  void _clearChunkedSubtitle() {
-    if (_chunkSub != null || _activeCue.isNotEmpty) {
-      _chunkSub = null;
-      _chunkCache.clear();
-      _chunkLoading.clear();
-      _chunkIdx = -1;
-      _activeCue = '';
-      if (mounted) setState(() {});
-    }
-  }
-
-  void _onSubtitlePosition(int sec) {
-    final sub = _chunkSub;
-    if (sub == null) return;
-    final idx = sec ~/ 60;
-    if (idx != _chunkIdx) {
-      _chunkIdx = idx;
-      _ensureChunk(idx);
-    }
-    if (sec - idx * 60 >= 35) _ensureChunk(idx + 1);
-    _updateActiveCue(sec);
-  }
-
-  void _ensureChunk(int idx) {
-    final sub = _chunkSub;
-    if (_disposed || sub == null || idx < 0) return;
-    if (_chunkCache.containsKey(idx) || _chunkLoading.contains(idx)) return;
-    _chunkLoading.add(idx);
-    unawaited(_fetchChunk(sub, idx));
-  }
-
-  Future<void> _fetchChunk(SubtitleTrackInfo sub, int idx) async {
-    try {
-      final res = await widget.api.get(
-        sub.url,
-        query: {'start': '${idx * 60}'},
-      );
-      if (_disposed || _chunkSub?.key != sub.key) return;
-      final cues = asMapList(asMap(res)['cues'])
-          .map(
-            (j) => _SubtitleCue(
-              asDouble(j['start']),
-              asDouble(j['end']),
-              _cleanCueText(asStr(j['text'])),
-            ),
-          )
-          .toList();
-      _chunkCache[idx] = cues;
-      _updateActiveCue(_lastPositionSec);
-    } catch (_) {
-      // Subtitle chunk extraction is best-effort; playback continues.
-    } finally {
-      _chunkLoading.remove(idx);
-    }
-  }
-
-  String _cleanCueText(String raw) {
-    return raw
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&nbsp;', ' ')
-        .trim();
-  }
-
-  void _updateActiveCue(int sec) {
-    if (_disposed || _chunkSub == null) return;
-    final t = sec.toDouble();
-    final texts = <String>[];
-    for (final idx in [sec ~/ 60, (sec ~/ 60) + 1]) {
-      final cues = _chunkCache[idx];
-      if (cues == null) continue;
-      for (final c in cues) {
-        if (t >= c.start && t < c.end && c.text.isNotEmpty) {
-          if (!texts.contains(c.text)) texts.add(c.text);
-        }
-      }
-    }
-    final text = texts.join('\n');
-    if (text != _activeCue && mounted) {
-      setState(() => _activeCue = text);
-    }
   }
 
   Future<void> _selectSubtitle(String key) async {
@@ -458,7 +409,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
         throw ApiException(0, '服务端没有返回播放地址');
       }
       final url = widget.api.resolveUrl(plan.src);
-      _planProtocol = plan.protocol;
       setState(() {
         _status = plan.reason.isEmpty
             ? 'level ${plan.level} · ${plan.protocol}'
@@ -587,8 +537,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
             value: s.key,
             child: Text(
               _subKey == s.key
-                  ? '● ${s.label}${s.burnable ? '（图形字幕）' : ''}'
-                  : '${s.label}${s.burnable ? '（图形字幕）' : ''}',
+                  ? '● ${s.label}${s.isBitmap ? '（图形字幕）' : ''}'
+                  : '${s.label}${s.isBitmap ? '（图形字幕）' : ''}',
               style: const TextStyle(fontSize: 13),
             ),
           ),
@@ -602,7 +552,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
             enabled: false,
             value: '__disabled_${s.key}',
             child: Text(
-              '${s.label}（${s.isBitmap ? '图形字幕' : s.chunked ? '分块字幕' : '字幕格式'}不支持）',
+              '${s.label}（${s.isBitmap ? '图形字幕' : '字幕格式'}不支持）',
               style: const TextStyle(fontSize: 12, color: VelaColors.dim),
             ),
           ),
@@ -684,39 +634,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
     }
   }
 
-  Color _parseColor(String value) {
-    final v = value.trim();
-    if (v == 'transparent') return Colors.transparent;
-    if (v.startsWith('rgba')) {
-      final parts = v.replaceAll('rgba(', '').replaceAll(')', '').split(',');
-      if (parts.length == 4) {
-        final r = int.tryParse(parts[0].trim()) ?? 0;
-        final g = int.tryParse(parts[1].trim()) ?? 0;
-        final b = int.tryParse(parts[2].trim()) ?? 0;
-        final a = double.tryParse(parts[3].trim()) ?? 0.65;
-        return Color.fromRGBO(r, g, b, a);
-      }
-    }
-    if (v.startsWith('#') && v.length == 7) {
-      final n = int.tryParse(v.substring(1), radix: 16);
-      if (n != null) return Color(0xFF000000 | n);
-    }
-    return Colors.white;
-  }
-
-  TextStyle _subtitleStyle() => TextStyle(
-    fontSize: PlayerPrefs.subtitleSize.toDouble(),
-    color: _parseColor(PlayerPrefs.subtitleColor),
-    backgroundColor: _parseColor(PlayerPrefs.subtitleBackground),
-    height: 1.35,
-  );
-
-  /// Video + our overlays (chunk subtitles, resume prompt, error/loading).
-  /// Built twice while the window-fullscreen overlay is open: the inline
-  /// player stays mounted underneath (same controller, like media_kit's own
-  /// fullscreen route does), the overlay one is what the user sees.
-  int get _discIndex =>
-      widget.files.indexWhere((f) => f.id == widget.fileId);
+  /// Video + our overlays (resume prompt, error/loading).
+  int get _discIndex => widget.files.indexWhere((f) => f.id == widget.fileId);
 
   Widget _discButton({
     required IconData icon,
@@ -747,9 +666,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
           controller: _controller,
           fit: BoxFit.contain,
           fill: Colors.black,
-          subtitleViewConfiguration: SubtitleViewConfiguration(
-            style: _subtitleStyle(),
-          ),
         ),
         if (widget.files.length > 1 && widget.onSwitchFile != null)
           Positioned.fill(
@@ -774,8 +690,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     icon: Icons.skip_next,
                     label: '下一碟',
                     enabled:
-                        _discIndex >= 0 &&
-                        _discIndex < widget.files.length - 1,
+                        _discIndex >= 0 && _discIndex < widget.files.length - 1,
                     onTap: () {
                       final next = widget.files[_discIndex + 1];
                       widget.onSwitchFile?.call(next);
@@ -783,35 +698,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
                   ),
                 ),
               ],
-            ),
-          ),
-        if (_chunkSub != null && _activeCue.isNotEmpty)
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 28,
-            child: IgnorePointer(
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _parseColor(PlayerPrefs.subtitleBackground),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: Text(
-                    _activeCue,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: PlayerPrefs.subtitleSize.toDouble(),
-                      color: _parseColor(PlayerPrefs.subtitleColor),
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ),
             ),
           ),
         if (_resumePromptPos != null)
@@ -917,8 +803,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
     try {
       final st = await widget.api.streamStats(widget.fileId);
       if (!mounted || _disposed) return;
-      if (st.is115 != _is115 ||
-          (st.bytesPerSec - _speedBps).abs() > 1024) {
+      if (st.is115 != _is115 || (st.bytesPerSec - _speedBps).abs() > 1024) {
         setState(() {
           _is115 = st.is115;
           _speedBps = st.bytesPerSec;
@@ -1009,7 +894,10 @@ class _PlayerPanelState extends State<PlayerPanel> {
               ],
             ),
           ),
-          AspectRatio(aspectRatio: 16 / 9, child: _videoStack(videoKey: _videoKey)),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: _videoStack(videoKey: _videoKey),
+          ),
         ],
       ),
     );

@@ -702,6 +702,13 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                             : 13.0;
                         final fg = enabled ? VelaColors.fg : VelaColors.dim;
                         final row = Row(
+                          // Collapsed rail buttons are 40px squares; the Row must
+                          // shrink/centre the glyph (max + start left-aligned it
+                          // flush against the border). Expanded rows use
+                          // Expanded/Spacer so start has no effect there.
+                          mainAxisAlignment: expanded
+                              ? MainAxisAlignment.start
+                              : MainAxisAlignment.center,
                           children: [
                             SizedBox(
                               width: expanded ? 24 : null,

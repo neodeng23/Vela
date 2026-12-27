@@ -3,8 +3,9 @@ part of '../admin_page.dart';
 // ─────────────────────────── System settings ───────────────────────────
 
 class _SettingsTab extends StatefulWidget {
-  const _SettingsTab({required this.api});
+  const _SettingsTab({required this.api, this.onRestartLocalServer});
   final ApiClient api;
+  final Future<void> Function()? onRestartLocalServer;
 
   @override
   State<_SettingsTab> createState() => _SettingsTabState();
@@ -83,7 +84,133 @@ class _SettingsTabState extends State<_SettingsTab> {
                 },
               ),
             ),
+        if (widget.onRestartLocalServer != null) ...[
+          const SizedBox(height: 4),
+          _SyncPullCard(
+            api: widget.api,
+            onRestartLocalServer: widget.onRestartLocalServer!,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// Standalone mode only: pull the whole dataset (115 libraries + scanned files,
+/// works / persons / tags / images, watch progress) from the primary Vela
+/// backend. The local server downloads the archive, then restarts to apply it
+/// (current DB is backed up first; this machine's 115 cookie is kept).
+class _SyncPullCard extends StatefulWidget {
+  const _SyncPullCard({required this.api, required this.onRestartLocalServer});
+  final ApiClient api;
+  final Future<void> Function() onRestartLocalServer;
+
+  @override
+  State<_SyncPullCard> createState() => _SyncPullCardState();
+}
+
+class _SyncPullCardState extends State<_SyncPullCard> {
+  final _ctrl = TextEditingController();
+  bool _busy = false;
+  String _msg = '';
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pull() async {
+    final base = _ctrl.text.trim();
+    if (base.isEmpty) {
+      setState(() => _msg = '请填写后端地址，例如 http://192.168.1.100:7788');
+      return;
+    }
+    final ok = await confirmAction(
+      context,
+      title: '从后端拉取数据',
+      message:
+          '将用后端的整包数据覆盖本机：115 媒体库与扫描结果、作品与演员标签、海报图片、观看进度。'
+          '本机 115 登录态保留，现有数据库会先自动备份。继续？',
+      confirmLabel: '拉取',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _busy = true;
+      _msg = '正在从后端下载整包数据（约 3GB，视网速可能要几分钟）…';
+    });
+    try {
+      final r = asMap(await widget.api.syncPull(base));
+      final mb = (asInt(r['bytes']) / (1024 * 1024)).toStringAsFixed(0);
+      if (!mounted) return;
+      setState(() {
+        _msg = '已下载 $mb MB，正在重启本地服务应用数据…';
+      });
+      await widget.onRestartLocalServer();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _msg = '拉取失败：${friendlyError(e)}';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: VelaColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '从后端拉取数据（独立模式）',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '一次性把主后端（Mac）的数据整包拉过来：115 库定义与扫描结果、作品/演员/标签、图片、观看进度。'
+            '本机 115 登录态与本地库不动；现有数据库先备份。',
+            style: TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'http://192.168.1.100:7788',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _busy ? null : _pull,
+                icon: const Icon(Icons.cloud_download_outlined, size: 15),
+                label: Text(_busy ? '拉取中…' : '从后端拉取数据'),
+              ),
+            ],
+          ),
+          if (_msg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _msg,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

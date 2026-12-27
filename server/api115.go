@@ -21,15 +21,16 @@ type status115Response struct {
 	Alive      bool       `json:"alive"`
 	Space      *spaceJSON `json:"space,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	LoginApp   string     `json:"login_app,omitempty"`
 }
 
 func (s *server) handle115Status(w http.ResponseWriter, r *http.Request) {
 	cli := s.current115()
 	if cli == nil {
-		writeJSON(w, http.StatusOK, status115Response{Configured: false})
+		writeJSON(w, http.StatusOK, status115Response{Configured: false, LoginApp: s.loginApp})
 		return
 	}
-	resp := status115Response{Configured: true}
+	resp := status115Response{Configured: true, LoginApp: s.loginApp}
 	alive, err := cli.CheckAlive(r.Context())
 	if err != nil {
 		resp.Error = err.Error()

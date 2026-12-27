@@ -15,6 +15,12 @@ class StandaloneError implements Exception {
   String toString() => message;
 }
 
+/// 115 login channel for the bundled standalone server. The Mac backend keeps
+/// the default `alipaymini` channel; 115 allows one active session per channel
+/// (a QR login on the same channel signs the other session out), so the two
+/// instances sharing one 115 account must use different channels.
+const standalone115LoginApp = 'wechatmini';
+
 /// Manages the bundled `vela-server.exe` process for standalone mode.
 ///
 /// The binary and `ffmpeg.exe` are expected next to `vela.exe`
@@ -74,7 +80,7 @@ class StandaloneServer {
     try {
       proc = await Process.start(
         serverExe,
-        ['--port', '7788', '--data', dataDir],
+        ['--port', '7788', '--data', dataDir, '--115-login-app', standalone115LoginApp],
         workingDirectory: exeDir,
         environment: env,
       );
@@ -118,7 +124,9 @@ class StandaloneServer {
   }) async {
     const base = AppConfig.standaloneBase;
     onStatus?.call('等待本地服务就绪…');
-    final deadline = DateTime.now().add(const Duration(seconds: 45));
+    // Generous: a pending pulled snapshot is applied during startup before
+    // the server starts listening (extract + swap of a few GB can take a while).
+    final deadline = DateTime.now().add(const Duration(seconds: 240));
     var exited = false;
     int? exitCode;
     proc?.exitCode.then((code) {

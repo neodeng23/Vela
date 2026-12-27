@@ -45,12 +45,24 @@ type QRLogin struct {
 	base string
 }
 
-// NewQRLogin returns a QR login helper using the default endpoints.
+// NewQRLogin returns a QR login helper bound to DefaultQRLoginApp.
 func NewQRLogin() *QRLogin {
+	return NewQRLoginApp(DefaultQRLoginApp)
+}
+
+// NewQRLoginApp returns a QR login helper that binds the session to one 115
+// client channel (app), e.g. "alipaymini", "wechatmini", "tv". 115 keeps at
+// most one active session per channel: signing in on channel X signs out the
+// previous X session (other channels are unaffected), so two Vela instances
+// sharing one 115 account must use different apps.
+func NewQRLoginApp(app string) *QRLogin {
+	if app = strings.TrimSpace(app); app == "" {
+		app = DefaultQRLoginApp
+	}
 	return &QRLogin{
 		hc:   &http.Client{Timeout: 45 * time.Second},
 		ua:   defaultUserAgent,
-		app:  DefaultQRLoginApp,
+		app:  app,
 		base: "https://qrcodeapi.115.com",
 	}
 }

@@ -135,6 +135,27 @@ class _ShellPageState extends State<ShellPage> {
     }
   }
 
+  /// Standalone only: stop the bundled server, wait for the port to close,
+  /// respawn it (which applies a freshly pulled snapshot) and reload the app.
+  Future<void> _restartLocalServer() async {
+    await StandaloneServer.stop();
+    final probe = ApiClient(AppConfig.standaloneBase);
+    try {
+      for (var i = 0; i < 80; i++) {
+        if (!await probe.ping()) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } finally {
+      probe.close();
+    }
+    if (!mounted) return;
+    _scope?.dispose();
+    _api?.close();
+    _api = null;
+    _scope = null;
+    await _start();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_starting || _error != null) {
@@ -214,7 +235,12 @@ class _ShellPageState extends State<ShellPage> {
         HomePage(api: api, scope: scope),
         FoldersPage(api: api, scope: scope),
         SearchPage(api: api, scope: scope),
-        AdminPage(api: api),
+        AdminPage(
+          api: api,
+          onRestartLocalServer: widget.config.isStandalone
+              ? _restartLocalServer
+              : null,
+        ),
         SettingsPage(
           api: api,
           config: widget.config,

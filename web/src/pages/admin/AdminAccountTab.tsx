@@ -5,7 +5,14 @@ import { api } from '../../api'
 import { fmtBytes } from '../../format'
 import { panel, btn, btnPrimary, PageHead, progressPct } from './shared'
 
-type AccountStatus = { configured: boolean; alive?: boolean; space?: { total: number; used: number; free: number }; error?: string }
+type AccountStatus = { configured: boolean; alive?: boolean; space?: { total: number; used: number; free: number }; error?: string; login_app?: string }
+const LOGIN_APP_LABELS: Record<string, string> = {
+  alipaymini: '支付宝小程序（alipaymini）',
+  wechatmini: '微信小程序（wechatmini）',
+  tv: 'TV 端（tv）',
+  web: '网页端（web）',
+}
+const loginAppLabel = (app?: string) => app ? (LOGIN_APP_LABELS[app] ?? app) : '默认（alipaymini）'
 
 export function AccountTab() {
   const qc = useQueryClient()
@@ -145,6 +152,7 @@ export function AccountTab() {
           ) : (
             <div className="mt-2">
               <p className="text-xs leading-relaxed text-muted">生成二维码后用 115 App 扫码确认，成功后新 Cookie 写入服务端并立即生效。</p>
+              <p className="mt-1 text-[11px] text-dim">登录渠道：{loginAppLabel(st?.login_app)}</p>
               <button type="button" onClick={startQr} disabled={qrBusy} className={`${btnPrimary} mt-3`}>
                 {qrBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />} 生成登录二维码
               </button>

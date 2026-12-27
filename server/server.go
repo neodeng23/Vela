@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +62,10 @@ type server struct {
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 
 	newQR func() qrProvider
+	// loginApp is the 115 client channel the QR login binds to. 115 allows
+	// one active session per channel, so instances sharing an account must
+	// differ (Mac backend: alipaymini default; Windows standalone: wechatmini).
+	loginApp string
 
 	scanMu sync.Mutex
 
@@ -93,15 +98,17 @@ type server struct {
 }
 
 func newServer(q *model.Queries, db *sql.DB) *server {
-	return &server{
+	s := &server{
 		q:             q,
 		db:            db,
-		newQR:         func() qrProvider { return c115.NewQRLogin() },
+		loginApp:      c115.DefaultQRLoginApp,
 		qrSessions:    map[string]*qrSession{},
 		relayGate:     newKeyedSemaphore(2),
 		hlsSourceGate: newKeyedSemaphore(1),
 		imageGen:      newKeyedSemaphore(1),
 	}
+	s.newQR = func() qrProvider { return c115.NewQRLoginApp(s.loginApp) }
+	return s
 }
 
 func (s *server) routes() http.Handler {
@@ -203,6 +210,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleListSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
+	mux.HandleFunc("GET /api/sync/export", s.handleSyncExport)
+	mux.HandleFunc("POST /api/sync/pull", s.handleSyncPull)
 	mux.HandleFunc("/", s.handleWeb)
 	return logRequests(withIdentity(guardWrites(mux)))
 }
@@ -273,13 +282,16 @@ func (s *server) current115() client115 {
 }
 
 // runServe starts the HTTP server and blocks until ctx is done.
-func runServe(ctx context.Context, port int, dataDir string) error {
+func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
 	if err := mkdirAll(dataDir); err != nil {
 		return err
 	}
 	if err := prepareRuntimeDirs(dataDir); err != nil {
 		return err
 	}
+	// A pulled snapshot is swapped in before the database is opened (the
+	// import runs while nothing else holds the DB).
+	applyPendingSync(dataDir)
 	db, q, err := model.Open(dbPath(dataDir))
 	if err != nil {
 		return err
@@ -289,6 +301,9 @@ func runServe(ctx context.Context, port int, dataDir string) error {
 	s := newServer(q, db)
 	s.dataDir = dataDir
 	s.port = port
+	if loginApp = strings.TrimSpace(loginApp); loginApp != "" {
+		s.loginApp = loginApp
+	}
 	cleanPlaybackCache(dataDir, 24*time.Hour)
 	if err := s.load115Cookie(ctx); err != nil {
 		slog.Warn("115 cookie not usable", "err", err)

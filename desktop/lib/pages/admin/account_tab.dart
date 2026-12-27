@@ -406,6 +406,14 @@ class _AccountTabState extends State<_AccountTab> {
                           color: VelaColors.muted,
                         ),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '登录渠道：${_loginAppLabel(asStr(st?['login_app']))}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: VelaColors.dim,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       FilledButton.icon(
                         onPressed: _qrBusy ? null : _startQr,
@@ -502,5 +510,20 @@ class _AccountTabState extends State<_AccountTab> {
         ],
       ],
     );
+  }
+}
+
+String _loginAppLabel(String app) {
+  switch (app) {
+    case 'alipaymini':
+      return '支付宝小程序（alipaymini）';
+    case 'wechatmini':
+      return '微信小程序（wechatmini）';
+    case 'tv':
+      return 'TV 端（tv）';
+    case 'web':
+      return '网页端（web）';
+    default:
+      return app.isEmpty ? '默认（alipaymini）' : app;
   }
 }

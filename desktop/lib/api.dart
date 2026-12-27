@@ -104,6 +104,7 @@ class ApiClient {
     String path, {
     Map<String, String>? query,
     Object? body,
+    Duration? timeout,
   }) async {
     try {
       final req = await _http
@@ -114,7 +115,9 @@ class ApiClient {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      final resp = await req.close().timeout(const Duration(seconds: 40));
+      final resp = await req
+          .close()
+          .timeout(timeout ?? const Duration(seconds: 40));
       final text = await resp.transform(utf8.decoder).join();
       return await _decodeResponse(resp, text);
     } on HandshakeException catch (e) {
@@ -860,6 +863,19 @@ class ApiClient {
   }
 
   /// GET /api/libraries without throwing: used to probe that a server is up.
+  /// Asks the local server to download a full data snapshot from another
+  /// Vela backend (standalone mode). The server waits until the whole archive
+  /// (≈3 GB on the LAN) is on disk, so allow up to an hour.
+  Future<Map<String, dynamic>> syncPull(String baseUrl) async {
+    final j = await _request(
+      'POST',
+      '/api/sync/pull',
+      body: {'base_url': baseUrl},
+      timeout: const Duration(minutes: 60),
+    );
+    return asMap(j);
+  }
+
   Future<bool> ping() async {
     try {
       final j = await _request('GET', '/api/libraries');

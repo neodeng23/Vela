@@ -27,8 +27,12 @@ part 'admin/settings_tab.dart';
 part 'admin/logs_tab.dart';
 
 class AdminPage extends StatefulWidget {
-  const AdminPage({super.key, required this.api});
+  const AdminPage({super.key, required this.api, this.onRestartLocalServer});
   final ApiClient api;
+
+  /// Standalone mode only: stop + respawn the bundled server (applies a pulled
+  /// data snapshot). Null in connect mode, which hides the pull section.
+  final Future<void> Function()? onRestartLocalServer;
 
   @override
   State<AdminPage> createState() => _AdminPageState();
@@ -152,7 +156,10 @@ class _AdminPageState extends State<AdminPage> {
             'jobs' => _JobsTab(api: widget.api),
             'scrape' => _ScrapeTab(api: widget.api),
             'account' => _AccountTab(api: widget.api),
-            'settings' => _SettingsTab(api: widget.api),
+            'settings' => _SettingsTab(
+              api: widget.api,
+              onRestartLocalServer: widget.onRestartLocalServer,
+            ),
             'logs' => _LogsTab(api: widget.api),
             _ => const SizedBox.shrink(),
           },

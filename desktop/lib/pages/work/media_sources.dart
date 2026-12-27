@@ -21,8 +21,6 @@ class _MediaSourceRow extends StatefulWidget {
 }
 
 class _MediaSourceRowState extends State<_MediaSourceRow> {
-  bool _busy = false;
-
   @override
   Widget build(BuildContext context) {
     final f = widget.file;
@@ -60,43 +58,6 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             ),
           ),
           const SizedBox(width: 8),
-          DropdownButton<String>(
-            value:
-                const [
-                  'flat',
-                  'equirect180',
-                  'equirect360',
-                  'stereo_sbs',
-                  'stereo_tb',
-                ].contains(f.projection)
-                ? f.projection
-                : 'flat',
-            dropdownColor: VelaColors.surface2,
-            underline: const SizedBox.shrink(),
-            style: const TextStyle(fontSize: 11, color: VelaColors.muted),
-            items: const [
-              DropdownMenuItem(value: 'flat', child: Text('平面')),
-              DropdownMenuItem(value: 'equirect180', child: Text('球面 180')),
-              DropdownMenuItem(value: 'equirect360', child: Text('球面 360')),
-              DropdownMenuItem(value: 'stereo_sbs', child: Text('3D 左右')),
-              DropdownMenuItem(value: 'stereo_tb', child: Text('3D 上下')),
-            ],
-            onChanged: _busy
-                ? null
-                : (v) async {
-                    if (v == null || v == f.projection) return;
-                    setState(() => _busy = true);
-                    try {
-                      await widget.api.patchProjection(f.id, v);
-                      widget.onChanged();
-                    } catch (e) {
-                      if (context.mounted) showSnack(context, friendlyError(e));
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-          ),
-          const SizedBox(width: 6),
           if (widget.onPlay != null)
             FilledButton(
               onPressed: widget.onPlay,
@@ -111,7 +72,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             ),
           const SizedBox(width: 6),
           _smallBtn('改名', () async {
-            final res = await showDialog<({int? workId, bool workChanged})>(
+            final res = await showAppDialog<({int? workId, bool workChanged})>(
               context: context,
               builder: (_) => _RenameDialog(api: widget.api, file: f),
             );
@@ -138,7 +99,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
           }),
           const SizedBox(width: 6),
           _smallBtn('移动到', () async {
-            final ok = await showDialog<bool>(
+            final ok = await showAppDialog<bool>(
               context: context,
               builder: (_) => _MoveDialog(api: widget.api, file: f),
             );
@@ -150,7 +111,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
           ],
           const SizedBox(width: 6),
           _smallBtn('删除', danger: true, () async {
-            final res = await showDialog<String>(
+            final res = await showAppDialog<String>(
               context: context,
               builder: (_) => _DeleteDialog(api: widget.api, file: f),
             );
@@ -173,7 +134,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
     bool danger = false,
   }) {
     return OutlinedButton(
-      onPressed: _busy ? null : onTap,
+      onPressed: onTap,
       style: OutlinedButton.styleFrom(
         foregroundColor: danger ? Colors.red.shade300 : VelaColors.muted,
         side: BorderSide(color: danger ? Colors.red.shade900 : Colors.white24),

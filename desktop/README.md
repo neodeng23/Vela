@@ -8,7 +8,7 @@ Flutter Windows + media_kit（libmpv）原生客户端，双模：
 - **Windows 数据规则**：所有持久数据都在工具目录 `vela-data\` 内（含桌面端 `desktop.json`、Gfriends 索引 `vela-data\gfriends\gfriends-filetree.json`、临时文件 `vela-data\tmp\`），不写 `%APPDATA%` / C 盘
 
 VR 入口在详情页「在浏览器中打开 VR」，用系统默认浏览器打开 `<base>/vr/<workId>`；壳内不画 WebXR。
-管理区（库、扫描、任务、未匹配、刮削源等）在浏览器里打开 `<base>/admin`；桌面端只做浏览与播放。
+管理区（媒体库、扫描、任务、未匹配、刮削源等）在桌面端「管理」tab 与浏览器 `<base>/admin` 均可用。
 
 ## 代码结构
 
@@ -29,7 +29,7 @@ desktop/
 │       ├── setup_page.dart    首次启动：连接后端 / 独立模式
 │       ├── home_page.dart     继续观看 + 媒体库 + 最近添加
 │       ├── library_page.dart  海报墙（排序 + 60/页无限滚动）
-│       ├── search_page.dart   搜索标题 / 番号
+│       ├── search_page.dart   搜索标题 / 编号
 │       ├── work_page.dart     详情 + 媒体源文件 + VR 入口
 │       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存）
 │       └── settings_page.dart 模式/地址切换、打开管理区/VR 页

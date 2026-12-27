@@ -174,7 +174,14 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 ? ErrorRetry(message: _error!, onRetry: _load)
                 : _detail == null
                 ? const SizedBox.shrink()
-                : _buildDetail(_detail!),
+                // 整页统一上限 1400 居中（与 web 详情页一致）：最大化后播放器、
+                // 介绍卡、标签、媒体源同宽，不会被 16:9 拉得上下太长。
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1400),
+                      child: _buildDetail(_detail!),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -753,7 +760,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   Future<void> _openScrapeDialog(WorkDetail d) async {
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
         backgroundColor: VelaColors.surface,

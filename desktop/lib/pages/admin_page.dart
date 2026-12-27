@@ -32,8 +32,14 @@ class AdminPage extends StatefulWidget {
     required this.api,
     this.onRestartLocalServer,
     this.active = true,
+    this.initialTab = 'overview',
+    this.initialUnmatchedLibrary = 0,
   });
   final ApiClient api;
+
+  /// 直接落到某个管理页（如媒体库页的「未匹配」点进来 → unmatched + 库过滤）。
+  final String initialTab;
+  final int initialUnmatchedLibrary;
 
   /// Standalone mode only: stop + respawn the bundled server (applies a pulled
   /// data snapshot). Null in connect mode, which hides the pull section.
@@ -49,7 +55,8 @@ class AdminPage extends StatefulWidget {
 }
 
 class _AdminPageState extends State<AdminPage> {
-  String _tab = 'overview';
+  late String _tab = widget.initialTab;
+  late int _unmatchedLib = widget.initialUnmatchedLibrary;
 
   // 分组导航与网页版管理控制台一致（web/src/pages/Admin.tsx 的 NAV）：首选左栏，
   // 窗口窄（<720）退化成顶部胶囊行。
@@ -94,8 +101,18 @@ class _AdminPageState extends State<AdminPage> {
         api: widget.api,
         onNavigate: (t) => setState(() => _tab = t),
       ),
-      'libraries' => _LibrariesTab(api: widget.api),
-      'unmatched' => _UnmatchedTab(api: widget.api),
+      'libraries' => _LibrariesTab(
+        api: widget.api,
+        onOpenUnmatched: (libId) => setState(() {
+          _tab = 'unmatched';
+          _unmatchedLib = libId;
+        }),
+      ),
+      'unmatched' => _UnmatchedTab(
+        key: ValueKey('unmatched-$_unmatchedLib'),
+        api: widget.api,
+        initialLibraryId: _unmatchedLib,
+      ),
       'duplicates' => _DuplicatesTab(api: widget.api),
       'organize' => _OrganizeTab(api: widget.api),
       'invalid' => _InvalidTab(api: widget.api),

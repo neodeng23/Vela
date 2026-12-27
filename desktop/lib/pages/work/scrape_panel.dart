@@ -158,7 +158,7 @@ class _ScrapePanelState extends State<_ScrapePanel> {
   }
 
   Future<void> _openManual() async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (_) => ManualScrapeDialog(
         api: widget.api,

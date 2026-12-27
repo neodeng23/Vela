@@ -478,7 +478,6 @@ class _RailButton extends StatelessWidget {
     required this.height,
     required this.onTap,
     required this.child,
-    this.tooltip,
     this.background,
     this.borderColor,
   });
@@ -489,13 +488,12 @@ class _RailButton extends StatelessWidget {
   /// null = 禁用态（置灰不可点），位置仍占着——不随状态出现/消失，避免布局跳动。
   final VoidCallback? onTap;
   final Widget child;
-  final String? tooltip;
   final Color? background;
   final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
-    final button = InkWell(
+    return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Opacity(
@@ -512,8 +510,6 @@ class _RailButton extends StatelessWidget {
         ),
       ),
     );
-    if (tooltip == null) return button;
-    return Tooltip(message: tooltip!, child: button);
   }
 }
 
@@ -657,7 +653,6 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                 expanded: expanded,
                 height: 40,
                 onTap: widget.onToggleExpand,
-                tooltip: expanded ? '收起媒体库栏' : '展开媒体库栏',
                 background: VelaColors.surface,
                 borderColor: VelaColors.line,
                 child: Padding(
@@ -705,7 +700,6 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                 expanded: expanded,
                 height: 32,
                 onTap: scope.filtered ? scope.clear : null,
-                tooltip: '显示全部媒体库',
                 background: VelaColors.surface.withValues(alpha: 0.5),
                 borderColor: VelaColors.line,
                 child: Row(
@@ -731,7 +725,6 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                 expanded: expanded,
                 height: 32,
                 onTap: scope.isNone ? null : scope.selectNone,
-                tooltip: '全不选（隐藏全部媒体库）',
                 background: VelaColors.surface.withValues(alpha: 0.5),
                 borderColor: VelaColors.line,
                 child: Row(
@@ -841,9 +834,6 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                             expanded: expanded,
                             height: 40,
                             onTap: () => _handleLibraryTap(l.id),
-                            tooltip:
-                                '${l.name} · ${l.videoCount} 个视频（'
-                                '${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}；双击只看这个库）',
                             background: enabled
                                 ? VelaColors.accent.withValues(alpha: 0.16)
                                 : VelaColors.surface.withValues(alpha: 0.5),

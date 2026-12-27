@@ -586,7 +586,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
           <button
             type="button"
             onClick={toggleOrder}
-            title={order === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
             aria-label={order === 'asc' ? '升序' : '降序'}
             className="flex h-9 items-center gap-1 rounded-full border border-white/10 px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
           >
@@ -596,7 +595,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
         <button
           type="button"
           onClick={refresh}
-          title={sort === 'random' ? '换一批随机顺序' : '刷新'}
           className="flex h-9 items-center gap-1.5 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${list.isFetching ? 'animate-spin' : ''}`} /> 刷新
@@ -676,7 +674,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
                 onClick={() => setTagExpanded((v) => !v)}
                 aria-expanded={tagExpanded}
                 aria-label={tagExpanded ? '收起标签' : '展开全部标签'}
-                title={tagExpanded ? '收起标签' : '展开全部标签'}
                 className="flex h-6 w-12 items-center justify-center rounded-full border border-white/10 text-muted transition-colors hover:border-white/25 hover:text-fg"
               >
                 {tagExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}

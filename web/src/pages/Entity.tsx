@@ -297,7 +297,6 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
                 <button
                   onClick={() => dismissCandidate(c.person)}
                   disabled={dismissBusy !== null || mergeBusy !== null}
-                  title="不是同一演员：标记后不再作为候选提示"
                   className="ml-auto rounded-full border border-white/10 px-3 py-1 text-dim hover:text-fg disabled:opacity-40"
                 >
                   {dismissBusy === c.person.id ? '处理中…' : '不是同一人'}

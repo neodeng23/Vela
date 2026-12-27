@@ -89,7 +89,6 @@ function LibrarySideRail({
       <button
         type="button"
         onClick={onToggleExpand}
-        title={expanded ? '收起媒体库栏' : '展开媒体库栏'}
         aria-label={expanded ? '收起媒体库栏' : '展开媒体库栏'}
         className={`group flex h-10 shrink-0 items-center rounded-xl border border-white/[0.08] bg-surface text-muted transition-colors hover:border-white/20 hover:bg-surface2 hover:text-fg ${
           expanded ? 'w-full gap-2 whitespace-nowrap px-3' : 'w-10 justify-center'
@@ -111,7 +110,6 @@ function LibrarySideRail({
         type="button"
         onClick={() => onDetail(clear)}
         disabled={!filtered}
-        title="显示全部媒体库"
         aria-label="显示全部媒体库"
         className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg disabled:pointer-events-none disabled:opacity-35 ${
           expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
@@ -124,7 +122,6 @@ function LibrarySideRail({
         type="button"
         onClick={() => onDetail(selectNone)}
         disabled={selected.length === 0}
-        title="全不选（隐藏全部媒体库）"
         aria-label="全不选"
         className={`flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] text-dim transition-colors hover:border-white/15 hover:text-fg disabled:pointer-events-none disabled:opacity-35 ${
           expanded ? 'w-full gap-1.5 whitespace-nowrap px-3 text-[11px]' : 'w-10'
@@ -151,8 +148,7 @@ function LibrarySideRail({
                   onClick={() => onDetail(() => toggle(l.id))}
                   onDoubleClick={() => onDetail(() => selectOnly(l.id))}
                   aria-pressed={enabled}
-                  aria-label={`${l.name} 媒体库：${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}`}
-                  title={`${l.name} · ${l.video_count} 个视频（${enabled ? '已显示，点击隐藏' : '已隐藏，点击显示'}；双击只看这个库）`}
+                  aria-label={`${l.name} 媒体库`}
                   className={`relative flex h-10 shrink-0 items-center rounded-xl border font-semibold transition-colors ${
                     expanded ? 'w-full gap-2.5 whitespace-nowrap px-3 text-left' : 'w-10 justify-center'
                   } ${
@@ -441,7 +437,6 @@ export function PosterCard({
         {work.rating ? (
           <span
             className="absolute right-1.5 top-1.5 flex cursor-help items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-amber-400"
-            title={`${ratingSourceLabel(work.rating_source)} · ${work.rating.toFixed(1)} / ${ratingScale(work.rating_source)}`}
           >
             <Star className="h-2.5 w-2.5 fill-current" />
             {work.rating.toFixed(1)}

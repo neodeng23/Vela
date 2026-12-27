@@ -3,8 +3,15 @@ part of '../admin_page.dart';
 // ─────────────────────────── Unmatched ───────────────────────────
 
 class _UnmatchedTab extends StatefulWidget {
-  const _UnmatchedTab({required this.api});
+  const _UnmatchedTab({
+    super.key,
+    required this.api,
+    this.initialLibraryId = 0,
+  });
   final ApiClient api;
+
+  /// >0 时进来只看这个库的未匹配（媒体库卡片点「未匹配」传进来）。
+  final int initialLibraryId;
 
   @override
   State<_UnmatchedTab> createState() => _UnmatchedTabState();
@@ -16,6 +23,7 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
   bool _loading = true;
   String? _err;
   String _filter = 'all';
+  bool _initialFilterApplied = false;
   String _text = '';
   int? _rescanning;
   String _msg = '';
@@ -36,6 +44,12 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
         _libs = libs;
         _loading = false;
         _err = null;
+        // 初始带库过滤：等库列表到位后再设，避免 DropdownButton 找不到当前值
+        if (!_initialFilterApplied) {
+          _initialFilterApplied = true;
+          final id = widget.initialLibraryId;
+          if (id > 0 && libs.any((l) => l.id == id)) _filter = '$id';
+        }
       });
     } catch (e) {
       if (mounted) {

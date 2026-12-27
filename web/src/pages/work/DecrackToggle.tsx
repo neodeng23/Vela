@@ -26,7 +26,6 @@ export function DecrackToggle({ work, onChanged }: { work: WorkDetail; onChanged
       disabled={busy}
       onClick={() => void toggle()}
       aria-pressed={active}
-      title="无码破解（点击切换）"
       className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
         active
           ? 'border-accent/60 bg-accent/15 text-accent'

@@ -3,8 +3,9 @@ part of '../admin_page.dart';
 // ─────────────────────────── Libraries ───────────────────────────
 
 class _LibrariesTab extends StatefulWidget {
-  const _LibrariesTab({required this.api});
+  const _LibrariesTab({required this.api, this.onOpenUnmatched});
   final ApiClient api;
+  final void Function(int libraryId)? onOpenUnmatched;
 
   @override
   State<_LibrariesTab> createState() => _LibrariesTabState();
@@ -13,6 +14,7 @@ class _LibrariesTab extends StatefulWidget {
 class _LibrariesTabState extends State<_LibrariesTab> {
   List<Library> _libs = const [];
   Set<int> _scanning = {};
+  Set<int> _scraping = {};
   bool _loading = true;
   String? _err;
   bool _showCreate = false;
@@ -35,6 +37,13 @@ class _LibrariesTabState extends State<_LibrariesTab> {
         _scanning = {
           for (final j in jobs)
             if (asStr(j['type']) == 'scan' &&
+                asStr(j['status']) == 'running' &&
+                asInt(j['library_id']) > 0)
+              asInt(j['library_id']),
+        };
+        _scraping = {
+          for (final j in jobs)
+            if (asStr(j['type']) == 'scrape' &&
                 asStr(j['status']) == 'running' &&
                 asInt(j['library_id']) > 0)
               asInt(j['library_id']),
@@ -63,6 +72,21 @@ class _LibrariesTabState extends State<_LibrariesTab> {
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '扫描失败：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _scrape(Library l) async {
+    try {
+      // 默认 all=false：只刮还没有成功刮削记录的作品，不做全量重刮。
+      final jobId = await widget.api.scrapeLibrary(l.id);
+      if (!mounted) return;
+      setState(() {
+        _msg = '已启动「${l.name}」刮削任务 #$jobId（只刮缺失的，进度看任务中心）';
+        _scraping = {..._scraping, l.id};
+      });
+      _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '刮削启动失败：${friendlyError(e)}');
     }
   }
 
@@ -154,7 +178,11 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                         api: widget.api,
                         library: l,
                         scanning: _scanning.contains(l.id),
+                        scraping: _scraping.contains(l.id),
                         onScan: () => _scan(l),
+                        onScrape: () => _scrape(l),
+                        onOpenUnmatched: () =>
+                            widget.onOpenUnmatched?.call(l.id),
                         onChanged: _load,
                         onMsg: (m) => setState(() => _msg = m),
                       ),
@@ -371,14 +399,20 @@ class _LibraryCard extends StatefulWidget {
     required this.api,
     required this.library,
     required this.scanning,
+    required this.scraping,
     required this.onScan,
+    required this.onScrape,
+    required this.onOpenUnmatched,
     required this.onChanged,
     required this.onMsg,
   });
   final ApiClient api;
   final Library library;
   final bool scanning;
+  final bool scraping;
   final VoidCallback onScan;
+  final VoidCallback onScrape;
+  final VoidCallback onOpenUnmatched;
   final VoidCallback onChanged;
   final ValueChanged<String> onMsg;
 
@@ -527,6 +561,7 @@ class _LibraryCardState extends State<_LibraryCard> {
                   '${fmtCount(l.unmatchedCount)}',
                   '未匹配',
                   color: l.unmatchedCount > 0 ? Colors.amber.shade300 : null,
+                  onTap: widget.onOpenUnmatched,
                 ),
               ],
             ),
@@ -581,6 +616,15 @@ class _LibraryCardState extends State<_LibraryCard> {
               ),
               const Spacer(),
               OutlinedButton.icon(
+                onPressed: widget.scraping ? null : widget.onScrape,
+                icon: const Icon(Icons.auto_awesome, size: 15),
+                label: Text(widget.scraping ? '刮削中…' : '刮削'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              const SizedBox(width: 6),
+              OutlinedButton.icon(
                 onPressed: widget.scanning ? null : widget.onScan,
                 icon: const Icon(Icons.radar, size: 15),
                 label: Text(widget.scanning ? '扫描中…' : '扫描'),
@@ -595,24 +639,39 @@ class _LibraryCardState extends State<_LibraryCard> {
     );
   }
 
-  Widget _stat(String value, String label, {Color? color}) {
+  Widget _stat(
+    String value,
+    String label, {
+    Color? color,
+    VoidCallback? onTap,
+  }) {
+    final content = Column(
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: color ?? VelaColors.fg,
+          ),
+        ),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10, color: VelaColors.dim),
+        ),
+      ],
+    );
     return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: color ?? VelaColors.fg,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: content,
+              ),
             ),
-          ),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 10, color: VelaColors.dim),
-          ),
-        ],
-      ),
     );
   }
 }

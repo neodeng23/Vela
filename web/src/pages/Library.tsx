@@ -158,11 +158,27 @@ export default function LibraryPage() {
             <span>共 {total} 部</span>
             {single ? (
               <span>
-                · {single.video_count} 个视频 · {single.matched_count} 已匹配 · {single.unmatched_count} 未匹配
+                · {single.video_count} 个视频 · {single.matched_count} 已匹配 ·{' '}
+                <a
+                  href={`/admin?tab=unmatched&library=${single.id}`}
+                  className="text-amber-300 underline decoration-dotted underline-offset-2 hover:text-amber-200"
+                >
+                  {single.unmatched_count} 未匹配
+                </a>
               </span>
             ) : (
               <span>
-                · {videoCount} 个视频 · {matchedCount} 已匹配 · {unmatchedCount} 未匹配
+                · {videoCount} 个视频 · {matchedCount} 已匹配 ·{' '}
+                {picked.length === 1 ? (
+                  <a
+                    href={`/admin?tab=unmatched&library=${picked[0]}`}
+                    className="text-amber-300 underline decoration-dotted underline-offset-2 hover:text-amber-200"
+                  >
+                    {unmatchedCount} 未匹配
+                  </a>
+                ) : (
+                  <>{unmatchedCount} 未匹配</>
+                )}
               </span>
             )}
             {picked.length > 1 ? (

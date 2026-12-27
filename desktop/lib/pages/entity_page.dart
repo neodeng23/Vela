@@ -220,7 +220,7 @@ class _EntityPageState extends State<EntityPage> {
   Future<void> _pickAvatar() async {
     final p = _person;
     if (p == null) return;
-    final changed = await showDialog<bool>(
+    final changed = await showAppDialog<bool>(
       context: context,
       builder: (_) => _AvatarDialog(api: widget.api, person: p),
     );

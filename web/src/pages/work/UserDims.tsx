@@ -29,7 +29,7 @@ export function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () 
         className={`h-8 rounded-full border px-3 transition-colors ${watched ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-white/10 hover:text-fg'}`}>
         {watched ? '✓ 已看' : '标记已看'}
       </button>
-      <span className="flex items-center gap-1.5" title="点击星星评分，再点同一颗星取消">
+      <span className="flex items-center gap-1.5">
         <span>我的评分</span>
         <span className="flex items-center gap-0.5" role="radiogroup" aria-label="我的评分">
           {[1, 2, 3, 4, 5].map((n) => {
@@ -85,7 +85,6 @@ function ClimaxButton({ work, onChanged }: { work: WorkDetail; onChanged: () => 
         e.preventDefault()
         void bump(-1)
       }}
-      title="左键 +1 · 右键 -1"
       className="flex h-8 items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-3 text-xs text-fg transition-colors hover:border-accent/60"
     >
       高潮次数

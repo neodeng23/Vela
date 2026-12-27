@@ -232,7 +232,7 @@ export function WorkPage() {
         </div>
       ) : null}
 
-      <MediaSources work={w} files={files} workId={workId} onPlay={openPlayer} onFileModal={setFileModal} onScrape={() => setScrapeOpen(true)} />
+      <MediaSources work={w} files={files} onPlay={openPlayer} onFileModal={setFileModal} onScrape={() => setScrapeOpen(true)} />
 
       {scrapeOpen ? (
         <ScrapeDialog

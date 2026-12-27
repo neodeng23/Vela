@@ -74,7 +74,7 @@ class _PeopleTabState extends State<_PeopleTab> {
             const Spacer(),
             OutlinedButton.icon(
               onPressed: () async {
-                final merged = await showDialog<bool>(
+                final merged = await showAppDialog<bool>(
                   context: context,
                   builder: (_) => _PersonMergeDialog(api: widget.api),
                 );

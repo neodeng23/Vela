@@ -559,7 +559,7 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Future<void> _editCover(FolderDir dir) async {
-    final changed = await showDialog<bool>(
+    final changed = await showAppDialog<bool>(
       context: context,
       builder: (_) =>
           _FolderCoverDialog(api: widget.api, libraryId: _libId, dir: dir),

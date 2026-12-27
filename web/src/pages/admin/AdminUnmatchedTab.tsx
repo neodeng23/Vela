@@ -8,15 +8,23 @@ import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, 
 
 type UnmatchedItem = { id: number; library_id: number; library_name: string; relative_path: string; file_name: string; size_bytes: number; parsed_number?: string; parse_error?: string }
 
-export function UnmatchedTab() {
+export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: string }) {
   const qc = useQueryClient()
-  const [libFilter, setLibFilter] = useState('all')
+  const [libFilter, setLibFilter] = useState(initialLibFilter)
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
   const [rescanning, setRescanning] = useState<number | null>(null)
   const [createFor, setCreateFor] = useState<UnmatchedItem | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
-  const q = useQuery({ queryKey: ['unmatched'], queryFn: () => api<{ items: UnmatchedItem[] }>('/api/unmatched?limit=300') })
+  const q = useQuery({
+    queryKey: ['unmatched', libFilter],
+    queryFn: () =>
+      api<{ items: UnmatchedItem[] }>(
+        libFilter === 'all'
+          ? '/api/unmatched?limit=300'
+          : `/api/unmatched?library_id=${encodeURIComponent(libFilter)}&limit=300`,
+      ),
+  })
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
   const libraries = libs.data?.items ?? []
   const items = (q.data?.items ?? []).filter((it) => {

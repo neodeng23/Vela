@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine } from 'lucide-react'
+import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine, Sparkles } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
 import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint, progressPct } from './shared'
 
@@ -17,7 +17,7 @@ const KIND_LABELS: Record<string, string> = {
 const libraryKinds = Object.keys(KIND_LABELS)
 const REGION_OPTIONS: [string, string][] = [['', '未设置'], ['jp', '日本'], ['kr', '韩国'], ['cn', '国产'], ['west', '欧美'], ['other', '其他']]
 
-export function LibrariesTab() {
+export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: number) => void }) {
   const qc = useQueryClient()
   const [msg, setMsg] = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -28,6 +28,10 @@ export function LibrariesTab() {
     () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scan' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
     [jobs.data],
   )
+  const runningScrapeLibs = useMemo(
+    () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scrape' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
+    [jobs.data],
+  )
   const scan = async (l: Library) => {
     try {
       const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scan`, { method: 'POST' })
@@ -35,6 +39,19 @@ export function LibrariesTab() {
       qc.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
       setMsg('扫描失败：' + (e as Error).message)
+    }
+  }
+  // 只刮还没有成功刮削记录的作品（all=false）；不重刮已有记录，不做全量。
+  const scrape = async (l: Library) => {
+    try {
+      const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scrape`, {
+        method: 'POST',
+        body: JSON.stringify({ all: false }),
+      })
+      setMsg(`已启动「${l.name}」刮削任务 #${res.job_id}（只刮缺失的，进度看任务中心）`)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setMsg('刮削启动失败：' + (e as Error).message)
     }
   }
   return (
@@ -55,7 +72,7 @@ export function LibrariesTab() {
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
           {libraries.map((l) => (
-            <LibraryCard key={l.id} l={l} scanning={runningScanLibs.has(l.id)} onScan={() => scan(l)} onMsg={setMsg} />
+            <LibraryCard key={l.id} l={l} scanning={runningScanLibs.has(l.id)} scraping={runningScrapeLibs.has(l.id)} onScan={() => scan(l)} onScrape={() => scrape(l)} onOpenUnmatched={() => onOpenUnmatched?.(l.id)} onMsg={setMsg} />
           ))}
         </div>
       )}
@@ -145,7 +162,7 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
   )
 }
 
-function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boolean; onScan: () => void; onMsg: (m: string) => void }) {
+function LibraryCard({ l, scanning, scraping, onScan, onScrape, onOpenUnmatched, onMsg }: { l: Library; scanning: boolean; scraping: boolean; onScan: () => void; onScrape: () => void; onOpenUnmatched: () => void; onMsg: (m: string) => void }) {
   const qc = useQueryClient()
   const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
@@ -195,7 +212,14 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
       <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-bg/60 p-2.5 text-center">
         <div><div className="text-base font-semibold">{l.video_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">视频</div></div>
         <div><div className="text-base font-semibold">{l.matched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">已匹配</div></div>
-        <div><div className={`text-base font-semibold ${l.unmatched_count > 0 ? 'text-amber-300' : ''}`}>{l.unmatched_count.toLocaleString('zh-CN')}</div><div className="text-[10px] text-dim">未匹配</div></div>
+        <button
+          type="button"
+          onClick={onOpenUnmatched}
+          className="block rounded-md px-1 text-left transition-colors hover:bg-white/[0.05]"
+        >
+          <div className={`text-base font-semibold ${l.unmatched_count > 0 ? 'text-amber-300' : ''}`}>{l.unmatched_count.toLocaleString('zh-CN')}</div>
+          <div className="text-[10px] text-dim">未匹配</div>
+        </button>
       </div>
       <div className="mt-2.5 flex items-center gap-2">
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>
@@ -203,12 +227,12 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-muted" title="每隔多少分钟自动扫描一次（0 = 关闭）">
+        <label className="flex items-center gap-1.5 text-xs text-muted">
           定时
           <input value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} inputMode="numeric" className="h-8 w-14 rounded-lg border border-white/10 bg-bg px-2 text-right text-xs outline-none focus:border-white/30" />
           分钟
         </label>
-        <label className="flex items-center gap-1.5 text-xs text-muted" title="库内新入库作品的默认内容产地（欧美/国产/日本…）">
+        <label className="flex items-center gap-1.5 text-xs text-muted">
           产地
           <select value={region} onChange={(e) => setRegion(e.target.value)} className="h-8 rounded-lg border border-white/10 bg-bg px-2 text-xs outline-none focus:border-white/30">
             {REGION_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -217,7 +241,11 @@ function LibraryCard({ l, scanning, onScan, onMsg }: { l: Library; scanning: boo
         <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
         </button>
-        <button type="button" onClick={onScan} disabled={scanning} className={`${btn} ml-auto h-8 border-white/20 text-fg`}>
+        <button type="button" onClick={onScrape} disabled={scraping} className={`${btn} ml-auto h-8 border-white/15`}>
+          {scraping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          {scraping ? '刮削中…' : '刮削'}
+        </button>
+        <button type="button" onClick={onScan} disabled={scanning} className={`${btn} h-8 border-white/20 text-fg`}>
           {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
           {scanning ? '扫描中…' : '扫描'}
         </button>

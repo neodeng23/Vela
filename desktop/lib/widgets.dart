@@ -541,6 +541,100 @@ class VelaImage extends StatelessWidget {
   }
 }
 
+/// 应用内对话框：遮罩与内容只覆盖顶栏（VelaHeader.height）以下区域。
+/// 系统 showDialog 的根遮罩会盖住整窗，弹窗打开时点不到标题栏的最小化/
+/// 关闭；这里让标题栏保持在弹窗之上、始终可点可拖。
+Future<T?> showAppDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) {
+  return Navigator.of(context, rootNavigator: true).push<T>(
+    _InsetDialogRoute<T>(builder: builder, dismissible: barrierDismissible),
+  );
+}
+
+class _InsetDialogRoute<T> extends PopupRoute<T> {
+  _InsetDialogRoute({required this.builder, required this.dismissible});
+
+  final WidgetBuilder builder;
+  final bool dismissible;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 140);
+
+  // 默认的 ModalBarrier 会吞掉整窗点击（连透明色也会），这里整块让掉：
+  // 真正的遮罩在 _InsetDialogHost 里，只铺顶栏以下。
+  @override
+  Widget buildModalBarrier() => const SizedBox.shrink();
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return _InsetDialogHost(builder: builder, barrierDismissible: dismissible);
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return FadeTransition(opacity: animation, child: child);
+  }
+}
+
+class _InsetDialogHost extends StatelessWidget {
+  const _InsetDialogHost({
+    required this.builder,
+    required this.barrierDismissible,
+  });
+
+  final WidgetBuilder builder;
+  final bool barrierDismissible;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = VelaHeader.height;
+    final label = MaterialLocalizations.of(context).modalBarrierDismissLabel;
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top: top,
+          bottom: 0,
+          child: ModalBarrier(
+            dismissible: barrierDismissible,
+            color: Colors.black54,
+            semanticsLabel: label,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: top,
+          bottom: 0,
+          child: Builder(builder: (ctx) => Center(child: builder(ctx))),
+        ),
+      ],
+    );
+  }
+}
+
 Future<bool> confirmAction(
   BuildContext context, {
   required String title,
@@ -548,7 +642,7 @@ Future<bool> confirmAction(
   String confirmLabel = '确认',
   bool destructive = false,
 }) async {
-  final res = await showDialog<bool>(
+  final res = await showAppDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: VelaColors.surface,

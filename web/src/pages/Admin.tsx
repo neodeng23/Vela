@@ -49,14 +49,27 @@ function isTab(v: string | null): v is Tab {
 }
 
 export default function AdminPage() {
+  const initialSearch = new URLSearchParams(window.location.search)
   const [tab, setTabState] = useState<Tab>(() => {
-    const raw = new URLSearchParams(window.location.search).get('tab')
+    const raw = initialSearch.get('tab')
     return isTab(raw) ? raw : 'overview'
   })
+  // 从媒体库页/媒体库卡片点「未匹配」带 ?tab=unmatched&library=<id> 进来
+  const [unmatchedLib, setUnmatchedLib] = useState(() => initialSearch.get('library') || '')
   const setTab = (key: Tab) => {
     setTabState(key)
     const url = new URL(window.location.href)
     url.searchParams.set('tab', key)
+    window.history.replaceState(null, '', url)
+  }
+  const openUnmatched = (libId?: number) => {
+    setTabState('unmatched')
+    const lib = libId ? String(libId) : ''
+    setUnmatchedLib(lib)
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', 'unmatched')
+    if (lib) url.searchParams.set('library', lib)
+    else url.searchParams.delete('library')
     window.history.replaceState(null, '', url)
   }
   return (
@@ -128,8 +141,8 @@ export default function AdminPage() {
 
       <section className="min-w-0 flex-1">
         {tab === 'overview' ? <OverviewTab onNavigate={setTab} /> : null}
-        {tab === 'libraries' ? <LibrariesTab /> : null}
-        {tab === 'unmatched' ? <UnmatchedTab /> : null}
+        {tab === 'libraries' ? <LibrariesTab onOpenUnmatched={openUnmatched} /> : null}
+        {tab === 'unmatched' ? <UnmatchedTab key={unmatchedLib || 'all'} initialLibFilter={unmatchedLib || 'all'} /> : null}
         {tab === 'duplicates' ? <DuplicatesTab /> : null}
         {tab === 'organize' ? <OrganizeTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}

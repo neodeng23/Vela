@@ -138,6 +138,14 @@ void main() {
         'folders-pushed-lib9',
         FoldersPage(api: api, initialLibraryId: 9),
       );
+      await probe(
+        'admin-unmatched-lib8',
+        AdminPage(
+          api: api,
+          initialTab: 'unmatched',
+          initialUnmatchedLibrary: 8,
+        ),
+      );
       // 剧集作品没有媒体源：从任何入口进 WorkDetailPage 都要转 SeriesPage
       WorkDetail? seriesProbe;
       try {

@@ -19,7 +19,11 @@ class StandaloneError implements Exception {
 /// the default `alipaymini` channel; 115 allows one active session per channel
 /// (a QR login on the same channel signs the other session out), so the two
 /// instances sharing one 115 account must use different channels.
-const standalone115LoginApp = 'wechatmini';
+///
+/// `tv` is the third channel: `wechatmini` is used by the user's CloudDrive2
+/// and `alipaymini` by the Mac backend, and logging in on either would kick
+/// them offline.
+const standalone115LoginApp = 'tv';
 
 /// Manages the bundled `vela-server.exe` process for standalone mode.
 ///
@@ -80,7 +84,14 @@ class StandaloneServer {
     try {
       proc = await Process.start(
         serverExe,
-        ['--port', '7788', '--data', dataDir, '--115-login-app', standalone115LoginApp],
+        [
+          '--port',
+          '7788',
+          '--data',
+          dataDir,
+          '--115-login-app',
+          standalone115LoginApp,
+        ],
         workingDirectory: exeDir,
         environment: env,
       );

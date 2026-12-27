@@ -44,7 +44,8 @@ class _FoldersPageState extends State<FoldersPage> {
   // 内容页两种模式：影片（默认，去掉目录结构平铺影片）/ 文件夹（真实目录树）
   late bool _worksMode;
   final ScrollController _scrollCtrl = ScrollController();
-  final GlobalKey<_ContentWorksState> _worksKey = GlobalKey<_ContentWorksState>();
+  final GlobalKey<_ContentWorksState> _worksKey =
+      GlobalKey<_ContentWorksState>();
 
   @override
   void initState() {
@@ -313,152 +314,154 @@ class _FoldersPageState extends State<FoldersPage> {
               initialCategory: widget.initialCategory,
             )
           else ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: VelaColors.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-            ),
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (_path.isNotEmpty)
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      final idx = _path.lastIndexOf('/');
-                      _load(idx > 0 ? _path.substring(0, idx) : '');
-                    },
-                    icon: const Icon(Icons.arrow_upward, size: 13),
-                    label: const Text('返回上一级'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      textStyle: const TextStyle(fontSize: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: VelaColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+              ),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (_path.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final idx = _path.lastIndexOf('/');
+                        _load(idx > 0 ? _path.substring(0, idx) : '');
+                      },
+                      icon: const Icon(Icons.arrow_upward, size: 13),
+                      label: const Text('返回上一级'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
                     ),
-                  ),
-                InkWell(
-                  onTap: () => _load(''),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 3,
-                    ),
-                    child: Text(
-                      lib?.name ?? _data?.libraryName ?? '根目录',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: VelaColors.muted,
+                  InkWell(
+                    onTap: () => _load(''),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        lib?.name ?? _data?.libraryName ?? '根目录',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                for (final seg in _data?.segments ?? const <FolderSegment>[])
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.chevron_right,
-                        size: 14,
-                        color: VelaColors.dim,
-                      ),
-                      InkWell(
-                        onTap: () => _load(seg.path),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          child: Text(
-                            seg.name,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: VelaColors.muted,
+                  for (final seg in _data?.segments ?? const <FolderSegment>[])
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 14,
+                          color: VelaColors.dim,
+                        ),
+                        InkWell(
+                          onTap: () => _load(seg.path),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              seg.name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: VelaColors.muted,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-              ],
+                      ],
+                    ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
-            ErrorRetry(message: _error!, onRetry: () => _load(_path))
-          else if (_data == null ||
-              (_data!.dirs.isEmpty && _data!.files.isEmpty))
-            const Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(
-                child: Text(
-                  '这个文件夹是空的',
-                  style: TextStyle(color: VelaColors.muted),
+            const SizedBox(height: 10),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error != null)
+              ErrorRetry(message: _error!, onRetry: () => _load(_path))
+            else if (_data == null ||
+                (_data!.dirs.isEmpty && _data!.files.isEmpty))
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(
+                  child: Text(
+                    '这个文件夹是空的',
+                    style: TextStyle(color: VelaColors.muted),
+                  ),
                 ),
-              ),
-            )
-          else ...[
-            if (_data!.dirs.isNotEmpty) ...[
-              SectionTitle('子文件夹', hint: '${_data!.dirs.length} 个文件夹'),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  const spacing = 12.0;
-                  final cols = ((constraints.maxWidth + spacing) / (260 + spacing))
-                      .floor()
-                      .clamp(1, 6);
-                  final width =
-                      (constraints.maxWidth - spacing * (cols - 1)) / cols;
-                  return Wrap(
-                    spacing: spacing,
-                    runSpacing: spacing,
-                    children: [
-                      for (final d in _data!.dirs)
-                        SizedBox(
-                          width: width,
-                          child: _FolderCard(
-                            api: widget.api,
-                            dir: d,
-                            onOpen: () => _load(d.path),
-                            onEditCover: () => _editCover(d),
+              )
+            else ...[
+              if (_data!.dirs.isNotEmpty) ...[
+                SectionTitle('子文件夹', hint: '${_data!.dirs.length} 个文件夹'),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    const spacing = 12.0;
+                    final cols =
+                        ((constraints.maxWidth + spacing) / (260 + spacing))
+                            .floor()
+                            .clamp(1, 6);
+                    final width =
+                        (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: spacing,
+                      children: [
+                        for (final d in _data!.dirs)
+                          SizedBox(
+                            width: width,
+                            child: _FolderCard(
+                              api: widget.api,
+                              dir: d,
+                              onOpen: () => _load(d.path),
+                              onEditCover: () => _editCover(d),
+                            ),
                           ),
-                        ),
-                    ],
-                  );
-                },
-              ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+              if (_data!.files.isNotEmpty) ...[
+                SectionTitle('影片', hint: '${_data!.files.length} 部影片'),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    const spacing = 14.0;
+                    final cols =
+                        ((constraints.maxWidth + spacing) / (150 + spacing))
+                            .floor()
+                            .clamp(2, 12);
+                    final width =
+                        (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: 18,
+                      children: [
+                        for (final f in _data!.files)
+                          SizedBox(
+                            width: width,
+                            child: _FolderFileCard(api: widget.api, file: f),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ],
-            if (_data!.files.isNotEmpty) ...[
-              SectionTitle('影片', hint: '${_data!.files.length} 部影片'),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  const spacing = 14.0;
-                  final cols = ((constraints.maxWidth + spacing) / (150 + spacing))
-                      .floor()
-                      .clamp(2, 12);
-                  final width =
-                      (constraints.maxWidth - spacing * (cols - 1)) / cols;
-                  return Wrap(
-                    spacing: spacing,
-                    runSpacing: 18,
-                    children: [
-                      for (final f in _data!.files)
-                        SizedBox(
-                          width: width,
-                          child: _FolderFileCard(api: widget.api, file: f, onReturned: () => _load(_path)),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ],
           ],
         ],
       ],
@@ -492,11 +495,8 @@ class _FoldersPageState extends State<FoldersPage> {
   Future<void> _editCover(FolderDir dir) async {
     final changed = await showDialog<bool>(
       context: context,
-      builder: (_) => _FolderCoverDialog(
-        api: widget.api,
-        libraryId: _libId,
-        dir: dir,
-      ),
+      builder: (_) =>
+          _FolderCoverDialog(api: widget.api, libraryId: _libId, dir: dir),
     );
     if (changed == true) _load(_path);
   }
@@ -631,10 +631,7 @@ class _FolderCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     '${dir.workCount} 部作品 · ${dir.count} 个文件',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: VelaColors.dim,
-                    ),
+                    style: const TextStyle(fontSize: 11, color: VelaColors.dim),
                   ),
                 ],
               ),
@@ -647,31 +644,24 @@ class _FolderCard extends StatelessWidget {
 }
 
 class _FolderFileCard extends StatelessWidget {
-  const _FolderFileCard({
-    required this.api,
-    required this.file,
-    this.onReturned,
-  });
+  const _FolderFileCard({required this.api, required this.file});
   final ApiClient api;
   final FolderFile file;
-  final VoidCallback? onReturned;
 
   @override
   Widget build(BuildContext context) {
     final shape = file.coverShape == 'landscape' ? 3 / 2 : 2 / 3;
     return InkWell(
       onTap: () {
-        Navigator.of(context)
-            .push(
-              MaterialPageRoute<void>(
-                builder: (_) => WorkDetailPage(
-                  api: api,
-                  workId: file.workId,
-                  title: file.displayTitle,
-                ),
-              ),
-            )
-            .then((_) => onReturned?.call());
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => WorkDetailPage(
+              api: api,
+              workId: file.workId,
+              title: file.displayTitle,
+            ),
+          ),
+        );
       },
       borderRadius: BorderRadius.circular(4),
       child: Column(
@@ -1081,7 +1071,9 @@ class _FolderCoverDialogState extends State<_FolderCoverDialog> {
                         ),
                         const SizedBox(width: 8),
                         FilledButton(
-                          onPressed: _busy || _localFile.isEmpty ? null : _upload,
+                          onPressed: _busy || _localFile.isEmpty
+                              ? null
+                              : _upload,
                           child: Text(_busy ? '上传中…' : '上传并设为封面'),
                         ),
                       ],
@@ -1141,7 +1133,8 @@ class _CollapsibleTagWrapState extends State<_CollapsibleTagWrap> {
 
   void _measure() {
     if (!mounted) return;
-    final chipBox = _firstChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final chipBox =
+        _firstChipKey.currentContext?.findRenderObject() as RenderBox?;
     final wrapBox = _wrapKey.currentContext?.findRenderObject() as RenderBox?;
     if (chipBox == null || wrapBox == null) return;
     final collapsed = chipBox.size.height * 2 + _gap;
@@ -1296,7 +1289,8 @@ class _ContentWorksState extends State<_ContentWorks> {
 
   Future<void> _loadCategories() async {
     if (!_showCategories) {
-      if (_categories.isNotEmpty && mounted) setState(() => _categories = const []);
+      if (_categories.isNotEmpty && mounted)
+        setState(() => _categories = const []);
       return;
     }
     try {
@@ -1404,19 +1398,13 @@ class _ContentWorksState extends State<_ContentWorks> {
   }
 
   void _openWork(WorkCard w) {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute<void>(
-            builder: (_) => WorkDetailPage(
-              api: widget.api,
-              workId: w.id,
-              title: w.title,
-            ),
-          ),
-        )
-        .then((_) {
-          if (mounted) _refresh();
-        });
+    // 返回时不刷新列表：随机种子已固定，重拉会换一批影片、也丢滚动位置。
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
+      ),
+    );
   }
 
   @override
@@ -1545,10 +1533,7 @@ class _ContentWorksState extends State<_ContentWorks> {
           const Padding(
             padding: EdgeInsets.all(40),
             child: Center(
-              child: Text(
-                '这里还没有内容',
-                style: TextStyle(color: VelaColors.muted),
-              ),
+              child: Text('这里还没有内容', style: TextStyle(color: VelaColors.muted)),
             ),
           )
         else ...[

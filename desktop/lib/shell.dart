@@ -56,7 +56,7 @@ class ShellPage extends StatefulWidget {
   State<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> {
+class _ShellPageState extends State<ShellPage> with WindowListener {
   final _closeGuard = _CloseGuard();
   ApiClient? _api;
   LibraryScope? _scope;
@@ -65,11 +65,13 @@ class _ShellPageState extends State<ShellPage> {
   bool _starting = true;
   bool _sidebarCollapsed = false;
   int _tab = 0;
+  Timer? _boundsSaveTimer;
 
   @override
   void initState() {
     super.initState();
     windowManager.addListener(_closeGuard);
+    windowManager.addListener(this);
     unawaited(windowManager.setPreventClose(true));
     unawaited(_loadUiState());
     _start();
@@ -77,11 +79,62 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   void dispose() {
+    _boundsSaveTimer?.cancel();
+    windowManager.removeListener(this);
     windowManager.removeListener(_closeGuard);
     unawaited(windowManager.setPreventClose(false));
     _scope?.dispose();
     _api?.close();
     super.dispose();
+  }
+
+  // ---- 记住窗口位置/大小/最大化（下次启动 main() 恢复） ----
+
+  void _scheduleBoundsSave() {
+    _boundsSaveTimer?.cancel();
+    _boundsSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_saveWindowBounds()),
+    );
+  }
+
+  Future<void> _saveWindowBounds() async {
+    try {
+      if (await windowManager.isMaximized() ||
+          await windowManager.isFullScreen()) {
+        return;
+      }
+      final b = await windowManager.getBounds();
+      await DesktopStateStore.patch({
+        'window_bounds': {'x': b.left, 'y': b.top, 'w': b.width, 'h': b.height},
+        'window_maximized': false,
+      });
+    } catch (_) {
+      // best-effort
+    }
+  }
+
+  Future<void> _saveMaximized(bool maximized) async {
+    try {
+      await DesktopStateStore.patch({'window_maximized': maximized});
+    } catch (_) {
+      // best-effort
+    }
+  }
+
+  @override
+  void onWindowResize() => _scheduleBoundsSave();
+
+  @override
+  void onWindowMove() => _scheduleBoundsSave();
+
+  @override
+  void onWindowMaximize() => unawaited(_saveMaximized(true));
+
+  @override
+  void onWindowUnmaximize() {
+    unawaited(_saveMaximized(false));
+    _scheduleBoundsSave();
   }
 
   Future<void> _loadUiState() async {
@@ -587,9 +640,7 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
                         : MainAxisAlignment.center,
                     children: [
                       Icon(
-                        expanded
-                            ? Icons.chevron_left
-                            : Icons.chevron_right,
+                        expanded ? Icons.chevron_left : Icons.chevron_right,
                         size: expanded ? 16 : 18,
                         color: VelaColors.muted,
                       ),

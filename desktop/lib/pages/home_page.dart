@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -26,7 +28,9 @@ class _HomePageState extends State<HomePage> {
   WorkPage? _works;
   WorkDetail? _hero;
   List<LibraryCategory> _categories = const [];
-  int _refreshSeed = 0;
+  // 随机模式固定种子：同一次会话里刷新/返回/切库重拉保持同一批影片，
+  // 只有点「刷新」才换 seed 换一批（否则返回时整页影片都变了）。
+  int _seed = Random().nextInt(99999) + 1;
 
   Library? get _singleLib {
     final scope = widget.scope;
@@ -75,9 +79,7 @@ class _HomePageState extends State<HomePage> {
       final mixed = single != null && single.kind == 'mixed';
       if (mixed) {
         final cats = await widget.api.categories(single.id);
-        final cont = await widget.api.continueWatching(
-          libraryIds: {single.id},
-        );
+        final cont = await widget.api.continueWatching(libraryIds: {single.id});
         if (!mounted) return;
         setState(() {
           _categories = cats;
@@ -94,6 +96,7 @@ class _HomePageState extends State<HomePage> {
         libraryIds: libIds,
         noLibraries: noLibs,
         sort: random ? 'random' : 'recent',
+        seed: random ? _seed : null,
         limit: random ? 60 : 24,
       );
       final contFuture = widget.api.continueWatching(
@@ -511,7 +514,7 @@ class _HomePageState extends State<HomePage> {
             action: _randomMode
                 ? OutlinedButton.icon(
                     onPressed: () {
-                      setState(() => _refreshSeed++);
+                      setState(() => _seed = Random().nextInt(99999) + 1);
                       _load(silent: true);
                     },
                     icon: const Icon(Icons.refresh, size: 14),
@@ -657,10 +660,14 @@ class _ContinueRow extends StatelessWidget {
   final List<ContinueItem> items;
   final ValueChanged<ContinueItem> onTap;
 
+  // 140 宽 2:3 海报(210) + 6 间距 + 两行标题(13*1.25*2≈32.5) ≈ 249;
+  // 225 会把标题第二行截掉一半。
+  static const double _rowHeight = 252;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 225,
+      height: _rowHeight,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: items.length,

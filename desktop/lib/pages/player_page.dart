@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../api.dart';
 import '../models.dart';
@@ -40,18 +42,21 @@ class PlayerPanel extends StatefulWidget {
 class _PlayerPanelState extends State<PlayerPanel> {
   late final Player _player;
   late final VideoController _controller;
-  final _videoKey = GlobalKey<VideoState>();
   final _fsController = OverlayPortalController();
-  bool _windowFullscreen = false;
+  final _focusNode = FocusNode(debugLabel: 'vela-player');
+  bool _fullscreen = false;
   Timer? _progressTimer;
   Timer? _retryTimer;
   Timer? _shareTimer;
   Timer? _resumeTimer;
   Timer? _promptTimer;
+  Timer? _controlsTimer;
   StreamSubscription<Tracks>? _tracksSub;
   StreamSubscription<double>? _volumeSub;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<Duration>? _durationSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<bool>? _bufferingSub;
   Tracks? _nativeTracks;
   TracksInfo? _serverTracks;
   bool _opened = false;
@@ -71,6 +76,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
   String _status = '正在准备播放…';
   String? _error;
   int _lastPositionSec = 0;
+  bool _playing = false;
+  bool _buffering = false;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  double _volume = 100;
+  double _lastVolume = 100;
+  double _rate = 1.0;
+  bool _showControls = true;
+  bool _seekDragging = false;
+  double _seekValue = 0;
 
   @override
   void initState() {
@@ -92,9 +107,23 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _tracksSub = _player.stream.tracks.listen((t) {
       if (!_disposed && mounted) setState(() => _nativeTracks = t);
     });
+    _playingSub = _player.stream.playing.listen((v) {
+      if (!mounted || _disposed) return;
+      setState(() => _playing = v);
+      _bumpControls();
+    });
+    _bufferingSub = _player.stream.buffering.listen((v) {
+      if (mounted && !_disposed) setState(() => _buffering = v);
+    });
     _volumeSub = _player.stream.volume.listen((v) {
-      if (!_volumeReady || PlayerPrefs.muted) return;
-      PlayerPrefs.volume = (v / 100).clamp(0.0, 1.0);
+      if (!mounted || _disposed) return;
+      if (v != _volume) setState(() => _volume = v);
+      if (!_volumeReady) return;
+      PlayerPrefs.muted = v <= 0;
+      if (v > 0) {
+        _lastVolume = v;
+        PlayerPrefs.volume = (v / 100).clamp(0.0, 1.0);
+      }
       _shareTimer?.cancel();
       _shareTimer = Timer(
         const Duration(milliseconds: 400),
@@ -103,17 +132,19 @@ class _PlayerPanelState extends State<PlayerPanel> {
     });
     _positionSub = _player.stream.position.listen((p) {
       final sec = p.inSeconds;
-      if (!_resumeResolved &&
-          _resumePromptPos != null &&
-          !_programmaticSeek) {
+      if (!_resumeResolved && _resumePromptPos != null && !_programmaticSeek) {
         if ((sec - _lastPositionSec).abs() > 5) {
           _resolveResumePrompt(seekToSaved: false);
         }
       }
       _lastPositionSec = sec;
+      if (p.inSeconds != _position.inSeconds && mounted) {
+        setState(() => _position = p);
+      }
     });
     _durationSub = _player.stream.duration.listen((d) {
       if (d.inSeconds > 0) _maybeShowResumePrompt(d.inSeconds);
+      if (d != _duration && mounted) setState(() => _duration = d);
     });
     unawaited(_initPrefs());
     _loadTracks();
@@ -128,12 +159,20 @@ class _PlayerPanelState extends State<PlayerPanel> {
     await PlayerPrefs.ensureLoaded();
     if (_disposed) return;
     _volumeReady = true;
-    await _player.setVolume(
-      PlayerPrefs.muted ? 0 : (PlayerPrefs.volume * 100).clamp(0, 100),
-    );
+    final initialVolume = PlayerPrefs.muted
+        ? 0.0
+        : (PlayerPrefs.volume * 100).clamp(0.0, 100.0);
+    await _player.setVolume(initialVolume);
     await _player.setRate(PlayerPrefs.rate);
     unawaited(_applyMpvSettings());
-    if (mounted) setState(() => _prefsReady = true);
+    if (mounted) {
+      setState(() {
+        _prefsReady = true;
+        _rate = PlayerPrefs.rate;
+        _volume = initialVolume;
+        if (initialVolume > 0) _lastVolume = initialVolume;
+      });
+    }
     _restoreTrackPrefs();
   }
 
@@ -201,6 +240,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _shareTimer?.cancel();
     _resumeTimer?.cancel();
     _promptTimer?.cancel();
+    _controlsTimer?.cancel();
+    _playingSub?.cancel();
+    _bufferingSub?.cancel();
+    _focusNode.dispose();
+    if (_fullscreen) unawaited(windowManager.setFullScreen(false));
     _tracksSub?.cancel();
     _volumeSub?.cancel();
     _positionSub?.cancel();
@@ -429,6 +473,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
         _maybeShowResumePrompt(0);
       }
       if (_subKey != 'off') unawaited(_applySubtitle());
+      _focusNode.requestFocus();
+      _bumpControls();
       if (mounted) setState(() {});
     } catch (e) {
       if (!_disposed) {
@@ -497,16 +543,13 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   Widget _menuLabel(IconData icon, String text) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 17, color: VelaColors.muted),
+          Icon(icon, size: 17, color: Colors.white70),
           const SizedBox(width: 4),
-          Text(
-            text,
-            style: const TextStyle(fontSize: 12, color: VelaColors.fg),
-          ),
+          Text(text, style: const TextStyle(fontSize: 12, color: Colors.white)),
         ],
       ),
     );
@@ -613,28 +656,318 @@ class _PlayerPanelState extends State<PlayerPanel> {
     return parts.isEmpty ? '音轨 ${t.id}' : parts.join(' · ');
   }
 
+  // ---- 桌面播放器原生控制条（替代 media_kit 默认控件） ----
+
+  void _bumpControls() {
+    _controlsTimer?.cancel();
+    if (!mounted) return;
+    if (!_showControls) setState(() => _showControls = true);
+    if (_playing && !_seekDragging) {
+      _controlsTimer = Timer(const Duration(milliseconds: 2600), () {
+        if (mounted && !_seekDragging && _playing) {
+          setState(() => _showControls = false);
+        }
+      });
+    }
+  }
+
   Future<void> _toggleFullscreen() async {
-    final vs = _videoKey.currentState;
-    if (vs == null) return;
+    final entering = !_fullscreen;
+    if (entering) {
+      _fsController.show();
+    } else {
+      _fsController.hide();
+    }
+    setState(() => _fullscreen = entering);
     try {
-      await vs.toggleFullscreen();
+      await windowManager.setFullScreen(entering);
     } catch (_) {
       // ignore platform fullscreen errors
     }
+    _focusNode.requestFocus();
+    _bumpControls();
   }
 
-  /// Toggles the in-app window fullscreen (player fills the app window).
-  void _toggleWindowFullscreen() {
-    if (_windowFullscreen) {
-      _fsController.hide();
-      setState(() => _windowFullscreen = false);
-    } else {
-      _fsController.show();
-      setState(() => _windowFullscreen = true);
+  Future<void> _togglePlay() async {
+    await _player.playOrPause();
+    _bumpControls();
+  }
+
+  Future<void> _seekTo(double seconds) async {
+    final max = _duration.inMilliseconds > 0
+        ? _duration.inMilliseconds / 1000.0
+        : 0.0;
+    var target = seconds < 0 ? 0.0 : seconds;
+    if (max > 0 && target > max) target = max;
+    if (!_resumeResolved && _resumePromptPos != null) {
+      await _resolveResumePrompt(seekToSaved: false);
+    }
+    _programmaticSeek = true;
+    await _player.seek(Duration(milliseconds: (target * 1000).round()));
+    _programmaticSeek = false;
+    _lastPositionSec = target.round();
+    if (mounted) {
+      setState(
+        () => _position = Duration(milliseconds: (target * 1000).round()),
+      );
     }
   }
 
-  /// Video + our overlays (resume prompt, error/loading).
+  Future<void> _skipBy(int seconds) =>
+      _seekTo(_position.inMilliseconds / 1000.0 + seconds);
+
+  Future<void> _setVolume(double value) async {
+    final v = value.clamp(0.0, 100.0).toDouble();
+    if (v > 0) _lastVolume = v;
+    await _player.setVolume(v);
+    if (mounted) setState(() => _volume = v);
+  }
+
+  Future<void> _toggleMute() => _volume > 0
+      ? _setVolume(0)
+      : _setVolume(_lastVolume > 0 ? _lastVolume : 100);
+
+  Future<void> _setRate(double rate) async {
+    PlayerPrefs.rate = rate;
+    if (mounted) setState(() => _rate = rate);
+    await _player.setRate(rate);
+    unawaited(PlayerPrefs.save());
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      final delta = event.scrollDelta.dy > 0 ? -5.0 : 5.0;
+      unawaited(_setVolume(_volume + delta));
+      _bumpControls();
+    }
+  }
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
+      unawaited(_togglePlay());
+    } else if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.keyJ) {
+      unawaited(_skipBy(shift ? -30 : -10));
+    } else if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.keyL) {
+      unawaited(_skipBy(shift ? 30 : 10));
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      unawaited(_setVolume(_volume + 5));
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      unawaited(_setVolume(_volume - 5));
+    } else if (key == LogicalKeyboardKey.keyM) {
+      unawaited(_toggleMute());
+    } else if (key == LogicalKeyboardKey.keyF) {
+      unawaited(_toggleFullscreen());
+    } else if (key == LogicalKeyboardKey.escape && _fullscreen) {
+      unawaited(_toggleFullscreen());
+    } else {
+      return KeyEventResult.ignored;
+    }
+    _bumpControls();
+    return KeyEventResult.handled;
+  }
+
+  double get _sliderMax =>
+      _duration.inMilliseconds > 0 ? _duration.inMilliseconds / 1000.0 : 1.0;
+
+  double get _sliderValue {
+    final v = _seekDragging ? _seekValue : _position.inMilliseconds / 1000.0;
+    return v.clamp(0.0, _sliderMax).toDouble();
+  }
+
+  Widget _controlButton(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap, {
+    double size = 22,
+    Color color = Colors.white,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      icon: Icon(icon, size: size, color: color),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  SliderThemeData _sliderTheme() => const SliderThemeData(
+    trackHeight: 3,
+    thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
+    overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
+    activeTrackColor: VelaColors.accent,
+    inactiveTrackColor: Colors.white24,
+    thumbColor: Colors.white,
+    overlayColor: Colors.white24,
+  );
+
+  String _rateLabel(double r) =>
+      '${r == r.roundToDouble() ? r.toStringAsFixed(1) : r}x';
+
+  Widget _rateMenu() {
+    const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    return PopupMenuButton<double>(
+      tooltip: '倍速',
+      onSelected: (r) => unawaited(_setRate(r)),
+      itemBuilder: (_) => [
+        for (final r in rates)
+          PopupMenuItem(
+            value: r,
+            child: Text(
+              r == _rate ? '● ${_rateLabel(r)}' : _rateLabel(r),
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Text(
+          _rateLabel(_rate),
+          style: const TextStyle(
+            fontSize: 12,
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _controlsOverlay() {
+    final volIcon = _volume <= 0
+        ? Icons.volume_off
+        : _volume < 50
+        ? Icons.volume_down
+        : Icons.volume_up;
+    final audioMenu = _audioMenu();
+    const timeStyle = TextStyle(
+      fontSize: 11,
+      color: Colors.white70,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.78),
+                  ],
+                  stops: const [0.5, 1.0],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(formatDuration(_position.inSeconds), style: timeStyle),
+                    Expanded(
+                      child: SliderTheme(
+                        data: _sliderTheme(),
+                        child: Slider(
+                          min: 0.0,
+                          max: _sliderMax,
+                          value: _sliderValue,
+                          onChangeStart: (v) {
+                            _controlsTimer?.cancel();
+                            setState(() {
+                              _seekDragging = true;
+                              _seekValue = v;
+                            });
+                          },
+                          onChanged: (v) => setState(() => _seekValue = v),
+                          onChangeEnd: (v) {
+                            setState(() => _seekDragging = false);
+                            unawaited(_seekTo(v));
+                            _bumpControls();
+                          },
+                        ),
+                      ),
+                    ),
+                    Text(formatDuration(_duration.inSeconds), style: timeStyle),
+                  ],
+                ),
+                Row(
+                  children: [
+                    _controlButton(
+                      _playing ? Icons.pause : Icons.play_arrow,
+                      _playing ? '暂停（空格）' : '播放（空格）',
+                      () => unawaited(_togglePlay()),
+                      size: 26,
+                    ),
+                    _controlButton(
+                      Icons.replay_10,
+                      '后退 10 秒（←）',
+                      () => unawaited(_skipBy(-10)),
+                    ),
+                    _controlButton(
+                      Icons.forward_10,
+                      '前进 10 秒（→）',
+                      () => unawaited(_skipBy(10)),
+                    ),
+                    _controlButton(
+                      volIcon,
+                      _volume > 0 ? '静音（M）' : '取消静音（M）',
+                      () => unawaited(_toggleMute()),
+                    ),
+                    SizedBox(
+                      width: 88,
+                      child: SliderTheme(
+                        data: _sliderTheme(),
+                        child: Slider(
+                          min: 0.0,
+                          max: 100.0,
+                          value: _volume.clamp(0.0, 100.0).toDouble(),
+                          onChangeStart: (_) => _controlsTimer?.cancel(),
+                          onChanged: (v) => unawaited(_setVolume(v)),
+                          onChangeEnd: (_) => _bumpControls(),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    _rateMenu(),
+                    _subtitleMenu(),
+                    if (audioMenu != null) audioMenu,
+                    _controlButton(
+                      _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                      _fullscreen ? '退出全屏（Esc）' : '全屏（F）',
+                      () => unawaited(_toggleFullscreen()),
+                      size: 24,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Video + our overlays (gesture layer, disc switch, resume prompt,
+  /// buffering, error/loading and the desktop control bar).
   int get _discIndex => widget.files.indexWhere((f) => f.id == widget.fileId);
 
   Widget _discButton({
@@ -657,144 +990,190 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
-  Widget _videoStack({Key? videoKey}) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Video(
-          key: videoKey,
-          controller: _controller,
-          fit: BoxFit.contain,
-          fill: Colors.black,
-        ),
-        if (widget.files.length > 1 && widget.onSwitchFile != null)
+  Widget _videoStack() {
+    return MouseRegion(
+      onHover: (_) => _bumpControls(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Video(
+            controller: _controller,
+            fit: BoxFit.contain,
+            fill: Colors.black,
+            // 控制条是自建的（见 _controlsOverlay）；media_kit 默认控制条会在
+            // 全屏路由里叠出第二组按钮。
+            controls: null,
+          ),
+          // 点击视频 = 播放/暂停，双击 = 全屏，滚轮 = 音量。
           Positioned.fill(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: _discButton(
-                    icon: Icons.skip_previous,
-                    label: '上一碟',
-                    enabled: _discIndex > 0,
-                    onTap: () {
-                      final next = widget.files[_discIndex - 1];
-                      widget.onSwitchFile?.call(next);
-                    },
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _discButton(
-                    icon: Icons.skip_next,
-                    label: '下一碟',
-                    enabled:
-                        _discIndex >= 0 && _discIndex < widget.files.length - 1,
-                    onTap: () {
-                      final next = widget.files[_discIndex + 1];
-                      widget.onSwitchFile?.call(next);
-                    },
-                  ),
-                ),
-              ],
+            child: Listener(
+              onPointerSignal: _onPointerSignal,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  _focusNode.requestFocus();
+                  unawaited(_togglePlay());
+                },
+                onDoubleTap: () {
+                  _focusNode.requestFocus();
+                  unawaited(_toggleFullscreen());
+                },
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
-        if (_resumePromptPos != null)
-          Positioned(
-            left: 12,
-            bottom: 64,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white12),
-              ),
+          if (widget.files.length > 1 && widget.onSwitchFile != null)
+            Positioned.fill(
               child: Row(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Icon(Icons.history, size: 16, color: Colors.white70),
-                  const SizedBox(width: 6),
-                  Text(
-                    '上次看到 ${formatDuration(_resumePromptPos!)}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => _resolveResumePrompt(seekToSaved: true),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      minimumSize: const Size(0, 30),
-                      visualDensity: VisualDensity.compact,
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: _discButton(
+                      icon: Icons.skip_previous,
+                      label: '上一碟',
+                      enabled: _discIndex > 0,
+                      onTap: () {
+                        final next = widget.files[_discIndex - 1];
+                        widget.onSwitchFile?.call(next);
+                      },
                     ),
-                    child: const Text('继续播放', style: TextStyle(fontSize: 12)),
                   ),
-                  const SizedBox(width: 6),
-                  OutlinedButton(
-                    onPressed: () => _resolveResumePrompt(seekToSaved: false),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: const BorderSide(color: Colors.white24),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      minimumSize: const Size(0, 30),
-                      visualDensity: VisualDensity.compact,
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _discButton(
+                      icon: Icons.skip_next,
+                      label: '下一碟',
+                      enabled:
+                          _discIndex >= 0 &&
+                          _discIndex < widget.files.length - 1,
+                      onTap: () {
+                        final next = widget.files[_discIndex + 1];
+                        widget.onSwitchFile?.call(next);
+                      },
                     ),
-                    child: const Text('从头播放', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
             ),
-          ),
-        if (_error != null)
-          Container(
-            color: Colors.black.withValues(alpha: 0.85),
-            alignment: Alignment.center,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.error_outline,
-                  size: 40,
-                  color: VelaColors.muted,
+          if (_resumePromptPos != null)
+            Positioned(
+              left: 12,
+              bottom: 96,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 40),
-                  child: Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: VelaColors.fg, fontSize: 13),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.history, size: 16, color: Colors.white70),
+                    const SizedBox(width: 6),
+                    Text(
+                      '上次看到 ${formatDuration(_resumePromptPos!)}',
+                      style: const TextStyle(fontSize: 12, color: Colors.white),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => _resolveResumePrompt(seekToSaved: true),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(0, 30),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('继续播放', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton(
+                      onPressed: () => _resolveResumePrompt(seekToSaved: false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white70,
+                        side: const BorderSide(color: Colors.white24),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(0, 30),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('从头播放', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_buffering && _opened && _error == null)
+            const Center(
+              child: SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: Colors.white70,
+                ),
+              ),
+            ),
+          if (_error != null)
+            Container(
+              color: Colors.black.withValues(alpha: 0.85),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    size: 40,
+                    color: VelaColors.muted,
                   ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(onPressed: _loadPlan, child: const Text('重试')),
-              ],
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 40),
+                    child: Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: VelaColors.fg,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: _loadPlan, child: const Text('重试')),
+                ],
+              ),
+            )
+          else if (!_opened)
+            Container(
+              color: Colors.black.withValues(alpha: 0.6),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 14),
+                  Text(
+                    _status,
+                    style: const TextStyle(
+                      color: VelaColors.muted,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          )
-        else if (!_opened)
-          Container(
-            color: Colors.black.withValues(alpha: 0.6),
-            alignment: Alignment.center,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 14),
-                Text(
-                  _status,
-                  style: const TextStyle(color: VelaColors.muted, fontSize: 13),
-                ),
-              ],
-            ),
-          ),
-      ],
+          if (_opened && _error == null && (_showControls || _seekDragging))
+            Positioned.fill(child: _controlsOverlay()),
+        ],
+      ),
     );
   }
 
@@ -822,7 +1201,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   Widget _buildPanel(BuildContext context) {
-    final audioMenu = _audioMenu();
     return Container(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -834,7 +1212,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            height: 42,
+            height: 34,
             color: VelaColors.surface,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
@@ -850,115 +1228,39 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     ),
                   ),
                 ),
-                if (_is115) ...[
+                if (_is115)
                   Tooltip(
                     message: '115 实时读取速度',
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: Text(
-                        '115 ${_speedLabel}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: VelaColors.muted,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
+                    child: Text(
+                      '115 $_speedLabel',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: VelaColors.muted,
+                        fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
-                ],
-                _subtitleMenu(),
-                if (audioMenu != null) audioMenu,
-                Tooltip(
-                  message: '窗口全屏（铺满程序窗口，不切显示器全屏）',
-                  child: TextButton.icon(
-                    onPressed: _toggleWindowFullscreen,
-                    style: TextButton.styleFrom(
-                      foregroundColor: VelaColors.fg,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    icon: const Icon(Icons.open_in_full, size: 17),
-                    label: const Text('窗口全屏', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _toggleFullscreen,
-                  style: TextButton.styleFrom(
-                    foregroundColor: VelaColors.fg,
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  icon: const Icon(Icons.fullscreen, size: 19),
-                  label: const Text('全屏', style: TextStyle(fontSize: 12)),
-                ),
               ],
             ),
           ),
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: _videoStack(videoKey: _videoKey),
-          ),
+          AspectRatio(aspectRatio: 16 / 9, child: _videoStack()),
         ],
       ),
     );
   }
 
-  /// 程序框内全屏: the player covers the whole app window (top bar + sidebar
-  /// included) without touching the OS window state. Esc or the corner button
-  /// exits. Mirrors the web player's 网页全屏 mode.
-  Widget _buildWindowFullscreen(BuildContext context) {
+  /// OS 全屏：媒体画面铺满整窗（OverlayPortal 盖住应用全部 UI），同时
+  /// windowManager.setFullScreen 让窗口真正全屏；Esc/双击/按钮退出。
+  Widget _buildFullscreen(BuildContext context) {
     return Positioned.fill(
       child: Material(
         color: Colors.black,
+        // 全屏层挂在根 Overlay 上，不在 build() 那个 Focus 的子树里；
+        // 这里再挂一个 Focus 让快捷键在点过全屏控制条按钮后仍然生效。
         child: Focus(
           autofocus: true,
-          onKeyEvent: (node, event) {
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.escape) {
-              _toggleWindowFullscreen();
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _videoStack(),
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Material(
-                  color: Colors.black.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: _toggleWindowFullscreen,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.close_fullscreen,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            '退出窗口全屏 (Esc)',
-                            style: TextStyle(fontSize: 12, color: Colors.white),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          onKeyEvent: _onKeyEvent,
+          child: _videoStack(),
         ),
       ),
     );
@@ -966,11 +1268,15 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return OverlayPortal(
-      controller: _fsController,
-      overlayLocation: OverlayChildLocation.rootOverlay,
-      overlayChildBuilder: _buildWindowFullscreen,
-      child: _buildPanel(context),
+    return Focus(
+      focusNode: _focusNode,
+      onKeyEvent: _onKeyEvent,
+      child: OverlayPortal(
+        controller: _fsController,
+        overlayLocation: OverlayChildLocation.rootOverlay,
+        overlayChildBuilder: _buildFullscreen,
+        child: _buildPanel(context),
+      ),
     );
   }
 }

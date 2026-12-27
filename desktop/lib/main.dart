@@ -3,6 +3,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'config.dart';
+import 'desktop_state.dart';
 import 'pages/setup_page.dart';
 import 'shell.dart';
 import 'standalone.dart';
@@ -13,6 +14,23 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
 
   await windowManager.ensureInitialized();
+  // Remember the last window size/position/maximized state like a normal
+  // desktop app (Windows users expect the window to reopen where they left it).
+  final savedState = await DesktopStateStore.read();
+  Rect? savedBounds;
+  bool savedMaximized = false;
+  final rawBounds = savedState['window_bounds'];
+  if (rawBounds is Map) {
+    final x = (rawBounds['x'] as num?)?.toDouble();
+    final y = (rawBounds['y'] as num?)?.toDouble();
+    final w = (rawBounds['w'] as num?)?.toDouble();
+    final h = (rawBounds['h'] as num?)?.toDouble();
+    if (x != null && y != null && w != null && h != null) {
+      savedBounds = Rect.fromLTWH(x, y, w < 640 ? 640 : w, h < 480 ? 480 : h);
+    }
+  }
+  savedMaximized = savedState['window_maximized'] == true;
+
   // Windows draws the frame borderless in windows/runner/win32_window.cpp
   // (WM_NCCALCSIZE); Dart only needs to show the window here.
   const options = WindowOptions(
@@ -25,7 +43,22 @@ Future<void> main() async {
     windowButtonVisibility: true,
   );
   windowManager.waitUntilReadyToShow(options, () async {
+    final bounds = savedBounds;
+    if (bounds != null) {
+      try {
+        await windowManager.setBounds(bounds);
+      } catch (_) {
+        // fall back to the centered default size
+      }
+    }
     await windowManager.show();
+    if (savedMaximized) {
+      try {
+        await windowManager.maximize();
+      } catch (_) {
+        // ignore
+      }
+    }
     await windowManager.focus();
   });
 

@@ -49,7 +49,10 @@ func (q WorkListQuery) Where() (string, []any) {
 	var args []any
 	if len(q.LibraryIDs) > 0 {
 		marks := strings.TrimSuffix(strings.Repeat("?,", len(q.LibraryIDs)), ",")
-		where = append(where, "(EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.library_id IN ("+marks+")) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 AND mf.library_id IN ("+marks+") WHERE ew.series_id = w.id)))")
+		// IN (subquery) is materialised once by SQLite. A correlated EXISTS
+		// re-ran the media_file probe for every work row, which cost ~0.6s per
+		// request on the 5k-work J library and made library switching slow.
+		where = append(where, "(w.id IN (SELECT mf.work_id FROM media_file mf WHERE mf.valid = 1 AND mf.library_id IN ("+marks+")) OR (w.kind = 'series' AND w.id IN (SELECT ew.series_id FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 AND mf.library_id IN ("+marks+") WHERE ew.series_id IS NOT NULL)))")
 		for _, id := range q.LibraryIDs {
 			args = append(args, id)
 		}
@@ -69,20 +72,20 @@ func (q WorkListQuery) Where() (string, []any) {
 		args = append(args, "%"+q.Search+"%", "%"+q.Search+"%")
 	}
 	if q.PersonID > 0 {
-		where = append(where, "EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.person_id = ?)")
+		where = append(where, "w.id IN (SELECT wp.work_id FROM work_person wp WHERE wp.person_id = ?)")
 		args = append(args, q.PersonID)
 	}
 	if q.Category != "" {
 		// mixed 影视 library: restrict to works whose files live under the
 		// top-level category folder (same rule as /libraries/{id}/categories).
 		like := strings.ReplaceAll(strings.ReplaceAll(q.Category, "%", ""), "_", "") + "/%"
-		where = append(where, "((EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.relative_path LIKE ?)) OR (w.kind = 'series' AND EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id = w.id AND mf.relative_path LIKE ?)))")
+		where = append(where, "(w.id IN (SELECT mf.work_id FROM media_file mf WHERE mf.valid = 1 AND mf.relative_path LIKE ?) OR (w.kind = 'series' AND w.id IN (SELECT ew.series_id FROM work ew JOIN media_file mf ON mf.work_id = ew.id AND mf.valid = 1 WHERE ew.series_id IS NOT NULL AND mf.relative_path LIKE ?)))")
 		args = append(args, like, like)
 	}
 	if len(q.TagIDs) > 0 {
 		// 多选标签：命中任一标签即匹配（OR，对齐 SakuraMedia media_tag_ids 默认语义）。
 		marks := strings.TrimSuffix(strings.Repeat("?,", len(q.TagIDs)), ",")
-		where = append(where, "EXISTS (SELECT 1 FROM work_tag wt WHERE wt.work_id = w.id AND wt.tag_id IN ("+marks+"))")
+		where = append(where, "w.id IN (SELECT wt.work_id FROM work_tag wt WHERE wt.tag_id IN ("+marks+"))")
 		for _, id := range q.TagIDs {
 			args = append(args, id)
 		}

@@ -96,10 +96,10 @@ class _SettingsTabState extends State<_SettingsTab> {
   }
 }
 
-/// Standalone mode only: pull the whole dataset (115 libraries + scanned files,
-/// works / persons / tags / images, watch progress) from the primary Vela
-/// backend. The local server downloads the archive, then restarts to apply it
-/// (current DB is backed up first; this machine's 115 cookie is kept).
+/// Standalone mode only: two-way sync with the primary Vela backend.
+/// Push this machine's user state (progress / favorite / watched / rating /
+/// climax) back to the primary, then pull its merged snapshot (115 libraries,
+/// works, persons, tags, images) and restart the local server to apply it.
 class _SyncPullCard extends StatefulWidget {
   const _SyncPullCard({required this.api, required this.onRestartLocalServer});
   final ApiClient api;
@@ -112,7 +112,15 @@ class _SyncPullCard extends StatefulWidget {
 class _SyncPullCardState extends State<_SyncPullCard> {
   final _ctrl = TextEditingController();
   bool _busy = false;
+  bool _loading = true;
   String _msg = '';
+  Map<String, dynamic> _status = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStatus();
+  }
 
   @override
   void dispose() {
@@ -120,7 +128,30 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     super.dispose();
   }
 
-  Future<void> _pull() async {
+  Future<void> _loadStatus() async {
+    try {
+      final st = await widget.api.syncStatus();
+      if (!mounted) return;
+      setState(() {
+        _status = st;
+        if (_ctrl.text.isEmpty) _ctrl.text = asStr(st['base_url']);
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _statusLine() {
+    final last = asStr(_status['last_sync_at']);
+    final result = asStr(_status['last_result']);
+    if (last.isEmpty) return '尚未同步';
+    final err = asStr(_status['last_error']);
+    final tail = result == 'ok' ? '成功' : (err.isNotEmpty ? '失败：$err' : result);
+    return '上次同步：$last · $tail';
+  }
+
+  Future<void> _sync() async {
     final base = _ctrl.text.trim();
     if (base.isEmpty) {
       setState(() => _msg = '请填写后端地址，例如 http://192.168.1.100:7788');
@@ -128,32 +159,35 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     }
     final ok = await confirmAction(
       context,
-      title: '从后端拉取数据',
+      title: '与主后端同步',
       message:
-          '将用后端的整包数据覆盖本机：115 媒体库与扫描结果、作品与演员标签、海报图片、观看进度。'
+          '双向同步：先把本机独立期间新增/修改的观看进度、收藏/评分/标记补回主后端合并，'
+          '再拉取主后端最新数据（115 媒体库与扫描结果、作品/演员/标签、图片、观看进度）。'
           '本机 115 登录态保留，现有数据库会先自动备份。继续？',
-      confirmLabel: '拉取',
-      destructive: true,
+      confirmLabel: '开始同步',
+      destructive: false,
     );
     if (!ok || !mounted) return;
     setState(() {
       _busy = true;
-      _msg = '正在从后端下载整包数据（约 3GB，视网速可能要几分钟）…';
+      _msg = '正在同步：推送本机用户数据 → 下载后端最新整包（约 3GB，视网速可能要几分钟）…';
     });
     try {
-      final r = asMap(await widget.api.syncPull(base));
+      await widget.api.syncConfig(base);
+      final r = await widget.api.syncRun();
       final mb = (asInt(r['bytes']) / (1024 * 1024)).toStringAsFixed(0);
       if (!mounted) return;
       setState(() {
-        _msg = '已下载 $mb MB，正在重启本地服务应用数据…';
+        _msg = '已同步 $mb MB，正在重启本地服务应用数据…';
       });
       await widget.onRestartLocalServer();
     } catch (e) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _msg = '拉取失败：${friendlyError(e)}';
+          _msg = '同步失败：${friendlyError(e)}';
         });
+        _loadStatus();
       }
     }
   }
@@ -171,14 +205,19 @@ class _SyncPullCardState extends State<_SyncPullCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '从后端拉取数据（独立模式）',
+            '与主后端同步（独立模式）',
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           const Text(
-            '一次性把主后端（Mac）的数据整包拉过来：115 库定义与扫描结果、作品/演员/标签、图片、观看进度。'
-            '本机 115 登录态与本地库不动；现有数据库先备份。',
+            '双向同步：先把本机独立期间新增/修改的观看进度、收藏/评分/标记补回主后端合并，再拉取主后端最新数据。'
+            '填好后保存地址，之后每次启动独立模式且能连上主后端时会自动同步；本机 115 登录态与本地库不动，现有数据库先备份。',
             style: TextStyle(fontSize: 12, color: VelaColors.muted),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _loading ? '读取同步状态…' : _statusLine(),
+            style: const TextStyle(fontSize: 12, color: VelaColors.dim),
           ),
           const SizedBox(height: 8),
           Row(
@@ -195,9 +234,9 @@ class _SyncPullCardState extends State<_SyncPullCard> {
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: _busy ? null : _pull,
-                icon: const Icon(Icons.cloud_download_outlined, size: 15),
-                label: Text(_busy ? '拉取中…' : '从后端拉取数据'),
+                onPressed: _busy ? null : _sync,
+                icon: const Icon(Icons.sync, size: 15),
+                label: Text(_busy ? '同步中…' : '立即同步'),
               ),
             ],
           ),

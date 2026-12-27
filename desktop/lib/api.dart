@@ -497,13 +497,20 @@ class ApiClient {
     return Tag.fromJson(asMap(j));
   }
 
-  Future<List<Tag>> tags({int limit = 500, int? libraryId}) async {
+  Future<List<Tag>> tags({
+    int limit = 500,
+    Set<int> libraryIds = const {},
+    bool noLibraries = false,
+  }) async {
     final j = await _request(
       'GET',
       '/api/tags',
       query: {
         'limit': '$limit',
-        if (libraryId != null && libraryId > 0) 'library': '$libraryId',
+        if (noLibraries)
+          'library': '0'
+        else if (libraryIds.isNotEmpty)
+          'library': libraryIds.join(','),
       },
     );
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
@@ -880,14 +887,21 @@ class ApiClient {
     await _request('PUT', '/api/settings', body: {'key': key, 'value': value});
   }
 
-  /// Asks the local server to download a full data snapshot from another
-  /// Vela backend (standalone mode). The server waits until the whole archive
-  /// (≈3 GB on the LAN) is on disk, so allow up to an hour.
-  Future<Map<String, dynamic>> syncPull(String baseUrl) async {
+  Future<Map<String, dynamic>> syncStatus() async {
+    final j = await _request('GET', '/api/sync/status');
+    return asMap(j);
+  }
+
+  Future<void> syncConfig(String baseUrl) async {
+    await _request('PUT', '/api/sync/config', body: {'base_url': baseUrl});
+  }
+
+  /// 双向同步：先把本机用户数据（观看进度/收藏/评分等）推回主后端合并，
+  /// 再下载后端最新整包快照（≈3GB，局域网约数分钟）；返回后需重启本地服务应用。
+  Future<Map<String, dynamic>> syncRun() async {
     final j = await _request(
       'POST',
-      '/api/sync/pull',
-      body: {'base_url': baseUrl},
+      '/api/sync/run',
       timeout: const Duration(minutes: 60),
     );
     return asMap(j);

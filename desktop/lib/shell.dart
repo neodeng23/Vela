@@ -1,12 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'config.dart';
 import 'desktop_state.dart';
+import 'route_observer.dart';
 import 'library_scope.dart';
+import 'models.dart';
 import 'pages/admin_page.dart';
 import 'pages/folders_page.dart';
 import 'pages/home_page.dart';
@@ -65,7 +68,13 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   bool _starting = true;
   bool _sidebarCollapsed = false;
   int _tab = 0;
+  final _tabNotifier = ValueNotifier<int>(0);
+  GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  late final _stackObserver = _StackObserver(_scheduleCanPop);
+  bool _canPop = false;
   Timer? _boundsSaveTimer;
+  Timer? _autoSyncTimer;
+  bool _autoSyncRunning = false;
 
   @override
   void initState() {
@@ -80,6 +89,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   @override
   void dispose() {
     _boundsSaveTimer?.cancel();
+    _autoSyncTimer?.cancel();
+    _tabNotifier.dispose();
     windowManager.removeListener(this);
     windowManager.removeListener(_closeGuard);
     unawaited(windowManager.setPreventClose(false));
@@ -177,7 +188,9 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         _api = api;
         _scope = scope;
         _starting = false;
+        _canPop = false;
       });
+      if (widget.config.isStandalone) _scheduleAutoSync();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -206,7 +219,64 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     _api?.close();
     _api = null;
     _scope = null;
+    _navKey = GlobalKey<NavigatorState>();
+    setState(() => _canPop = false);
     await _start();
+  }
+
+  void _scheduleAutoSync() {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(_tryAutoSync()),
+    );
+    unawaited(_tryAutoSync());
+  }
+
+  bool _syncedRecently(String lastSyncAt) {
+    final t = DateTime.tryParse(lastSyncAt);
+    if (t == null) return false;
+    return DateTime.now().toUtc().difference(t.toUtc()).inMinutes.abs() < 10;
+  }
+
+  /// Standalone 启动后：已配置主后端地址、能 ping 通且短时间内没同步过
+  /// 就自动双向同步一次（完成后重启本地服务应用新数据）；不通则每分钟重试。
+  Future<void> _tryAutoSync() async {
+    final api = _api;
+    if (api == null || _autoSyncRunning || !mounted) return;
+    _autoSyncRunning = true;
+    ApiClient? probe;
+    try {
+      final st = await api.syncStatus();
+      final base = asStr(st['base_url']);
+      if (base.isEmpty || st['running'] == true) return;
+      if (_syncedRecently(asStr(st['last_sync_at']))) return;
+      probe = ApiClient(base);
+      if (!await probe.ping()) return;
+      final r = await api.syncRun();
+      if (!mounted) return;
+      if (r['restart_required'] == true) await _restartLocalServer();
+    } catch (_) {
+      // 连不上/同步失败：保持静默，下一分钟再试；设置页可手动同步看错误。
+    } finally {
+      probe?.close();
+      _autoSyncRunning = false;
+    }
+  }
+
+  void _scheduleCanPop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final can = _navKey.currentState?.canPop() ?? false;
+      if (can != _canPop) setState(() => _canPop = can);
+    });
+  }
+
+  void _selectTab(int i) {
+    setState(() => _tab = i);
+    _tabNotifier.value = i;
+    _navKey.currentState?.popUntil((r) => r.isFirst);
+    _scheduleCanPop();
   }
 
   @override
@@ -282,89 +352,157 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     }
     final api = _api!;
     final scope = _scope!;
-    final pages = IndexedStack(
-      index: _tab,
-      children: [
-        HomePage(api: api, scope: scope),
-        FoldersPage(api: api, scope: scope, embedded: true),
-        SearchPage(api: api, scope: scope),
-        AdminPage(
-          api: api,
-          active: _tab == 3,
-          onRestartLocalServer: widget.config.isStandalone
-              ? _restartLocalServer
-              : null,
-        ),
-        SettingsPage(
-          api: api,
-          config: widget.config,
-          onResetConfig: widget.onResetConfig,
-        ),
-      ],
+    final tabs = _ShellTabs(
+      api: api,
+      scope: scope,
+      tab: _tabNotifier,
+      config: widget.config,
+      onResetConfig: widget.onResetConfig,
+      onRestartLocalServer: widget.config.isStandalone
+          ? _restartLocalServer
+          : null,
     );
-    return Scaffold(
-      body: Column(
-        children: [
-          _TopBar(
-            tab: _tab,
-            onTab: (i) => setState(() => _tab = i),
-            subtitle: widget.config.isStandalone ? '独立模式' : null,
-          ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth >= 900) {
-                  return Row(
-                    children: [
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 200),
-                        alignment: Alignment.topLeft,
-                        child: _SideLibraryRail(
-                          scope: scope,
-                          expanded: !_sidebarCollapsed,
-                          onToggleExpand: () {
-                            setState(
-                              () => _sidebarCollapsed = !_sidebarCollapsed,
-                            );
-                            unawaited(
-                              DesktopStateStore.patch({
-                                'sidebar_collapsed': _sidebarCollapsed,
-                              }),
-                            );
-                          },
+    final content = Navigator(
+      key: _navKey,
+      observers: [velaRouteObserver, _stackObserver],
+      onGenerateRoute: (settings) =>
+          MaterialPageRoute<void>(settings: settings, builder: (_) => tabs),
+    );
+    return LibraryScopeScope(
+      scope: scope,
+      child: Scaffold(
+        body: Column(
+          children: [
+            _TopBar(
+              tab: _tab,
+              canPop: _canPop,
+              onBack: () => _navKey.currentState?.maybePop(),
+              onTab: _selectTab,
+              subtitle: widget.config.isStandalone ? '独立模式' : null,
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 900) {
+                    return Row(
+                      children: [
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 200),
+                          alignment: Alignment.topLeft,
+                          child: _SideLibraryRail(
+                            scope: scope,
+                            expanded: !_sidebarCollapsed,
+                            onToggleExpand: () {
+                              setState(
+                                () => _sidebarCollapsed = !_sidebarCollapsed,
+                              );
+                              unawaited(
+                                DesktopStateStore.patch({
+                                  'sidebar_collapsed': _sidebarCollapsed,
+                                }),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      const VerticalDivider(
-                        width: 1,
-                        thickness: 1,
-                        color: VelaColors.line,
-                      ),
-                      Expanded(child: pages),
+                        const VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: VelaColors.line,
+                        ),
+                        Expanded(child: content),
+                      ],
+                    );
+                  }
+                  return Column(
+                    children: [
+                      _LibraryRail(scope: scope),
+                      const Divider(height: 1, color: VelaColors.line),
+                      Expanded(child: content),
                     ],
                   );
-                }
-                return Column(
-                  children: [
-                    _LibraryRail(scope: scope),
-                    const Divider(height: 1, color: VelaColors.line),
-                    Expanded(child: pages),
-                  ],
-                );
-              },
+                },
+              ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Root of the nested navigator: the five top-level tabs (their state is kept
+/// by the IndexedStack while detail pages are pushed above this route).
+class _ShellTabs extends StatelessWidget {
+  const _ShellTabs({
+    required this.api,
+    required this.scope,
+    required this.tab,
+    required this.config,
+    required this.onResetConfig,
+    required this.onRestartLocalServer,
+  });
+
+  final ApiClient api;
+  final LibraryScope scope;
+  final ValueListenable<int> tab;
+  final AppConfig config;
+  final Future<void> Function() onResetConfig;
+  final Future<void> Function()? onRestartLocalServer;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: tab,
+      builder: (context, index, _) => IndexedStack(
+        index: index,
+        children: [
+          HomePage(api: api, scope: scope),
+          FoldersPage(api: api, scope: scope),
+          SearchPage(api: api, scope: scope),
+          AdminPage(
+            api: api,
+            active: index == 3,
+            onRestartLocalServer: onRestartLocalServer,
           ),
+          SettingsPage(api: api, config: config, onResetConfig: onResetConfig),
         ],
       ),
     );
   }
 }
 
+class _StackObserver extends NavigatorObserver {
+  _StackObserver(this.onChanged);
+  final VoidCallback onChanged;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      onChanged();
+}
+
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.tab, required this.onTab, this.subtitle});
+  const _TopBar({
+    required this.tab,
+    required this.onTab,
+    this.subtitle,
+    this.canPop = false,
+    this.onBack,
+  });
 
   final int tab;
   final ValueChanged<int>? onTab;
   final String? subtitle;
+  final bool canPop;
+  final VoidCallback? onBack;
 
   static const _tabs = [
     (Icons.home_outlined, '首页'),
@@ -377,7 +515,7 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 48,
+      height: velaTopBarHeight,
       decoration: const BoxDecoration(
         color: VelaColors.bg,
         border: Border(bottom: BorderSide(color: VelaColors.line)),
@@ -398,7 +536,9 @@ class _TopBar extends StatelessWidget {
                       color: VelaColors.fg,
                     ),
                   ),
-                  const SizedBox(width: 24),
+                  SizedBox(width: canPop ? 6 : 24),
+                  if (canPop) VelaBackButton(onPressed: onBack),
+                  SizedBox(width: canPop ? 4 : 0),
                   if (onTab != null)
                     for (var i = 0; i < _tabs.length; i++)
                       Padding(

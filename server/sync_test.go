@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -230,5 +231,100 @@ func TestImportSyncArchiveSwapsDataKeepsCookie(t *testing.T) {
 	backups, err := filepath.Glob(filepath.Join(dataDir, "backups", "db-pre-sync-*", "vela.db"))
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("pre-sync backup missing: %v %v", backups, err)
+	}
+}
+
+func TestSyncMergeUserStateByNaturalKey(t *testing.T) {
+	s, db := newTestServer(t)
+	if _, err := db.Exec(`INSERT INTO work (id, kind, jav_number, title, year, created_at, updated_at) VALUES (10, 'jav', 'ABC-001', 'work a', 2020, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"progress":[{"work":{"jav_number":"ABC-001","kind":"jav","title":"ignored"},"position_sec":123,"duration_sec":3600,"finished":false,"updated_at":"2026-12-27T10:00:00Z"}],"work_state":[{"work":{"jav_number":"ABC-001","kind":"jav","title":"ignored"},"is_favorite":true,"is_watched":true,"user_rating":4,"climax_count":2,"updated_at":"2026-12-27T10:00:00Z"}]}`
+	rec := doRequest(s.routes(), http.MethodPost, "/api/sync/merge", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("merge = %d %s", rec.Code, rec.Body.String())
+	}
+	out := decodeMap(t, rec)
+	if int(out["progress_updated"].(float64)) != 1 || int(out["work_state_updated"].(float64)) != 1 {
+		t.Fatalf("merge counts: %s", rec.Body.String())
+	}
+	var pos int64
+	if err := db.QueryRow(`SELECT position_sec FROM play_progress WHERE work_id = 10`).Scan(&pos); err != nil || pos != 123 {
+		t.Fatalf("progress = %d, %v", pos, err)
+	}
+	var fav, watched, rating, climax int64
+	if err := db.QueryRow(`SELECT is_favorite, is_watched, COALESCE(user_rating,0), COALESCE(climax_count,0) FROM work WHERE id = 10`).Scan(&fav, &watched, &rating, &climax); err != nil {
+		t.Fatal(err)
+	}
+	if fav != 1 || watched != 1 || rating != 4 || climax != 2 {
+		t.Fatalf("work state = %d/%d/%d/%d", fav, watched, rating, climax)
+	}
+	// Older timestamps must be ignored.
+	older := `{"progress":[{"work":{"jav_number":"ABC-001","kind":"jav"},"position_sec":1,"duration_sec":10,"updated_at":"2026-12-26T10:00:00Z"}],"work_state":[{"work":{"jav_number":"ABC-001","kind":"jav"},"is_favorite":false,"updated_at":"2026-12-26T10:00:00Z"}]}`
+	rec = doRequest(s.routes(), http.MethodPost, "/api/sync/merge", older)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("older merge = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := db.QueryRow(`SELECT position_sec FROM play_progress WHERE work_id = 10`).Scan(&pos); err != nil || pos != 123 {
+		t.Fatalf("older progress overwrote: %d %v", pos, err)
+	}
+	if err := db.QueryRow(`SELECT is_favorite FROM work WHERE id = 10`).Scan(&fav); err != nil || fav != 1 {
+		t.Fatalf("older work state overwrote: %d %v", fav, err)
+	}
+}
+
+func TestSyncRunTwoWayMerge(t *testing.T) {
+	src, srcDB := newTestServer(t)
+	src.dataDir = t.TempDir()
+	if _, err := srcDB.Exec(`INSERT INTO library (id, name, kind, source, root_cid, created_at) VALUES (1, 'J', 'jav', '115', 'cid-root', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcDB.Exec(`INSERT INTO work (id, kind, jav_number, title, year, created_at, updated_at) VALUES (10, 'jav', 'ABC-777', 'w', 2020, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcDB.Exec(`INSERT INTO media_file (library_id, work_id, size_bytes, relative_path, file_name, valid, created_at) VALUES (1, 10, 100, 'a/x.mp4', 'x.mp4', 1, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	srcHTTP := httptest.NewServer(src.routes())
+	defer srcHTTP.Close()
+
+	dst, dstDB := newTestServer(t)
+	dst.dataDir = t.TempDir()
+	// Local work with a different row id but the same natural key.
+	if _, err := dstDB.Exec(`INSERT INTO work (id, kind, jav_number, title, year, created_at, updated_at, is_favorite) VALUES (77, 'jav', 'ABC-777', 'w', 2020, '2026-01-01T00:00:00Z', '2026-12-27T09:00:00Z', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dstDB.Exec(`INSERT INTO play_progress (work_id, position_sec, duration_sec, finished, updated_at) VALUES (77, 456, 3600, 0, '2026-12-27T09:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	rec := doRequest(dst.routes(), http.MethodPut, "/api/sync/config", `{"base_url":"`+srcHTTP.URL+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(dst.routes(), http.MethodPost, "/api/sync/run", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("run = %d %s", rec.Code, rec.Body.String())
+	}
+	out := decodeMap(t, rec)
+	if out["restart_required"] != true {
+		t.Fatalf("run response: %s", rec.Body.String())
+	}
+	if st, err := os.Stat(filepath.Join(dst.dataDir, "tmp", syncIncomingName)); err != nil || st.Size() == 0 {
+		t.Fatalf("incoming archive missing: %v %v", st, err)
+	}
+	var fav, pos int64
+	if err := srcDB.QueryRow(`SELECT is_favorite FROM work WHERE id = 10`).Scan(&fav); err != nil || fav != 1 {
+		t.Fatalf("remote favorite = %d, %v", fav, err)
+	}
+	if err := srcDB.QueryRow(`SELECT position_sec FROM play_progress WHERE work_id = 10`).Scan(&pos); err != nil || pos != 456 {
+		t.Fatalf("remote progress = %d, %v", pos, err)
+	}
+	rec = doRequest(dst.routes(), http.MethodGet, "/api/sync/status", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	st := decodeMap(t, rec)
+	if st["configured"] != true || st["last_result"] != "ok" {
+		t.Fatalf("status body: %s", rec.Body.String())
 	}
 }

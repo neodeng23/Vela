@@ -1,8 +1,7 @@
-import 'package:flutter/foundation.dart';
-
 import 'api.dart';
 import 'desktop_state.dart';
 import 'models.dart';
+import 'package:flutter/widgets.dart';
 
 /// Shared library filter for the desktop client. `disabled` stores libraries
 /// toggled off; every library is enabled by default. Mirrors the web sidebar:
@@ -58,6 +57,7 @@ class LibraryScope extends ChangeNotifier {
   }
 
   void selectOnly(int id) {
+    if (libraries.isEmpty || !libraries.any((l) => l.id == id)) return;
     final next = libraries.where((l) => l.id != id).map((l) => l.id).toSet();
     if (disabled.length == next.length && disabled.containsAll(next)) return;
     disabled
@@ -87,5 +87,23 @@ class LibraryScope extends ChangeNotifier {
       ..addAll(libraries.map((l) => l.id));
     notifyListeners();
     _persist();
+  }
+}
+
+/// Exposes the app-wide [LibraryScope] to every page inside the shell.
+class LibraryScopeScope extends InheritedNotifier<LibraryScope> {
+  const LibraryScopeScope({
+    super.key,
+    required LibraryScope scope,
+    required super.child,
+  }) : super(notifier: scope);
+
+  static LibraryScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LibraryScopeScope>()?.notifier;
+
+  static LibraryScope of(BuildContext context) {
+    final scope = maybeOf(context);
+    assert(scope != null, 'LibraryScopeScope missing above context');
+    return scope!;
   }
 }

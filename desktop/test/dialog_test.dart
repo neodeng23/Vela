@@ -36,7 +36,7 @@ void main() {
       (w) => w is ModalBarrier && w.color != null,
     );
     expect(barrier, findsOneWidget);
-    expect(tester.getRect(barrier).top, VelaHeader.height);
+    expect(tester.getRect(barrier).top, velaTopBarHeight);
     await tester.tap(find.text('好的'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);

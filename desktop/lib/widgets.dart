@@ -109,91 +109,23 @@ class _WindowButtonState extends State<_WindowButton> {
   }
 }
 
-/// Top bar for pushed pages: drag area + optional back button + trailing +
-/// window buttons. Also keeps the borderless window draggable everywhere.
-class VelaHeader extends StatelessWidget {
-  const VelaHeader({
-    super.key,
-    required this.title,
-    this.leading,
-    this.trailing,
-    this.subtitle,
-  });
-
-  /// 顶栏固定高度：窗口全屏层要把它留在外面可见。
-  static const double height = 48;
-
-  final String title;
-  final Widget? leading;
-  final Widget? trailing;
-  final String? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: height,
-      decoration: const BoxDecoration(
-        color: VelaColors.bg,
-        border: Border(bottom: BorderSide(color: VelaColors.line)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: DragToMoveArea(
-              child: Row(
-                children: [
-                  if (leading != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: leading,
-                    )
-                  else
-                    const SizedBox(width: 16),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: VelaColors.fg,
-                      ),
-                    ),
-                  ),
-                  if (subtitle != null && subtitle!.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: Text(
-                        subtitle!,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: VelaColors.muted,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (trailing != null) trailing!,
-          const WindowControls(),
-        ],
-      ),
-    );
-  }
-}
+/// 应用顶栏高度（Shell 顶栏、对话框遮罩起点共用）。
+const double velaTopBarHeight = 48;
 
 class VelaBackButton extends StatelessWidget {
-  const VelaBackButton({super.key});
+  const VelaBackButton({super.key, this.onPressed});
+
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       icon: const Icon(Icons.arrow_back, size: 20, color: VelaColors.fg),
       tooltip: '返回',
-      onPressed: () => Navigator.of(context).pop(),
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+      padding: EdgeInsets.zero,
+      onPressed: onPressed ?? () => Navigator.of(context).pop(),
     );
   }
 }
@@ -608,7 +540,7 @@ class _InsetDialogHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final top = VelaHeader.height;
+    final top = velaTopBarHeight;
     final label = MaterialLocalizations.of(context).modalBarrierDismissLabel;
     return Stack(
       children: [

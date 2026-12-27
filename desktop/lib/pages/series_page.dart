@@ -70,27 +70,13 @@ class _SeriesPageState extends State<SeriesPage> {
   @override
   Widget build(BuildContext context) {
     final d = _detail;
-    return Scaffold(
-      body: Column(
-        children: [
-          VelaHeader(
-            title: d?.title.isNotEmpty == true
-                ? d!.title
-                : (widget.title.isNotEmpty ? widget.title : '剧集'),
-            leading: const VelaBackButton(),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? ErrorRetry(message: _error!, onRetry: _load)
-                : d == null
-                ? const SizedBox.shrink()
-                : _buildBody(d),
-          ),
-        ],
-      ),
-    );
+    return _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+        ? ErrorRetry(message: _error!, onRetry: _load)
+        : d == null
+        ? const SizedBox.shrink()
+        : _buildBody(d);
   }
 
   Widget _buildBody(SeriesDetail d) {
@@ -111,15 +97,6 @@ class _SeriesPageState extends State<SeriesPage> {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(Icons.chevron_left, size: 16),
-              label: const Text('返回'),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-            ),
             TextButton(
               onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
               child: const Text('首页'),

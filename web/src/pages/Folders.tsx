@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronDown, ChevronRight, ChevronUp, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
   api,
   fmtDuration,
@@ -14,6 +14,7 @@ import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../com
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
+import { TagFilterBar } from '../TagFilter'
 
 // 只改指定参数，保留其余（sort/order/seed/tag_ids/pages 由 ContentWorks 维护）。
 function replaceFoldersQuery(updates: Record<string, string | null>) {
@@ -46,9 +47,6 @@ function parseIdList(raw: string | null): number[] {
   return out
 }
 
-const TAG_ROW_H = 32
-const TAG_GAP = 6
-const TAG_COLLAPSED_H = TAG_ROW_H * 2 + TAG_GAP
 const CONTENT_SCROLL_KEY = 'vela.folders.scroll'
 
 function FolderCoverDialog({
@@ -369,7 +367,6 @@ const CONTENT_SORTS: { key: ContentSort; label: string }[] = [
   { key: 'random', label: '随机' },
 ]
 
-const DECRACK_TAG_NAME = '无码破解'
 
 // 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
 // （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
@@ -386,9 +383,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   })
   const [tagIds, setTagIds] = useState<number[]>(() => parseIdList(initial.get('tag_ids')))
   const [category, setCategory] = useState<string>(() => initial.get('category') || '')
-  const [tagExpanded, setTagExpanded] = useState(false)
-  const [tagOverflow, setTagOverflow] = useState(false)
-  const tagBoxRef = useRef<HTMLDivElement | null>(null)
   // 从作品详情返回时按 URL 里的 pages 补齐已加载页数，再恢复滚动位置。
   const targetPages = useRef(Math.max(1, Math.min(50, Number(initial.get('pages')) || 1)))
   const scrollRestored = useRef(false)
@@ -401,7 +395,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     if (firstLib.current === libId) return
     firstLib.current = libId
     setTagIds([])
-    setTagExpanded(false)
     setCategory('')
     setSeed(Math.floor(Math.random() * 99999) + 1)
     targetPages.current = 1
@@ -454,12 +447,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
   const loadedPages = list.data?.pages.length ?? 0
-  const tagItems = [...(tags.data?.items ?? [])].sort((a, b) => {
-    const pa = a.name === DECRACK_TAG_NAME ? 0 : 1
-    const pb = b.name === DECRACK_TAG_NAME ? 0 : 1
-    if (pa !== pb) return pa - pb
-    return (b.work_count ?? 0) - (a.work_count ?? 0)
-  })
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
 
   // 补齐返回前已加载的页数
@@ -516,17 +503,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
 
   // 滑到底自动加载下一页（IntersectionObserver + scroll 位置兜底）
   const setSentinel = useAutoLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage })
-
-  // 标签区是否超过两行（超出才显示展开/收起箭头）
-  useEffect(() => {
-    const el = tagBoxRef.current
-    if (!el) return
-    const check = () => setTagOverflow(el.scrollHeight > TAG_COLLAPSED_H + 1)
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [tagItems.length, tagIds.length])
 
   const resetViewForFilter = () => {
     targetPages.current = 1
@@ -629,59 +605,12 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
           ))}
         </div>
       ) : null}
-      {tagItems.length > 0 ? (
-        <div className="mb-4">
-          <div
-            ref={tagBoxRef}
-            className="flex flex-wrap gap-1.5"
-            style={tagExpanded ? undefined : { maxHeight: TAG_COLLAPSED_H, overflow: 'hidden' }}
-          >
-            <button
-              type="button"
-              onClick={clearTags}
-              className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
-                tagIds.length === 0 ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
-              }`}
-            >
-              全部标签
-            </button>
-            {tagItems.map((t) => {
-              const active = tagIds.includes(t.id)
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => toggleTag(t.id)}
-                  aria-pressed={active}
-                  className={`h-8 shrink-0 rounded-full px-3 text-xs transition-colors ${
-                    active
-                      ? 'bg-fg font-medium text-bg'
-                      : t.name === DECRACK_TAG_NAME
-                        ? 'border border-accent/40 text-accent hover:border-accent/70'
-                        : 'border border-white/10 text-muted hover:text-fg'
-                  }`}
-                >
-                  {t.name}
-                  {t.work_count ? <span className="ml-1 text-[10px] tabular-nums opacity-70">{t.work_count}</span> : null}
-                </button>
-              )
-            })}
-          </div>
-          {tagOverflow ? (
-            <div className="mt-1.5 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setTagExpanded((v) => !v)}
-                aria-expanded={tagExpanded}
-                aria-label={tagExpanded ? '收起标签' : '展开全部标签'}
-                className="flex h-6 w-12 items-center justify-center rounded-full border border-white/10 text-muted transition-colors hover:border-white/25 hover:text-fg"
-              >
-                {tagExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      <TagFilterBar
+        tags={tags.data?.items ?? []}
+        selected={tagIds}
+        onClear={clearTags}
+        onToggle={toggleTag}
+      />
       {list.isLoading ? (
         <PosterGridSkeleton count={18} />
       ) : list.error ? (

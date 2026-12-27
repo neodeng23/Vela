@@ -1331,14 +1331,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     );
   }
 
-  /// 窗口全屏：播放器铺满程序窗口（含侧栏），不切 OS 全屏；顶栏（返回/标题/
-  /// 窗口按钮）留在外面可见。右上角常驻一个退出胶囊，Esc / W 也能退。
+  /// 窗口全屏：播放器铺满程序窗口（顶栏/侧栏一起盖住），不切 OS 全屏；
+  /// 右上角常驻一个退出胶囊，Esc / W 也能退。
   Widget _buildWindowFullscreen(BuildContext context) {
-    return Positioned(
-      top: VelaHeader.height,
-      left: 0,
-      right: 0,
-      bottom: 0,
+    return Positioned.fill(
       child: Material(
         color: Colors.black,
         child: Focus(

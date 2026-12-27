@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
@@ -8,6 +8,8 @@ import { useAutoLoadMore } from '../infinite'
 import { AvatarPicker } from '../AvatarPicker'
 import { PosterGrid } from '../components'
 import { Modal } from '../Modal'
+import { useLibraryFilter } from '../libraryFilter'
+import { TagFilterBar } from '../TagFilter'
 
 const REASON_LABELS: Record<string, string> = {
   gfriends_alias: 'Gfriends 别名库命中',
@@ -34,6 +36,13 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const [catBusy, setCatBusy] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [profileBusy, setProfileBusy] = useState(false)
+  const [tagIds, setTagIds] = useState<number[]>([])
+  const { selectedParam } = useLibraryFilter()
+
+  // 切换侧栏媒体库选择后清空已选标签
+  useEffect(() => {
+    setTagIds([])
+  }, [selectedParam])
 
   const meta = useQuery({
     queryKey: [kind, id],
@@ -41,15 +50,29 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
     queryFn: () => api<Person | Tag>(`/api/${kind === 'person' ? 'persons' : 'tags'}/${id}`),
   })
   const works = useInfiniteQuery({
-    queryKey: ['works', kind, id],
+    queryKey: ['works', kind, id, selectedParam, tagIds.join(',')],
     enabled: !!id,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      api<WorkList>(`/api/works?${kind}_id=${encodeURIComponent(id)}&limit=120&page=${pageParam}`),
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams({
+        [`${kind}_id`]: id,
+        limit: '120',
+        page: String(pageParam),
+      })
+      if (selectedParam) qs.set('library', selectedParam)
+      if (kind === 'person' && tagIds.length) qs.set('tag_ids', tagIds.join(','))
+      return api<WorkList>(`/api/works?${qs.toString()}`)
+    },
     getNextPageParam: (last) => {
       const loaded = last.page * last.limit
       return loaded < last.total ? last.page + 1 : undefined
     },
+  })
+  const contentTags = useQuery({
+    queryKey: ['entity-tags', kind, id, selectedParam],
+    enabled: kind === 'person' && !!id,
+    queryFn: () =>
+      api<{ items: Tag[] }>(`/api/tags?limit=500${selectedParam ? `&library=${encodeURIComponent(selectedParam)}` : ''}`),
   })
   const setSentinel = useAutoLoadMore({
     hasNextPage: works.hasNextPage,
@@ -314,6 +337,16 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         </div>
       ) : null}
 
+      {kind === 'person' ? (
+        <TagFilterBar
+          tags={contentTags.data?.items ?? []}
+          selected={tagIds}
+          onClear={() => setTagIds([])}
+          onToggle={(tagId) =>
+            setTagIds((prev) => (prev.includes(tagId) ? prev.filter((x) => x !== tagId) : [...prev, tagId]))
+          }
+        />
+      ) : null}
       {works.isLoading ? <div className="py-8 text-sm text-muted">加载中…</div> : null}
       {works.data ? <PosterGrid works={works.data.pages.flatMap((p) => p.items)} /> : null}
       <div ref={setSentinel} aria-hidden className="h-px" />

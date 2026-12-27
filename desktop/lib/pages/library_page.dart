@@ -209,259 +209,245 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Column(
-        children: [
-          VelaHeader(
-            title: widget.library.name,
-            subtitle: '$_total 部',
-            leading: const VelaBackButton(),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 260,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: _onSearchChanged,
-                        style: const TextStyle(fontSize: 13),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          prefixIcon: const Icon(Icons.search, size: 17),
-                          hintText: '搜索标题 / 番号 / 演员',
-                          suffixIcon: _searchCtrl.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  icon: const Icon(Icons.close, size: 15),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    _query = '';
-                                    _reload();
-                                  },
-                                ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    const Text(
-                      '排序',
-                      style: TextStyle(fontSize: 12, color: VelaColors.muted),
-                    ),
-                    const SizedBox(width: 6),
-                    DropdownButton<String>(
-                      value: _sort,
-                      dropdownColor: VelaColors.surface2,
-                      underline: const SizedBox.shrink(),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: VelaColors.fg,
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'recent', child: Text('最近更新')),
-                        DropdownMenuItem(value: 'title', child: Text('标题')),
-                        DropdownMenuItem(value: 'year', child: Text('年份')),
-                        DropdownMenuItem(value: 'rating', child: Text('评分')),
-                        DropdownMenuItem(value: 'random', child: Text('随机')),
-                      ],
-                      onChanged: (v) {
-                        if (v == null || v == _sort) return;
-                        setState(() => _sort = v);
-                        _reload();
-                      },
-                    ),
-                    const Spacer(),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _selecting = !_selecting;
-                          _selected.clear();
-                        });
-                      },
-                      icon: Icon(
-                        _selecting ? Icons.close : Icons.checklist,
-                        size: 15,
-                      ),
-                      label: Text(_selecting ? '退出批量' : '批量选择'),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ),
-                if (_selecting)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Row(
-                      children: [
-                        Text(
-                          '已选 ${_selected.length} / ${_items.length}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: VelaColors.muted,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        TextButton(
-                          onPressed: () => setState(
-                            () => _selected.addAll(_items.map((e) => e.id)),
-                          ),
-                          child: const Text('全选当前'),
-                        ),
-                        TextButton(
-                          onPressed: () => setState(_selected.clear),
-                          child: const Text('清空'),
-                        ),
-                        const Spacer(),
-                        DropdownButton<int>(
-                          value: _targetLib == 0 ? null : _targetLib,
-                          hint: const Text(
-                            '目标库…',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          dropdownColor: VelaColors.surface2,
-                          underline: const SizedBox.shrink(),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: VelaColors.fg,
-                          ),
-                          items: [
-                            for (final l in _allLibs)
-                              DropdownMenuItem(
-                                value: l.id,
-                                child: Text('${l.name}（${l.source}）'),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  SizedBox(
+                    width: 260,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: _onSearchChanged,
+                      style: const TextStyle(fontSize: 13),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.search, size: 17),
+                        hintText: '搜索标题 / 番号 / 演员',
+                        suffixIcon: _searchCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close, size: 15),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  _query = '';
+                                  _reload();
+                                },
                               ),
-                          ],
-                          onChanged: (v) => setState(() => _targetLib = v ?? 0),
-                        ),
-                        const SizedBox(width: 6),
-                        OutlinedButton(
-                          onPressed: _moving || _selected.isEmpty
-                              ? null
-                              : _moveSelected,
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: Text(_moving ? '移动中…' : '批量移动'),
-                        ),
-                        const SizedBox(width: 6),
-                        FilledButton.icon(
-                          onPressed: _deleting || _moving || _selected.isEmpty
-                              ? null
-                              : _deleteSelected,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.red.shade700,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          icon: const Icon(Icons.delete_outline, size: 15),
-                          label: Text(_deleting ? '删除中…' : '删除所选'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _error != null && _items.isEmpty
-                ? ErrorRetry(message: _error!, onRetry: _reload)
-                : _loading && _items.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : _items.isEmpty
-                ? const Center(
-                    child: Text(
-                      '没有内容',
-                      style: TextStyle(color: VelaColors.muted),
+                  const SizedBox(width: 12),
+                  const Text(
+                    '排序',
+                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                  ),
+                  const SizedBox(width: 6),
+                  DropdownButton<String>(
+                    value: _sort,
+                    dropdownColor: VelaColors.surface2,
+                    underline: const SizedBox.shrink(),
+                    style: const TextStyle(fontSize: 13, color: VelaColors.fg),
+                    items: const [
+                      DropdownMenuItem(value: 'recent', child: Text('最近更新')),
+                      DropdownMenuItem(value: 'title', child: Text('标题')),
+                      DropdownMenuItem(value: 'year', child: Text('年份')),
+                      DropdownMenuItem(value: 'rating', child: Text('评分')),
+                      DropdownMenuItem(value: 'random', child: Text('随机')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null || v == _sort) return;
+                      setState(() => _sort = v);
+                      _reload();
+                    },
+                  ),
+                  const Spacer(),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _selecting = !_selecting;
+                        _selected.clear();
+                      });
+                    },
+                    icon: Icon(
+                      _selecting ? Icons.close : Icons.checklist,
+                      size: 15,
                     ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      const spacing = 14.0;
-                      final cols =
-                          ((constraints.maxWidth - 48 + spacing) /
-                                  (190 + spacing))
-                              .floor()
-                              .clamp(2, 12);
-                      final width =
-                          (constraints.maxWidth - 48 - spacing * (cols - 1)) /
-                          cols;
-                      return CustomScrollView(
-                        controller: _scroll,
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                            sliver: SliverGrid(
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: cols,
-                                    mainAxisSpacing: 18,
-                                    crossAxisSpacing: spacing,
-                                    childAspectRatio:
-                                        width / (width * 1.5 + 46),
-                                  ),
-                              delegate: SliverChildBuilderDelegate((
-                                context,
-                                i,
-                              ) {
-                                final item = _items[i];
-                                return _LibraryPoster(
-                                  api: widget.api,
-                                  item: item,
-                                  selected: _selected.contains(item.id),
-                                  selecting: _selecting,
-                                  onTap: () {
-                                    if (_selecting) {
-                                      _toggleSelect(item);
-                                      return;
-                                    }
-                                    if (item.isSeries) {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) => SeriesPage(
-                                            api: widget.api,
-                                            seriesId: item.id,
-                                            title: item.title,
-                                          ),
-                                        ),
-                                      );
-                                      return;
-                                    }
+                    label: Text(_selecting ? '退出批量' : '批量选择'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
+              ),
+              if (_selecting)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        '已选 ${_selected.length} / ${_items.length}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      TextButton(
+                        onPressed: () => setState(
+                          () => _selected.addAll(_items.map((e) => e.id)),
+                        ),
+                        child: const Text('全选当前'),
+                      ),
+                      TextButton(
+                        onPressed: () => setState(_selected.clear),
+                        child: const Text('清空'),
+                      ),
+                      const Spacer(),
+                      DropdownButton<int>(
+                        value: _targetLib == 0 ? null : _targetLib,
+                        hint: const Text(
+                          '目标库…',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        dropdownColor: VelaColors.surface2,
+                        underline: const SizedBox.shrink(),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.fg,
+                        ),
+                        items: [
+                          for (final l in _allLibs)
+                            DropdownMenuItem(
+                              value: l.id,
+                              child: Text('${l.name}（${l.source}）'),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _targetLib = v ?? 0),
+                      ),
+                      const SizedBox(width: 6),
+                      OutlinedButton(
+                        onPressed: _moving || _selected.isEmpty
+                            ? null
+                            : _moveSelected,
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: Text(_moving ? '移动中…' : '批量移动'),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.icon(
+                        onPressed: _deleting || _moving || _selected.isEmpty
+                            ? null
+                            : _deleteSelected,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.red.shade700,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.delete_outline, size: 15),
+                        label: Text(_deleting ? '删除中…' : '删除所选'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _error != null && _items.isEmpty
+              ? ErrorRetry(message: _error!, onRetry: _reload)
+              : _loading && _items.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _items.isEmpty
+              ? const Center(
+                  child: Text(
+                    '没有内容',
+                    style: TextStyle(color: VelaColors.muted),
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    const spacing = 14.0;
+                    final cols =
+                        ((constraints.maxWidth - 48 + spacing) /
+                                (190 + spacing))
+                            .floor()
+                            .clamp(2, 12);
+                    final width =
+                        (constraints.maxWidth - 48 - spacing * (cols - 1)) /
+                        cols;
+                    return CustomScrollView(
+                      controller: _scroll,
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                          sliver: SliverGrid(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  mainAxisSpacing: 18,
+                                  crossAxisSpacing: spacing,
+                                  childAspectRatio: width / (width * 1.5 + 46),
+                                ),
+                            delegate: SliverChildBuilderDelegate((context, i) {
+                              final item = _items[i];
+                              return _LibraryPoster(
+                                api: widget.api,
+                                item: item,
+                                selected: _selected.contains(item.id),
+                                selecting: _selecting,
+                                onTap: () {
+                                  if (_selecting) {
+                                    _toggleSelect(item);
+                                    return;
+                                  }
+                                  if (item.isSeries) {
                                     Navigator.of(context).push(
                                       MaterialPageRoute<void>(
-                                        builder: (_) => WorkDetailPage(
+                                        builder: (_) => SeriesPage(
                                           api: widget.api,
-                                          workId: item.id,
+                                          seriesId: item.id,
                                           title: item.title,
                                         ),
                                       ),
                                     );
-                                  },
-                                  onLongPress: () => _toggleSelect(item),
-                                );
-                              }, childCount: _items.length),
-                            ),
-                          ),
-                          SliverToBoxAdapter(
-                            child: _loading
-                                ? const Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
+                                    return;
+                                  }
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => WorkDetailPage(
+                                        api: widget.api,
+                                        workId: item.id,
+                                        title: item.title,
+                                      ),
                                     ),
-                                  )
-                                : const SizedBox(height: 24),
+                                  );
+                                },
+                                onLongPress: () => _toggleSelect(item),
+                              );
+                            }, childCount: _items.length),
                           ),
-                        ],
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: _loading
+                              ? const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                )
+                              : const SizedBox(height: 24),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 }

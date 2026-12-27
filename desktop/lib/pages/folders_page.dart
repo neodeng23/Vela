@@ -11,13 +11,13 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
 import 'series_page.dart';
+import '../tag_filter.dart';
 
 class FoldersPage extends StatefulWidget {
   const FoldersPage({
     super.key,
     required this.api,
     this.scope,
-    this.embedded = false,
     this.initialLibraryId = 0,
     this.initialPath = '',
     this.initialWorksMode = true,
@@ -27,10 +27,6 @@ class FoldersPage extends StatefulWidget {
   final ApiClient api;
   final LibraryScope? scope;
 
-  /// Shell 里的「内容」tab（顶栏由 Shell 提供）；false = 被 push 出来的
-  /// 独立页：自带 Scaffold + VelaHeader（返回键）。不能靠 scope 判断——
-  /// 首页分类卡片 push 时也会把 scope 传进来做库过滤。
-  final bool embedded;
   final int initialLibraryId;
   final String initialPath;
   final bool initialWorksMode;
@@ -53,6 +49,9 @@ class _FoldersPageState extends State<FoldersPage> {
   final ScrollController _scrollCtrl = ScrollController();
   final GlobalKey<_ContentWorksState> _worksKey =
       GlobalKey<_ContentWorksState>();
+  LibraryScope? _boundScope;
+  bool _started = false;
+  bool _initialLibApplied = false;
 
   @override
   void initState() {
@@ -60,14 +59,36 @@ class _FoldersPageState extends State<FoldersPage> {
     _libId = widget.initialLibraryId;
     _path = widget.initialPath;
     _worksMode = widget.initialWorksMode;
-    widget.scope?.addListener(_onScope);
     _scrollCtrl.addListener(_onScroll);
-    _loadLibraries();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final effective = widget.scope ?? LibraryScopeScope.maybeOf(context);
+    if (!identical(effective, _boundScope)) {
+      _boundScope?.removeListener(_onScope);
+      _boundScope = effective;
+      effective?.addListener(_onScope);
+    }
+    if (!_started) {
+      _started = true;
+      _loadLibraries();
+    }
+    // 指定库的入口（分类卡 / 面包屑）：等同 web 的 selectOnly，让侧栏与页面
+    // 都只保留该库；影视库单库时才会出「国产电影/国产电视剧…」分类而不是别库。
+    if (!_initialLibApplied &&
+        widget.initialLibraryId > 0 &&
+        _boundScope != null &&
+        _boundScope!.libraries.any((l) => l.id == widget.initialLibraryId)) {
+      _initialLibApplied = true;
+      _boundScope!.selectOnly(widget.initialLibraryId);
+    }
   }
 
   @override
   void dispose() {
-    widget.scope?.removeListener(_onScope);
+    _boundScope?.removeListener(_onScope);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     super.dispose();
@@ -89,28 +110,27 @@ class _FoldersPageState extends State<FoldersPage> {
 
   List<Library> get _activeLibs {
     final all = _libraries;
-    final scope = widget.scope;
-    // 被 push 进来且指定了库（影片/剧集面包屑的库名）：只显示该库，等同
-    // web 的 selectOnly(libId)——混库里才会出现分类标签而不是一级库选择。
-    if (scope == null && widget.initialLibraryId > 0) {
-      return all.where((l) => l.id == widget.initialLibraryId).toList();
+    final scope = _boundScope;
+    // 无 Scope 环境的兜底（独立测试页）：指定了库就只显示该库。
+    if (scope == null) {
+      if (widget.initialLibraryId > 0) {
+        return all.where((l) => l.id == widget.initialLibraryId).toList();
+      }
+      return all;
     }
-    if (scope == null || !scope.filtered) return all;
+    if (!scope.filtered) return all;
     return all.where((l) => scope.contains(l.id)).toList();
   }
 
   Future<void> _loadLibraries() async {
     setState(() => _libsLoading = true);
     try {
-      final scope = widget.scope;
+      final scope = _boundScope;
       final libs = scope != null && scope.libraries.isNotEmpty
           ? scope.libraries
           : await widget.api.libraries();
       if (!mounted) return;
       _libraries = libs;
-      if (widget.initialCategory.isNotEmpty && widget.initialLibraryId > 0) {
-        widget.scope?.selectOnly(widget.initialLibraryId);
-      }
       _applyActiveLibraries();
     } catch (e) {
       if (!mounted) return;
@@ -172,17 +192,7 @@ class _FoldersPageState extends State<FoldersPage> {
 
   @override
   Widget build(BuildContext context) {
-    final body = _buildScroll(context);
-    if (widget.embedded) return body; // Shell 的内容 tab：顶栏由 Shell 提供
-    // 被 push 出来的独立页：补上带返回键的页头，否则整页没有出口
-    return Scaffold(
-      body: Column(
-        children: [
-          const VelaHeader(title: '内容', leading: VelaBackButton()),
-          Expanded(child: body),
-        ],
-      ),
-    );
+    return _buildScroll(context);
   }
 
   Widget _buildScroll(BuildContext context) {
@@ -1167,132 +1177,6 @@ class _FolderCoverDialogState extends State<_FolderCoverDialog> {
 /// 一批）与标签筛选（无码破解固定在最左第一个）。
 
 /// 标签多选区：默认最多两行，超出时显示展开/收起箭头。
-class _CollapsibleTagWrap extends StatefulWidget {
-  const _CollapsibleTagWrap({required this.chips});
-
-  final List<Widget> chips;
-
-  @override
-  State<_CollapsibleTagWrap> createState() => _CollapsibleTagWrapState();
-}
-
-class _CollapsibleTagWrapState extends State<_CollapsibleTagWrap> {
-  static const double _gap = 6;
-
-  bool _expanded = false;
-  bool _overflow = false;
-  double? _collapsedHeight;
-  double? _lastWidth;
-  final GlobalKey _wrapKey = GlobalKey();
-  final GlobalKey _firstChipKey = GlobalKey();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-  }
-
-  @override
-  void didUpdateWidget(covariant _CollapsibleTagWrap oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-  }
-
-  void _measure() {
-    if (!mounted) return;
-    final chipBox =
-        _firstChipKey.currentContext?.findRenderObject() as RenderBox?;
-    final wrapBox = _wrapKey.currentContext?.findRenderObject() as RenderBox?;
-    if (chipBox == null || wrapBox == null) return;
-    final collapsed = chipBox.size.height * 2 + _gap;
-    final overflow = wrapBox.size.height > collapsed + 1;
-    if (overflow != _overflow || collapsed != _collapsedHeight) {
-      setState(() {
-        _overflow = overflow;
-        _collapsedHeight = collapsed;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // 宽度变了（窗口 resize / 布局变化）才重新测；父级任意 setState 引起的
-        // 重建不再每帧调度 post-frame 回调。
-        if (constraints.maxWidth != _lastWidth) {
-          _lastWidth = constraints.maxWidth;
-          WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-        }
-        final wrap = Wrap(
-          key: _wrapKey,
-          spacing: _gap,
-          runSpacing: _gap,
-          children: [
-            for (var i = 0; i < widget.chips.length; i++)
-              i == 0
-                  ? KeyedSubtree(key: _firstChipKey, child: widget.chips[i])
-                  : widget.chips[i],
-          ],
-        );
-        final collapsedHeight = _collapsedHeight;
-        final clip = !_expanded && _overflow && collapsedHeight != null;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (clip)
-              SizedBox(
-                height: collapsedHeight,
-                width: double.infinity,
-                child: ClipRect(
-                  child: OverflowBox(
-                    alignment: Alignment.topLeft,
-                    minWidth: constraints.maxWidth,
-                    maxWidth: constraints.maxWidth,
-                    minHeight: 0,
-                    maxHeight: double.infinity,
-                    child: wrap,
-                  ),
-                ),
-              )
-            else
-              wrap,
-            if (_overflow)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Center(
-                  child: Tooltip(
-                    message: _expanded ? '收起标签' : '展开全部标签',
-                    child: InkWell(
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        height: 24,
-                        width: 48,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: VelaColors.line),
-                        ),
-                        child: Icon(
-                          _expanded
-                              ? Icons.keyboard_arrow_up
-                              : Icons.keyboard_arrow_down,
-                          size: 16,
-                          color: VelaColors.muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
 class _ContentWorks extends StatefulWidget {
   const _ContentWorks({
     super.key,
@@ -1399,14 +1283,8 @@ class _ContentWorksState extends State<_ContentWorks> {
 
   Future<void> _loadTags() async {
     try {
-      final list = await widget.api.tags(libraryId: widget.libId);
+      final list = await widget.api.tags(libraryIds: {widget.libId});
       if (!mounted) return;
-      list.sort((a, b) {
-        final pa = a.name == '无码破解' ? 0 : 1;
-        final pb = b.name == '无码破解' ? 0 : 1;
-        if (pa != pb) return pa - pb;
-        return b.workCount.compareTo(a.workCount);
-      });
       setState(() => _tags = list);
     } catch (_) {
       // 标签列表取不到不影响影片列表
@@ -1586,26 +1464,20 @@ class _ContentWorksState extends State<_ContentWorks> {
               ],
               if (_tags.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                _CollapsibleTagWrap(
-                  chips: [
-                    _tagChip('全部标签', _tagIds.isEmpty, () {
-                      if (_tagIds.isEmpty) return;
-                      setState(() => _tagIds.clear());
-                      _load(reset: true);
-                    }),
-                    for (final t in _tags)
-                      _tagChip(
-                        t.workCount > 0 ? '${t.name} ${t.workCount}' : t.name,
-                        _tagIds.contains(t.id),
-                        () {
-                          setState(() {
-                            if (!_tagIds.remove(t.id)) _tagIds.add(t.id);
-                          });
-                          _load(reset: true);
-                        },
-                        accent: t.name == '无码破解' && !_tagIds.contains(t.id),
-                      ),
-                  ],
+                ContentTagBar(
+                  tags: _tags,
+                  selectedIds: _tagIds,
+                  onClear: () {
+                    if (_tagIds.isEmpty) return;
+                    setState(() => _tagIds.clear());
+                    _load(reset: true);
+                  },
+                  onToggle: (id) {
+                    setState(() {
+                      if (!_tagIds.remove(id)) _tagIds.add(id);
+                    });
+                    _load(reset: true);
+                  },
                 ),
               ],
               const SizedBox(height: 12),

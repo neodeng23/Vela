@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/neodeng23/Vela/core/c115"
@@ -96,6 +97,9 @@ type server struct {
 
 	speedMu     sync.Mutex
 	relaySpeeds map[int64][]relaySpeedSample
+
+	syncMu      sync.Mutex
+	syncRunning atomic.Bool
 }
 
 func newServer(q *model.Queries, db *sql.DB) *server {
@@ -218,7 +222,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("GET /api/sync/export", s.handleSyncExport)
-	mux.HandleFunc("POST /api/sync/pull", s.handleSyncPull)
+	mux.HandleFunc("POST /api/sync/merge", s.handleSyncMerge)
+	mux.HandleFunc("GET /api/sync/status", s.handleSyncStatus)
+	mux.HandleFunc("PUT /api/sync/config", s.handleSyncConfig)
+	mux.HandleFunc("POST /api/sync/run", s.handleSyncRun)
 	mux.HandleFunc("/", s.handleWeb)
 	return logRequests(withIdentity(guardWrites(mux)))
 }

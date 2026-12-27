@@ -158,34 +158,20 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Column(
-        children: [
-          VelaHeader(
-            title: _detail?.title.isNotEmpty == true
-                ? _detail!.title
-                : widget.title,
-            leading: const VelaBackButton(),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null && _detail == null
-                ? ErrorRetry(message: _error!, onRetry: _load)
-                : _detail == null
-                ? const SizedBox.shrink()
-                // 整页统一上限 1400 居中（与 web 详情页一致）：最大化后播放器、
-                // 介绍卡、标签、媒体源同宽，不会被 16:9 拉得上下太长。
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1400),
-                      child: _buildDetail(_detail!),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
+    return _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null && _detail == null
+        ? ErrorRetry(message: _error!, onRetry: _load)
+        : _detail == null
+        ? const SizedBox.shrink()
+        // 整页统一上限 1400 居中（与 web 详情页一致）：最大化后播放器、
+        // 介绍卡、标签、媒体源同宽，不会被 16:9 拉得上下太长。
+        : Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1400),
+              child: _buildDetail(_detail!),
+            ),
+          );
   }
 
   Widget _buildDetail(WorkDetail d) {

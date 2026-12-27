@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../file_picker.dart';
+import '../library_scope.dart';
+import '../tag_filter.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -53,19 +55,86 @@ class _EntityPageState extends State<EntityPage> {
   bool _catBusy = false;
   final ScrollController _scrollCtrl = ScrollController();
   bool _loadingMore = false;
+  LibraryScope? _scope;
+  bool _started = false;
+  final Set<int> _tagFilterIds = <int>{};
+  List<Tag> _contentTags = const [];
 
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = LibraryScopeScope.maybeOf(context);
+    final changed = !identical(scope, _scope);
+    if (changed) {
+      _scope?.removeListener(_onScopeChanged);
+      _scope = scope;
+      _scope?.addListener(_onScopeChanged);
+    }
+    if (!_started) {
+      _started = true;
+      _load();
+    } else if (changed) {
+      _reloadWorks();
+      _loadContentTags();
+    }
   }
 
   @override
   void dispose() {
+    _scope?.removeListener(_onScopeChanged);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onScopeChanged() {
+    if (!mounted) return;
+    _reloadWorks();
+    _loadContentTags();
+  }
+
+  Future<WorkPage> _fetchWorks(int page) {
+    final scope = _scope;
+    return widget.api.works(
+      personId: widget.kind == 'person' ? widget.id : null,
+      tagIds: widget.kind == 'tag' ? {widget.id} : _tagFilterIds,
+      libraryIds: scope?.selected ?? const {},
+      noLibraries: scope?.isNone ?? false,
+      page: page,
+      limit: 120,
+    );
+  }
+
+  Future<void> _reloadWorks() async {
+    try {
+      final w = await _fetchWorks(1);
+      if (!mounted) return;
+      setState(() => _works = w);
+    } catch (_) {}
+  }
+
+  Future<void> _loadContentTags() async {
+    if (widget.kind != 'person') return;
+    final scope = _scope;
+    try {
+      final list = await widget.api.tags(
+        limit: 500,
+        libraryIds: scope?.selected ?? const {},
+        noLibraries: scope?.isNone ?? false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _contentTags = list;
+        final ids = list.map((t) => t.id).toSet();
+        _tagFilterIds.removeWhere((id) => !ids.contains(id));
+      });
+    } catch (_) {}
   }
 
   // 滑到底自动加载下一页作品
@@ -80,12 +149,7 @@ class _EntityPageState extends State<EntityPage> {
     if (w == null || _loadingMore || w.items.length >= w.total) return;
     setState(() => _loadingMore = true);
     try {
-      final next = await widget.api.works(
-        personId: widget.kind == 'person' ? widget.id : null,
-        tagIds: widget.kind == 'tag' ? {widget.id} : const {},
-        page: w.page + 1,
-        limit: 120,
-      );
+      final next = await _fetchWorks(w.page + 1);
       if (!mounted) return;
       setState(() {
         _works = WorkPage(
@@ -109,7 +173,8 @@ class _EntityPageState extends State<EntityPage> {
     try {
       if (widget.kind == 'person') {
         final p = await widget.api.person(widget.id);
-        final w = await widget.api.works(personId: widget.id, limit: 120);
+        final w = await _fetchWorks(1);
+        await _loadContentTags();
         List<MergeCandidate> candidates = const [];
         try {
           candidates = await widget.api.mergeCandidates(widget.id);
@@ -123,7 +188,7 @@ class _EntityPageState extends State<EntityPage> {
         });
       } else {
         final t = await widget.api.tag(widget.id);
-        final w = await widget.api.works(tagIds: {widget.id}, limit: 120);
+        final w = await _fetchWorks(1);
         if (!mounted) return;
         setState(() {
           _tag = t;
@@ -264,23 +329,11 @@ class _EntityPageState extends State<EntityPage> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.kind == 'person'
-        ? (_person?.name ?? '演员')
-        : (_tag?.name ?? '标签');
-    return Scaffold(
-      body: Column(
-        children: [
-          VelaHeader(title: title, leading: const VelaBackButton()),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? ErrorRetry(message: _error!, onRetry: _load)
-                : _buildBody(),
-          ),
-        ],
-      ),
-    );
+    return _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+        ? ErrorRetry(message: _error!, onRetry: _load)
+        : _buildBody();
   }
 
   Widget _buildBody() {
@@ -296,28 +349,6 @@ class _EntityPageState extends State<EntityPage> {
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      final nav = Navigator.of(context);
-                      if (nav.canPop()) {
-                        nav.pop();
-                      } else {
-                        nav.popUntil((r) => r.isFirst);
-                      }
-                    },
-                    icon: const Icon(Icons.arrow_back, size: 15),
-                    label: const Text('返回'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                  ),
-                ),
-              ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -604,6 +635,24 @@ class _EntityPageState extends State<EntityPage> {
                         ),
                     ],
                   ),
+                ),
+              ],
+              if (widget.kind == 'person' && _contentTags.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ContentTagBar(
+                  tags: _contentTags,
+                  selectedIds: _tagFilterIds,
+                  onClear: () {
+                    if (_tagFilterIds.isEmpty) return;
+                    setState(_tagFilterIds.clear);
+                    _reloadWorks();
+                  },
+                  onToggle: (id) {
+                    setState(() {
+                      if (!_tagFilterIds.remove(id)) _tagFilterIds.add(id);
+                    });
+                    _reloadWorks();
+                  },
                 ),
               ],
               if (works != null && works.items.isNotEmpty)

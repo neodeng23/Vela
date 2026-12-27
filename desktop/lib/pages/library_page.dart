@@ -130,7 +130,8 @@ class _LibraryPageState extends State<LibraryPage> {
     final ok = await confirmAction(
       context,
       title: '删除作品',
-      message: '将删除选中的 ${_selected.length} 部作品的媒体文件。\n115 文件进入回收站，本地文件直接删除且不可恢复。',
+      message:
+          '将删除选中的 ${_selected.length} 部作品的媒体文件。\n115 文件进入回收站，本地文件直接删除且不可恢复。',
       confirmLabel: '删除',
       destructive: true,
     );
@@ -156,10 +157,7 @@ class _LibraryPageState extends State<LibraryPage> {
       _selecting = false;
       _selected.clear();
     });
-    showSnack(
-      context,
-      failed == 0 ? '已删除' : '删除完成，$failed 部失败',
-    );
+    showSnack(context, failed == 0 ? '已删除' : '删除完成，$failed 部失败');
     _reload();
   }
 
@@ -263,10 +261,7 @@ class _LibraryPageState extends State<LibraryPage> {
                         color: VelaColors.fg,
                       ),
                       items: const [
-                        DropdownMenuItem(
-                          value: 'recent',
-                          child: Text('最近更新'),
-                        ),
+                        DropdownMenuItem(value: 'recent', child: Text('最近更新')),
                         DropdownMenuItem(value: 'title', child: Text('标题')),
                         DropdownMenuItem(value: 'year', child: Text('年份')),
                         DropdownMenuItem(value: 'rating', child: Text('评分')),
@@ -386,10 +381,11 @@ class _LibraryPageState extends State<LibraryPage> {
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       const spacing = 14.0;
-                      final cols = ((constraints.maxWidth - 48 + spacing) /
-                              (190 + spacing))
-                          .floor()
-                          .clamp(2, 12);
+                      final cols =
+                          ((constraints.maxWidth - 48 + spacing) /
+                                  (190 + spacing))
+                              .floor()
+                              .clamp(2, 12);
                       final width =
                           (constraints.maxWidth - 48 - spacing * (cols - 1)) /
                           cols;
@@ -404,50 +400,49 @@ class _LibraryPageState extends State<LibraryPage> {
                                     crossAxisCount: cols,
                                     mainAxisSpacing: 18,
                                     crossAxisSpacing: spacing,
-                                    childAspectRatio: width / (width * 1.5 + 46),
+                                    childAspectRatio:
+                                        width / (width * 1.5 + 46),
                                   ),
-                              delegate: SliverChildBuilderDelegate(
-                                (context, i) {
-                                  final item = _items[i];
-                                  return _LibraryPoster(
-                                    api: widget.api,
-                                    item: item,
-                                    selected: _selected.contains(item.id),
-                                    selecting: _selecting,
-                                    onTap: () {
-                                      if (_selecting) {
-                                        _toggleSelect(item);
-                                        return;
-                                      }
-                                      if (item.isSeries) {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => SeriesPage(
-                                              api: widget.api,
-                                              seriesId: item.id,
-                                              title: item.title,
-                                            ),
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                i,
+                              ) {
+                                final item = _items[i];
+                                return _LibraryPoster(
+                                  api: widget.api,
+                                  item: item,
+                                  selected: _selected.contains(item.id),
+                                  selecting: _selecting,
+                                  onTap: () {
+                                    if (_selecting) {
+                                      _toggleSelect(item);
+                                      return;
+                                    }
+                                    if (item.isSeries) {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => SeriesPage(
+                                            api: widget.api,
+                                            seriesId: item.id,
+                                            title: item.title,
                                           ),
-                                        );
-                                        return;
-                                      }
-                                      Navigator.of(context)
-                                          .push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) => WorkDetailPage(
-                                                api: widget.api,
-                                                workId: item.id,
-                                                title: item.title,
-                                              ),
-                                            ),
-                                          )
-                                          .then((_) => _reload());
-                                    },
-                                    onLongPress: () => _toggleSelect(item),
-                                  );
-                                },
-                                childCount: _items.length,
-                              ),
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => WorkDetailPage(
+                                          api: widget.api,
+                                          workId: item.id,
+                                          title: item.title,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  onLongPress: () => _toggleSelect(item),
+                                );
+                              }, childCount: _items.length),
                             ),
                           ),
                           SliverToBoxAdapter(

@@ -57,14 +57,16 @@ class PlayerPrefs {
             rememberTracks = doc['rememberTracks'] as bool;
           }
           if (doc['defaultSubtitleLanguage'] is String) {
-            defaultSubtitleLanguage =
-                doc['defaultSubtitleLanguage'] as String;
+            defaultSubtitleLanguage = doc['defaultSubtitleLanguage'] as String;
           }
         }
       }
     } catch (_) {
       resetMemory();
     }
+    // 音量 0 是「静音」状态的表示，不该出现在未静音的正常音量里；旧版
+    // 监听器把一次 0 音量事件写进 volume 后，每次启动都以 0 音量开局（无声）。
+    if (volume <= 0) volume = defaultVolume;
   }
 
   static void resetMemory() {

@@ -158,19 +158,20 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Future<void> _initPrefs() async {
     await PlayerPrefs.ensureLoaded();
     if (_disposed) return;
-    _volumeReady = true;
     final initialVolume = PlayerPrefs.muted
         ? 0.0
         : (PlayerPrefs.volume * 100).clamp(0.0, 100.0);
+    // 先把音量/倍速设好再开放 prefs 写入，避免启动期的初始事件被当成用户改动。
     await _player.setVolume(initialVolume);
     await _player.setRate(PlayerPrefs.rate);
     unawaited(_applyMpvSettings());
+    _volumeReady = true;
     if (mounted) {
       setState(() {
         _prefsReady = true;
         _rate = PlayerPrefs.rate;
         _volume = initialVolume;
-        if (initialVolume > 0) _lastVolume = initialVolume;
+        _lastVolume = initialVolume > 0 ? initialVolume : 100.0;
       });
     }
     _restoreTrackPrefs();

@@ -194,7 +194,19 @@ class _AccountTabState extends State<_AccountTab> {
         if (_loading)
           const Padding(
             padding: EdgeInsets.all(32),
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text(
+                    '正在查询 115 状态…',
+                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
+                  ),
+                ],
+              ),
+            ),
           )
         else if (_err != null)
           ErrorRetry(message: _err!, onRetry: _load)

@@ -106,12 +106,18 @@ class _JobsTabState extends State<_JobsTab> {
   Widget build(BuildContext context) {
     final counts = {
       'all': _jobs.length,
-      'running': _jobs.where((j) => asStr(j['status']) == 'running').length,
+      'running': _jobs
+          .where(
+            (j) => const {'running', 'queued'}.contains(asStr(j['status'])),
+          )
+          .length,
       'failed': _jobs
           .where(
-            (j) =>
-                asStr(j['status']) == 'failed' ||
-                asStr(j['status']) == 'interrupted',
+            (j) => const {
+              'failed',
+              'interrupted',
+              'canceled',
+            }.contains(asStr(j['status'])),
           )
           .length,
       'done': _jobs.where((j) => asStr(j['status']) == 'done').length,
@@ -119,7 +125,12 @@ class _JobsTabState extends State<_JobsTab> {
     final shown = _jobs.where((j) {
       final s = asStr(j['status']);
       if (_filter == 'all') return true;
-      if (_filter == 'failed') return s == 'failed' || s == 'interrupted';
+      if (_filter == 'failed') {
+        return const {'failed', 'interrupted', 'canceled'}.contains(s);
+      }
+      if (_filter == 'running') {
+        return const {'running', 'queued'}.contains(s);
+      }
       return s == _filter;
     }).toList();
     return ListView(
@@ -177,23 +188,17 @@ class _JobsTabState extends State<_JobsTab> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: _filter == f.$1
-                        ? VelaColors.fg
-                        : Colors.transparent,
+                    color: _filter == f.$1 ? VelaColors.fg : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: _filter == f.$1
-                          ? VelaColors.fg
-                          : Colors.white12,
+                      color: _filter == f.$1 ? VelaColors.fg : Colors.white12,
                     ),
                   ),
                   child: Text(
                     '${f.$2} ${counts[f.$1]}',
                     style: TextStyle(
                       fontSize: 12,
-                      color: _filter == f.$1
-                          ? VelaColors.bg
-                          : VelaColors.muted,
+                      color: _filter == f.$1 ? VelaColors.bg : VelaColors.muted,
                     ),
                   ),
                 ),
@@ -274,10 +279,7 @@ class _JobsTabState extends State<_JobsTab> {
               const SizedBox(width: 8),
               Text(
                 '$progress%',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontFamily: 'monospace',
-                ),
+                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
               ),
             ],
           ),
@@ -312,7 +314,9 @@ class _JobsTabState extends State<_JobsTab> {
                   style: const TextStyle(fontSize: 11, color: VelaColors.dim),
                 ),
               const Spacer(),
-              if (failed && asStr(j['type']) == 'scan' && asInt(j['library_id']) > 0)
+              if (failed &&
+                  asStr(j['type']) == 'scan' &&
+                  asInt(j['library_id']) > 0)
                 OutlinedButton.icon(
                   onPressed: _retrying == id ? null : () => _retry(j),
                   icon: const Icon(Icons.refresh, size: 13),

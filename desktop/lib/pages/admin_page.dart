@@ -37,6 +37,7 @@ class AdminPage extends StatefulWidget {
   @override
   State<AdminPage> createState() => _AdminPageState();
 }
+
 class _AdminPageState extends State<AdminPage> {
   String _tab = 'overview';
 
@@ -79,62 +80,60 @@ class _AdminPageState extends State<AdminPage> {
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final t in _tabs)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InkWell(
-                          onTap: () => setState(() => _tab = t.$1),
+              // Wrap (not horizontal scroll): with 13 tabs the last one (日志) was
+              // clipped at 1280 logical width with no visible scroll affordance.
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final t in _tabs)
+                    InkWell(
+                      onTap: () => setState(() => _tab = t.$1),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _tab == t.$1
+                              ? VelaColors.fg
+                              : VelaColors.surface,
                           borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _tab == t.$1
-                                  ? VelaColors.fg
-                                  : VelaColors.surface,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: _tab == t.$1
-                                    ? VelaColors.fg
-                                    : VelaColors.line,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  t.$3,
-                                  size: 15,
-                                  color: _tab == t.$1
-                                      ? VelaColors.bg
-                                      : VelaColors.muted,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  t.$2,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: _tab == t.$1
-                                        ? VelaColors.bg
-                                        : VelaColors.muted,
-                                    fontWeight: _tab == t.$1
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ],
-                            ),
+                          border: Border.all(
+                            color: _tab == t.$1
+                                ? VelaColors.fg
+                                : VelaColors.line,
                           ),
                         ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              t.$3,
+                              size: 15,
+                              color: _tab == t.$1
+                                  ? VelaColors.bg
+                                  : VelaColors.muted,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              t.$2,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _tab == t.$1
+                                    ? VelaColors.bg
+                                    : VelaColors.muted,
+                                fontWeight: _tab == t.$1
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ],
           ),

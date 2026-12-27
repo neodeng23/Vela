@@ -48,8 +48,7 @@ class _InvalidTabState extends State<_InvalidTab> {
     final ok = await confirmAction(
       context,
       title: '清理失效媒体记录',
-      message:
-          '清理全部 $_total 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。',
+      message: '清理全部 $_total 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。',
       confirmLabel: '清理',
       destructive: true,
     );

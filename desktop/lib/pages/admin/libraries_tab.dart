@@ -275,7 +275,10 @@ class _CreateLibraryFormState extends State<_CreateLibraryForm> {
                 width: 200,
                 child: DropdownButtonFormField<String>(
                   initialValue: _kind,
-                  decoration: const InputDecoration(labelText: '类型', isDense: true),
+                  decoration: const InputDecoration(
+                    labelText: '类型',
+                    isDense: true,
+                  ),
                   dropdownColor: VelaColors.surface2,
                   items: const [
                     DropdownMenuItem(value: 'jav', child: Text('JAV 有码（jav）')),
@@ -283,10 +286,16 @@ class _CreateLibraryFormState extends State<_CreateLibraryForm> {
                       value: 'jav_western',
                       child: Text('JAV 欧美（jav_western）'),
                     ),
-                    DropdownMenuItem(value: 'jav_fc2', child: Text('FC2（jav_fc2）')),
+                    DropdownMenuItem(
+                      value: 'jav_fc2',
+                      child: Text('FC2（jav_fc2）'),
+                    ),
                     DropdownMenuItem(value: 'mixed', child: Text('混合（mixed）')),
                     DropdownMenuItem(value: 'movie', child: Text('电影（movie）')),
-                    DropdownMenuItem(value: 'series', child: Text('剧集（series）')),
+                    DropdownMenuItem(
+                      value: 'series',
+                      child: Text('剧集（series）'),
+                    ),
                   ],
                   onChanged: (v) => setState(() => _kind = v ?? 'jav'),
                 ),
@@ -295,7 +304,10 @@ class _CreateLibraryFormState extends State<_CreateLibraryForm> {
                 width: 200,
                 child: DropdownButtonFormField<String>(
                   initialValue: _source,
-                  decoration: const InputDecoration(labelText: '来源', isDense: true),
+                  decoration: const InputDecoration(
+                    labelText: '来源',
+                    isDense: true,
+                  ),
                   dropdownColor: VelaColors.surface2,
                   items: const [
                     DropdownMenuItem(value: '115', child: Text('115 网盘')),
@@ -475,9 +487,7 @@ class _LibraryCardState extends State<_LibraryCard> {
                     Text(
                       l.rootPath.isNotEmpty
                           ? l.rootPath
-                          : (l.rootCid.isNotEmpty
-                                ? 'cid ${l.rootCid}'
-                                : '—'),
+                          : (l.rootCid.isNotEmpty ? 'cid ${l.rootCid}' : '—'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -492,8 +502,7 @@ class _LibraryCardState extends State<_LibraryCard> {
               OutlinedButton(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) =>
-                        LibraryPage(api: widget.api, library: l),
+                    builder: (_) => LibraryPage(api: widget.api, library: l),
                   ),
                 ),
                 style: OutlinedButton.styleFrom(

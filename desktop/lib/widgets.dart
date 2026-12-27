@@ -218,8 +218,12 @@ class PosterCard extends StatelessWidget {
     final frameShape = shape ?? item.coverShape;
     final frameAspect = frameShape == 'landscape' ? 3 / 2 : 2 / 3;
     final aspect = item.posterAspect;
-    final contain = aspect > 0 && (aspect / frameAspect > 1.35 || frameAspect / aspect > 1.35);
-    final imgUrl = item.posterId > 0 ? api.imageUrl(item.posterId, width: 300) : '';
+    final contain =
+        aspect > 0 &&
+        (aspect / frameAspect > 1.35 || frameAspect / aspect > 1.35);
+    final imgUrl = item.posterId > 0
+        ? api.imageUrl(item.posterId, width: 300)
+        : '';
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
@@ -236,14 +240,18 @@ class PosterCard extends StatelessWidget {
                       children: [
                         if (contain)
                           ImageFiltered(
-                            imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                            imageFilter: ImageFilter.blur(
+                              sigmaX: 18,
+                              sigmaY: 18,
+                            ),
                             child: Opacity(
                               opacity: 0.55,
                               child: Image.network(
                                 imgUrl,
                                 fit: BoxFit.cover,
                                 filterQuality: FilterQuality.low,
-                                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                errorBuilder: (_, _, _) =>
+                                    const SizedBox.shrink(),
                               ),
                             ),
                           ),
@@ -337,35 +345,30 @@ class _PosterPlaceholder extends StatelessWidget {
   }
 }
 
-/// Responsive poster grid. When [shrinkWrap] is true it sizes to its content
-/// (used inside a page-level ListView); otherwise it fills the parent and
-/// needs a [controller].
-class PosterGrid extends StatelessWidget {
-  const PosterGrid({
+/// Responsive poster grid as a sliver: rows are built on demand, so pages that
+/// append pages on scroll don't mount every loaded card at once. Pages compose
+/// it inside a [CustomScrollView] (usually after a SliverList of header /
+/// filter widgets).
+class PosterGridSliver extends StatelessWidget {
+  const PosterGridSliver({
     super.key,
     required this.api,
     required this.items,
     required this.onTap,
-    this.controller,
-    this.shrinkWrap = false,
-    this.footerSliver,
-    this.padding = const EdgeInsets.fromLTRB(24, 8, 24, 24),
+    this.padding = EdgeInsets.zero,
   });
 
   final ApiClient api;
   final List<WorkCard> items;
   final void Function(WorkCard item) onTap;
-  final ScrollController? controller;
-  final bool shrinkWrap;
-  final Widget? footerSliver;
   final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
+    return SliverLayoutBuilder(
       builder: (context, constraints) {
         const spacing = 14.0;
-        final usable = constraints.maxWidth - padding.horizontal;
+        final usable = constraints.crossAxisExtent - padding.horizontal;
         final cols = ((usable + spacing) / (215 + spacing)).floor().clamp(
           2,
           12,
@@ -380,51 +383,44 @@ class PosterGrid extends StatelessWidget {
           }
         }
         final gridShape = landscape > portrait ? 'landscape' : 'portrait';
-        final rows = <Widget>[];
-        for (var start = 0; start < items.length; start += cols) {
+        final rowCount = (items.length + cols - 1) ~/ cols;
+        Widget rowAt(int index) {
+          final start = index * cols;
           final chunk = items.sublist(
             start,
             start + cols > items.length ? items.length : start + cols,
           );
-          rows.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var c = 0; c < cols; c++) ...[
-                    if (c > 0) const SizedBox(width: spacing),
-                    Expanded(
-                      child: c < chunk.length
-                          ? PosterCard(
-                              api: api,
-                              item: chunk[c],
-                              shape: gridShape,
-                              onTap: () => onTap(chunk[c]),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        }
-        if (shrinkWrap) {
           return Padding(
-            padding: padding,
-            child: Column(children: rows),
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var c = 0; c < cols; c++) ...[
+                  if (c > 0) const SizedBox(width: spacing),
+                  Expanded(
+                    child: c < chunk.length
+                        ? PosterCard(
+                            api: api,
+                            item: chunk[c],
+                            shape: gridShape,
+                            onTap: () => onTap(chunk[c]),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
           );
         }
-        return CustomScrollView(
-          controller: controller,
-          slivers: [
-            SliverPadding(
-              padding: padding,
-              sliver: SliverList(delegate: SliverChildListDelegate(rows)),
+
+        return SliverPadding(
+          padding: padding,
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => rowAt(i),
+              childCount: rowCount,
             ),
-            if (footerSliver != null) footerSliver!,
-          ],
+          ),
         );
       },
     );
@@ -556,7 +552,11 @@ Future<bool> confirmAction(
       title: Text(title, style: const TextStyle(fontSize: 16)),
       content: Text(
         message,
-        style: const TextStyle(fontSize: 13, color: VelaColors.muted, height: 1.6),
+        style: const TextStyle(
+          fontSize: 13,
+          color: VelaColors.muted,
+          height: 1.6,
+        ),
       ),
       actions: [
         TextButton(
@@ -565,7 +565,9 @@ Future<bool> confirmAction(
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: destructive ? Colors.red.shade700 : VelaColors.accent,
+            backgroundColor: destructive
+                ? Colors.red.shade700
+                : VelaColors.accent,
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(confirmLabel),

@@ -27,12 +27,22 @@ part 'admin/settings_tab.dart';
 part 'admin/logs_tab.dart';
 
 class AdminPage extends StatefulWidget {
-  const AdminPage({super.key, required this.api, this.onRestartLocalServer});
+  const AdminPage({
+    super.key,
+    required this.api,
+    this.onRestartLocalServer,
+    this.active = true,
+  });
   final ApiClient api;
 
   /// Standalone mode only: stop + respawn the bundled server (applies a pulled
   /// data snapshot). Null in connect mode, which hides the pull section.
   final Future<void> Function()? onRestartLocalServer;
+
+  /// Whether this page is the visible Shell tab. The Shell keeps every page
+  /// alive in an IndexedStack, so tabs that poll (日志) need to know when
+  /// they are off screen and pause.
+  final bool active;
 
   @override
   State<AdminPage> createState() => _AdminPageState();
@@ -159,7 +169,7 @@ class _AdminPageState extends State<AdminPage> {
               api: widget.api,
               onRestartLocalServer: widget.onRestartLocalServer,
             ),
-            'logs' => _LogsTab(api: widget.api),
+            'logs' => _LogsTab(api: widget.api, active: widget.active),
             _ => const SizedBox.shrink(),
           },
         ),

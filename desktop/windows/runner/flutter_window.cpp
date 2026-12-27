@@ -52,6 +52,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
   // Give Flutter, including plugins, an opportunity to handle window messages.
+  // The whole block (including the font-change reload below) must stay inside
+  // the null check: after OnDestroy() sets flutter_controller_ to nullptr the
+  // window can still receive messages (e.g. a WM_FONTCHANGE broadcast) before
+  // it is fully torn down.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
@@ -59,12 +63,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
-  }
-
-  switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+    switch (message) {
+      case WM_FONTCHANGE:
+        flutter_controller_->engine()->ReloadSystemFonts();
+        break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

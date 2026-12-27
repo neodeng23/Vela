@@ -116,9 +116,7 @@ class _PeopleTabState extends State<_PeopleTab> {
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: _category == c.$1
-                          ? VelaColors.fg
-                          : Colors.white12,
+                      color: _category == c.$1 ? VelaColors.fg : Colors.white12,
                     ),
                   ),
                   child: Text(

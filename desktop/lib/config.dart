@@ -98,9 +98,7 @@ class TlsPinStore {
       if (_file.existsSync()) {
         final doc = jsonDecode(_file.readAsStringSync());
         if (doc is Map) {
-          _pins = {
-            for (final e in doc.entries) '${e.key}': '${e.value}',
-          };
+          _pins = {for (final e in doc.entries) '${e.key}': '${e.value}'};
           return _pins!;
         }
       }
@@ -111,8 +109,7 @@ class TlsPinStore {
     return _pins!;
   }
 
-  static String keyOf(String host, int port) =>
-      '${host.toLowerCase()}:$port';
+  static String keyOf(String host, int port) => '${host.toLowerCase()}:$port';
 
   /// Returns true when [fingerprint] matches the pin stored for host:port,
   /// or pins it on first use. A mismatch returns false (connection refused).

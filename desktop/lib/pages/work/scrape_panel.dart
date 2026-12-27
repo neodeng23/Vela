@@ -67,14 +67,18 @@ class _ScrapePanelState extends State<_ScrapePanel> {
       final m = asMap(res);
       final status = asStr(m['status']);
       final sources = asMapList(m['sources'])
-          .map((s) => '${asStr(s['source'])}: ${asStr(s['status'])}${asStr(s['error']).isNotEmpty ? '（${asStr(s['error'])}）' : ''}')
+          .map(
+            (s) =>
+                '${asStr(s['source'])}: ${asStr(s['status'])}${asStr(s['error']).isNotEmpty ? '（${asStr(s['error'])}）' : ''}',
+          )
           .join('；');
       setState(() {
         if (status == 'ok') {
           final n = (m['fields'] is List) ? (m['fields'] as List).length : 0;
           _msg = '完成：已应用 $n 个字段${sources.isNotEmpty ? ' · $sources' : ''}';
         } else {
-          _msg = '未生效：${status.isEmpty ? '未知状态' : status}${sources.isNotEmpty ? ' · $sources' : ''}';
+          _msg =
+              '未生效：${status.isEmpty ? '未知状态' : status}${sources.isNotEmpty ? ' · $sources' : ''}';
         }
       });
       if (status == 'ok') widget.onDone();
@@ -357,8 +361,7 @@ class _ScrapePanelState extends State<_ScrapePanel> {
                                         value:
                                             _checked[asStr(f['key'])] == true,
                                         onChanged: (v) => setState(() {
-                                          _checked[asStr(f['key'])] =
-                                              v == true;
+                                          _checked[asStr(f['key'])] = v == true;
                                         }),
                                         visualDensity: VisualDensity.compact,
                                       ),

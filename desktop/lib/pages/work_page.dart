@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -22,6 +23,12 @@ part 'work/manual_scrape_dialog.dart';
 part 'work/user_dims.dart';
 part 'work/climax_button.dart';
 part 'work/decrack_toggle.dart';
+
+/// 「实际路径  库名 / 相对路径」一行（文件没带库名时回退到作品的库名）。
+String _actualPathLabel(MediaFileRef f, WorkDetail d) {
+  final libName = f.libraryName.isNotEmpty ? f.libraryName : d.libraryName;
+  return '实际路径  ${libName.isNotEmpty ? '$libName / ' : ''}${f.relativePath}';
+}
 
 class WorkDetailPage extends StatefulWidget {
   const WorkDetailPage({
@@ -531,7 +538,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                     Padding(
                                       padding: const EdgeInsets.only(bottom: 2),
                                       child: Text(
-                                        '实际路径  ${(f.libraryName.isNotEmpty ? f.libraryName : d.libraryName).isNotEmpty ? '${f.libraryName.isNotEmpty ? f.libraryName : d.libraryName} / ' : ''}${f.relativePath}',
+                                        _actualPathLabel(f, d),
                                         style: const TextStyle(
                                           fontSize: 12,
                                           height: 1.5,

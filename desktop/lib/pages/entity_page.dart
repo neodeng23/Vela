@@ -250,7 +250,8 @@ class _EntityPageState extends State<EntityPage> {
         } else if (status == 'not_found') {
           _msg = '资料源没有找到这位演员';
         } else {
-          _msg = '抓取失败：${asStr(m['error']).isEmpty ? status : asStr(m['error'])}';
+          _msg =
+              '抓取失败：${asStr(m['error']).isEmpty ? status : asStr(m['error'])}';
         }
       });
       await _load();
@@ -288,304 +289,333 @@ class _EntityPageState extends State<EntityPage> {
     final title = widget.kind == 'person'
         ? (person?.name ?? '演员')
         : (_tag?.name ?? '标签');
-    return ListView(
+    return CustomScrollView(
       controller: _scrollCtrl,
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: () {
-                final nav = Navigator.of(context);
-                if (nav.canPop()) {
-                  nav.pop();
-                } else {
-                  nav.popUntil((r) => r.isFirst);
-                }
-              },
-              icon: const Icon(Icons.arrow_back, size: 15),
-              label: const Text('返回'),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-            ),
-          ),
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            if (person != null)
-              ClipOval(
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: person.imageId > 0
-                      ? VelaImage(
-                          api: widget.api,
-                          url: '/image/${person.imageId}',
-                          width: 200,
-                        )
-                      : Container(
-                          color: VelaColors.surface2,
-                          alignment: Alignment.center,
-                          child: Text(
-                            title.isNotEmpty ? title.substring(0, 1) : '?',
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                              color: VelaColors.muted,
-                            ),
-                          ),
-                        ),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      final nav = Navigator.of(context);
+                      if (nav.canPop()) {
+                        nav.pop();
+                      } else {
+                        nav.popUntil((r) => r.isFirst);
+                      }
+                    },
+                    icon: const Icon(Icons.arrow_back, size: 15),
+                    label: const Text('返回'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                  ),
                 ),
               ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (person != null)
-                        VelaTag(
-                          personCategoryLabels[person.category] ?? '未分类',
-                        ),
-                      if (person != null && person.kind.isNotEmpty)
-                        VelaTag(person.kind),
-                      if (works != null)
-                        Text(
-                          '共 ${works.total} 部',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: VelaColors.muted,
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (person != null && person.profileFacts.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        person.profileFacts.join(' · '),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: VelaColors.muted,
-                        ),
-                      ),
-                    ),
-                  if (person != null &&
-                      person.aliases
-                          .where((a) => a.isNotEmpty && a != person.name)
-                          .isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          const Text(
-                            '曾用名 / 别名',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: VelaColors.dim,
-                            ),
-                          ),
-                          for (final a in person.aliases.where(
-                            (a) => a.isNotEmpty && a != person.name,
-                          ))
-                            VelaTag(a),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (person != null) ...[
-              if (person.scrapeProfile) ...[
-                OutlinedButton.icon(
-                  onPressed: _profileBusy ? null : _scrapeProfile,
-                  icon: _profileBusy
-                      ? const SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.download_outlined, size: 16),
-                  label: Text(_profileBusy ? '抓取中…' : '抓取资料'),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              OutlinedButton.icon(
-                onPressed: _pickAvatar,
-                icon: const Icon(Icons.image_outlined, size: 16),
-                label: const Text('更换头像'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-              const SizedBox(width: 8),
-              DropdownButton<String>(
-                value: person.category.isEmpty ? 'other' : person.category,
-                dropdownColor: VelaColors.surface2,
-                underline: const SizedBox.shrink(),
-                style: const TextStyle(fontSize: 12, color: VelaColors.fg),
-                items: [
-                  for (final e in personCategoryLabels.entries)
-                    DropdownMenuItem(value: e.key, child: Text(e.value)),
-                ],
-                onChanged: _catBusy
-                    ? null
-                    : (v) {
-                        if (v != null) _setCategory(v);
-                      },
-              ),
-            ],
-          ],
-        ),
-        if (_msg.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              _msg,
-              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-            ),
-          ),
-        if (person != null && _candidates.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: VelaColors.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '可能重复的演员',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 2),
-                const Text(
-                  '按名字相似或 Gfriends 头像匹配；点「不是同一人」后两边都不再提示。',
-                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
-                ),
-                const SizedBox(height: 8),
-                for (final c in _candidates)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: VelaColors.bg.withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.white10),
-                      ),
-                      child: Row(
-                        children: [
-                          InkWell(
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => EntityPage(
-                                    api: widget.api,
-                                    kind: 'person',
-                                    id: c.person.id,
+                  if (person != null)
+                    ClipOval(
+                      child: SizedBox(
+                        width: 64,
+                        height: 64,
+                        child: person.imageId > 0
+                            ? VelaImage(
+                                api: widget.api,
+                                url: '/image/${person.imageId}',
+                                width: 200,
+                              )
+                            : Container(
+                                color: VelaColors.surface2,
+                                alignment: Alignment.center,
+                                child: Text(
+                                  title.isNotEmpty
+                                      ? title.substring(0, 1)
+                                      : '?',
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                    color: VelaColors.muted,
                                   ),
                                 ),
-                              );
-                            },
+                              ),
+                      ),
+                    ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (person != null)
+                              VelaTag(
+                                personCategoryLabels[person.category] ?? '未分类',
+                              ),
+                            if (person != null && person.kind.isNotEmpty)
+                              VelaTag(person.kind),
+                            if (works != null)
+                              Text(
+                                '共 ${works.total} 部',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: VelaColors.muted,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (person != null && person.profileFacts.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
                             child: Text(
-                              c.person.name,
+                              person.profileFacts.join(' · '),
                               style: const TextStyle(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              '${c.person.workCount} 部'
-                              '${c.reasons.map((r) => ' · ${_mergeReasonLabels[r] ?? r}').join()}'
-                              ' · 分数 ${c.score}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
                                 color: VelaColors.muted,
                               ),
                             ),
                           ),
-                          OutlinedButton(
-                            onPressed: _dismissBusy == null && _mergeBusy == null
-                                ? () => _dismissCandidate(c.person)
-                                : null,
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              foregroundColor: VelaColors.dim,
-                            ),
-                            child: Text(
-                              _dismissBusy == c.person.id ? '处理中…' : '不是同一人',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OutlinedButton(
-                            onPressed: _mergeBusy == null && _dismissBusy == null
-                                ? () => _merge(c.person)
-                                : null,
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                            ),
-                            child: Text(
-                              _mergeBusy == c.person.id ? '合并中…' : '合并到当前',
-                              style: const TextStyle(fontSize: 11),
+                        if (person != null &&
+                            person.aliases
+                                .where((a) => a.isNotEmpty && a != person.name)
+                                .isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  '曾用名 / 别名',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: VelaColors.dim,
+                                  ),
+                                ),
+                                for (final a in person.aliases.where(
+                                  (a) => a.isNotEmpty && a != person.name,
+                                ))
+                                  VelaTag(a),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
+                  if (person != null) ...[
+                    if (person.scrapeProfile) ...[
+                      OutlinedButton.icon(
+                        onPressed: _profileBusy ? null : _scrapeProfile,
+                        icon: _profileBusy
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.download_outlined, size: 16),
+                        label: Text(_profileBusy ? '抓取中…' : '抓取资料'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    OutlinedButton.icon(
+                      onPressed: _pickAvatar,
+                      icon: const Icon(Icons.image_outlined, size: 16),
+                      label: const Text('更换头像'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: person.category.isEmpty
+                          ? 'other'
+                          : person.category,
+                      dropdownColor: VelaColors.surface2,
+                      underline: const SizedBox.shrink(),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.fg,
+                      ),
+                      items: [
+                        for (final e in personCategoryLabels.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                      onChanged: _catBusy
+                          ? null
+                          : (v) {
+                              if (v != null) _setCategory(v);
+                            },
+                    ),
+                  ],
+                ],
+              ),
+              if (_msg.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    _msg,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                ),
+              if (person != null && _candidates.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: VelaColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.06),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '可能重复的演员',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        '按名字相似或 Gfriends 头像匹配；点「不是同一人」后两边都不再提示。',
+                        style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final c in _candidates)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: VelaColors.bg.withValues(alpha: 0.5),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.white10),
+                            ),
+                            child: Row(
+                              children: [
+                                InkWell(
+                                  onTap: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => EntityPage(
+                                          api: widget.api,
+                                          kind: 'person',
+                                          id: c.person.id,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    c.person.name,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    '${c.person.workCount} 部'
+                                    '${c.reasons.map((r) => ' · ${_mergeReasonLabels[r] ?? r}').join()}'
+                                    ' · 分数 ${c.score}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: VelaColors.muted,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton(
+                                  onPressed:
+                                      _dismissBusy == null && _mergeBusy == null
+                                      ? () => _dismissCandidate(c.person)
+                                      : null,
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    foregroundColor: VelaColors.dim,
+                                  ),
+                                  child: Text(
+                                    _dismissBusy == c.person.id
+                                        ? '处理中…'
+                                        : '不是同一人',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                OutlinedButton(
+                                  onPressed:
+                                      _mergeBusy == null && _dismissBusy == null
+                                      ? () => _merge(c.person)
+                                      : null,
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _mergeBusy == c.person.id
+                                        ? '合并中…'
+                                        : '合并到当前',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
-            ),
+              if (works != null && works.items.isNotEmpty)
+                const SizedBox(height: 8),
+            ]),
           ),
-        ],
-        if (works != null && works.items.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          PosterGrid(
+        ),
+        if (works != null && works.items.isNotEmpty)
+          PosterGridSliver(
             api: widget.api,
             items: works.items,
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
             onTap: (w) {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -598,7 +628,7 @@ class _EntityPageState extends State<EntityPage> {
               );
             },
           ),
-        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 40)),
       ],
     );
   }

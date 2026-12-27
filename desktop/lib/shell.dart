@@ -290,6 +290,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         SearchPage(api: api, scope: scope),
         AdminPage(
           api: api,
+          active: _tab == 3,
           onRestartLocalServer: widget.config.isStandalone
               ? _restartLocalServer
               : null,
@@ -597,6 +598,28 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
   int? _lastTapId;
   DateTime? _lastTapAt;
 
+  // 展开宽度要量 8 个库的字宽（TextPainter），输入没变就不重量——Shell 任何
+  // setState（切 tab 等）都会重建这棵树，不必每次都算。
+  Object? _widthKey;
+  double _width = 0;
+
+  double _expandedWidth(BuildContext context, LibraryScope scope) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final key = Object.hash(
+      scaler.scale(14),
+      scope.filtered,
+      scope.isNone,
+      scope.libraries.length,
+      Object.hashAll(
+        scope.libraries.map((l) => Object.hash(l.id, l.name, l.videoCount)),
+      ),
+    );
+    if (_widthKey == key) return _width;
+    _widthKey = key;
+    _width = _railExpandedWidth(context, scope);
+    return _width;
+  }
+
   // 单击切换该库显示/隐藏；400ms 内双击同一个库 = 只看这个库（单选）。
   void _handleLibraryTap(int id) {
     final now = DateTime.now();
@@ -622,7 +645,7 @@ class _SideLibraryRailState extends State<_SideLibraryRail> {
     return AnimatedBuilder(
       animation: scope,
       builder: (context, _) {
-        final width = expanded ? _railExpandedWidth(context, scope) : 48.0;
+        final width = expanded ? _expandedWidth(context, scope) : 48.0;
         return SizedBox(
           width: width,
           child: ListView(

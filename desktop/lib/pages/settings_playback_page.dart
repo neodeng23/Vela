@@ -74,7 +74,10 @@ class _SettingsPlaybackPageState extends State<SettingsPlaybackPage> {
                 _section('字幕与轨道', [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('记住音轨 / 字幕选择', style: TextStyle(fontSize: 14)),
+                    title: const Text(
+                      '记住音轨 / 字幕选择',
+                      style: TextStyle(fontSize: 14),
+                    ),
                     subtitle: const Text(
                       '按作品记住上次选择的音轨和字幕轨（存服务端 play_progress）',
                       style: TextStyle(fontSize: 12, color: VelaColors.muted),
@@ -126,41 +129,25 @@ class _SettingsPlaybackPageState extends State<SettingsPlaybackPage> {
                         child: _dropdown(
                           '字幕字号',
                           _subtitleSize.toString(),
-                          {
-                            '16': '小（16px）',
-                            '22': '中（22px）',
-                            '28': '大（28px）',
-                          },
-                          (v) => setState(
-                            () => _subtitleSize = int.parse(v!),
-                          ),
+                          {'16': '小（16px）', '22': '中（22px）', '28': '大（28px）'},
+                          (v) => setState(() => _subtitleSize = int.parse(v!)),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: _dropdown(
-                          '字幕颜色',
-                          _subtitleColor,
-                          const {
-                            '#ffffff': '白色',
-                            '#ffe27a': '黄色',
-                            '#7df9ff': '青色',
-                          },
-                          (v) => setState(() => _subtitleColor = v!),
-                        ),
+                        child: _dropdown('字幕颜色', _subtitleColor, const {
+                          '#ffffff': '白色',
+                          '#ffe27a': '黄色',
+                          '#7df9ff': '青色',
+                        }, (v) => setState(() => _subtitleColor = v!)),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: _dropdown(
-                          '字幕背景',
-                          _subtitleBackground,
-                          const {
-                            'transparent': '透明',
-                            'rgba(0,0,0,0.65)': '半透明黑',
-                            '#000000': '纯黑',
-                          },
-                          (v) => setState(() => _subtitleBackground = v!),
-                        ),
+                        child: _dropdown('字幕背景', _subtitleBackground, const {
+                          'transparent': '透明',
+                          'rgba(0,0,0,0.65)': '半透明黑',
+                          '#000000': '纯黑',
+                        }, (v) => setState(() => _subtitleBackground = v!)),
                       ),
                     ],
                   ),
@@ -267,7 +254,10 @@ class _SettingsPlaybackPageState extends State<SettingsPlaybackPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: VelaColors.muted)),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+        ),
         const SizedBox(height: 4),
         DropdownButtonFormField<String>(
           initialValue: options.containsKey(value) ? value : options.keys.first,
@@ -287,10 +277,7 @@ class _SettingsPlaybackPageState extends State<SettingsPlaybackPage> {
     final v = value.trim();
     if (v == 'transparent') return Colors.transparent;
     if (v.startsWith('rgba')) {
-      final parts = v
-          .replaceAll('rgba(', '')
-          .replaceAll(')', '')
-          .split(',');
+      final parts = v.replaceAll('rgba(', '').replaceAll(')', '').split(',');
       if (parts.length == 4) {
         final r = int.tryParse(parts[0].trim()) ?? 0;
         final g = int.tryParse(parts[1].trim()) ?? 0;

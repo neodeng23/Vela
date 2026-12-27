@@ -3,8 +3,12 @@ part of '../admin_page.dart';
 // ─────────────────────────── Logs ───────────────────────────
 
 class _LogsTab extends StatefulWidget {
-  const _LogsTab({required this.api});
+  const _LogsTab({required this.api, required this.active});
   final ApiClient api;
+
+  /// 管理区整页是否在前台（Shell 的 IndexedStack 不会销毁它）；不在前台时
+  /// 停止 5 秒轮询，回到前台立刻补一次。
+  final bool active;
 
   @override
   State<_LogsTab> createState() => _LogsTabState();
@@ -23,7 +27,15 @@ class _LogsTabState extends State<_LogsTab> {
   void initState() {
     super.initState();
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (widget.active) _load();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _LogsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
   }
 
   @override
@@ -80,10 +92,7 @@ class _LogsTabState extends State<_LogsTab> {
                   const SizedBox(height: 2),
                   const Text(
                     '服务端 slog 输出；每 5 秒刷新。右上角选择取最后多少行（最多 2000 行）。',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: VelaColors.muted,
-                    ),
+                    style: TextStyle(fontSize: 12, color: VelaColors.muted),
                   ),
                 ],
               ),

@@ -13,4 +13,5 @@ String desktopConfigPath() =>
 
 /// Trust-on-first-use pins for the backend's self-signed HTTPS certificate
 /// (host:port -> SHA-1 fingerprint), kept next to desktop.json.
-String tlsPinsPath() => '${toolDataDir()}${Platform.pathSeparator}tls_pins.json';
+String tlsPinsPath() =>
+    '${toolDataDir()}${Platform.pathSeparator}tls_pins.json';

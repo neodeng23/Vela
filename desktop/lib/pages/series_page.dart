@@ -60,11 +60,8 @@ class _SeriesPageState extends State<SeriesPage> {
   Future<void> _openEpisode(SeriesDetail d, SeriesEpisode ep) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => WorkDetailPage(
-          api: widget.api,
-          workId: ep.id,
-          title: ep.title,
-        ),
+        builder: (_) =>
+            WorkDetailPage(api: widget.api, workId: ep.id, title: ep.title),
       ),
     );
     if (mounted) _load();
@@ -170,7 +167,8 @@ class _SeriesPageState extends State<SeriesPage> {
                     opacity: 0.25,
                     child: VelaImage(
                       api: widget.api,
-                      url: '/image/${d.backdropId > 0 ? d.backdropId : d.posterId}',
+                      url:
+                          '/image/${d.backdropId > 0 ? d.backdropId : d.posterId}',
                       width: 1280,
                     ),
                   ),
@@ -336,8 +334,7 @@ String _seasonLabel(SeriesSeason season) {
   final name = season.name.trim();
   if (name.isEmpty) return base;
   final norm = name.replaceAll(RegExp(r'\s+'), '');
-  if (norm == base.replaceAll(' ', '') ||
-      norm == '第${season.seasonNumber}季') {
+  if (norm == base.replaceAll(' ', '') || norm == '第${season.seasonNumber}季') {
     return base;
   }
   return '$base · $name';
@@ -471,9 +468,7 @@ class _EpisodeRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ep.title.isNotEmpty
-                        ? ep.title
-                        : '第 ${ep.episodeNumber} 集',
+                    ep.title.isNotEmpty ? ep.title : '第 ${ep.episodeNumber} 集',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -503,10 +498,7 @@ class _EpisodeRow extends StatelessWidget {
                       else if (ep.positionSec > 0)
                         '看到 ${formatDuration(ep.positionSec)}',
                     ].join(' · '),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: VelaColors.dim,
-                    ),
+                    style: const TextStyle(fontSize: 11, color: VelaColors.dim),
                   ),
                 ],
               ),

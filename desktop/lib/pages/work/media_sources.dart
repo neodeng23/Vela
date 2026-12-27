@@ -61,13 +61,14 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
           ),
           const SizedBox(width: 8),
           DropdownButton<String>(
-            value: const [
-              'flat',
-              'equirect180',
-              'equirect360',
-              'stereo_sbs',
-              'stereo_tb',
-            ].contains(f.projection)
+            value:
+                const [
+                  'flat',
+                  'equirect180',
+                  'equirect360',
+                  'stereo_sbs',
+                  'stereo_tb',
+                ].contains(f.projection)
                 ? f.projection
                 : 'flat',
             dropdownColor: VelaColors.surface2,
@@ -100,7 +101,10 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             FilledButton(
               onPressed: widget.onPlay,
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 visualDensity: VisualDensity.compact,
               ),
               child: const Text('播放', style: TextStyle(fontSize: 12)),

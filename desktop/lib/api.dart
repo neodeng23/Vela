@@ -37,7 +37,11 @@ class ApiClient {
     // use: the first certificate for a host:port is pinned, a later different
     // one is refused (see TlsPinStore).
     _http.badCertificateCallback = (cert, host, port) {
-      final ok = TlsPinStore.instance.trust(host, port, _hexFingerprint(cert.sha1));
+      final ok = TlsPinStore.instance.trust(
+        host,
+        port,
+        _hexFingerprint(cert.sha1),
+      );
       if (!ok) _tlsPinMismatch = '$host:$port';
       return ok;
     };
@@ -115,10 +119,13 @@ class ApiClient {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      final resp = await req
-          .close()
-          .timeout(timeout ?? const Duration(seconds: 40));
+      final resp = await req.close().timeout(
+        timeout ?? const Duration(seconds: 40),
+      );
       final text = await resp.transform(utf8.decoder).join();
+      // 一次成功的响应说明这次 TLS 握手是正常的：清掉之前失败时留下的
+      // pin 失配标记，免得之后的其它握手错误被误报成「证书和首次不一致」。
+      _tlsPinMismatch = null;
       return await _decodeResponse(resp, text);
     } on HandshakeException catch (e) {
       throw _tlsError(e);
@@ -176,7 +183,10 @@ class ApiClient {
           .openUrl(method, resolveUri(path))
           .timeout(const Duration(seconds: 15));
       req.headers.set('Accept', 'application/json');
-      req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
+      req.headers.set(
+        'Content-Type',
+        'multipart/form-data; boundary=$boundary',
+      );
       req.add(b.takeBytes());
       final resp = await req.close().timeout(const Duration(seconds: 90));
       final text = await resp.transform(utf8.decoder).join();
@@ -199,9 +209,9 @@ class ApiClient {
 
   Future<List<Library>> libraries() async {
     final j = await _request('GET', '/api/libraries');
-    return asMapList(j is Map ? j['items'] : null)
-        .map(Library.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(Library.fromJson).toList();
   }
 
   Future<WorkPage> works({
@@ -253,9 +263,9 @@ class ApiClient {
           ? {'library': '0'}
           : (libraryIds.isEmpty ? null : {'library': libraryIds.join(',')}),
     );
-    return asMapList(j is Map ? j['items'] : null)
-        .map(ContinueItem.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(ContinueItem.fromJson).toList();
   }
 
   Future<void> saveProgress(
@@ -316,9 +326,9 @@ class ApiClient {
 
   Future<List<LibraryCategory>> categories(int libraryId) async {
     final j = await _request('GET', '/api/libraries/$libraryId/categories');
-    return asMapList(j is Map ? j['items'] : null)
-        .map(LibraryCategory.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(LibraryCategory.fromJson).toList();
   }
 
   Future<SeriesDetail> series(int id) async {
@@ -344,9 +354,9 @@ class ApiClient {
       '/api/libraries/$libraryId/folders/media',
       query: {'path': path},
     );
-    return asMapList(j is Map ? j['items'] : null)
-        .map(FolderCoverCandidate.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(FolderCoverCandidate.fromJson).toList();
   }
 
   Future<void> setFolderCoverWork(
@@ -394,10 +404,7 @@ class ApiClient {
     final j = await _request(
       'GET',
       '/api/persons',
-      query: {
-        'limit': '$limit',
-        if (category.isNotEmpty) 'category': category,
-      },
+      query: {'limit': '$limit', if (category.isNotEmpty) 'category': category},
     );
     final map = asMap(j);
     final cats = <String, int>{};
@@ -412,21 +419,20 @@ class ApiClient {
   }
 
   Future<void> patchPersonCategory(int id, String category) async {
-    await _request(
-      'PATCH',
-      '/api/persons/$id',
-      body: {'category': category},
-    );
+    await _request('PATCH', '/api/persons/$id', body: {'category': category});
   }
 
   Future<List<MergeCandidate>> mergeCandidates(int id) async {
     final j = await _request('GET', '/api/persons/$id/merge-candidates');
-    return asMapList(j is Map ? j['items'] : null)
-        .map(MergeCandidate.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(MergeCandidate.fromJson).toList();
   }
 
-  Future<void> dismissMergeCandidate({required int personId, required int otherId}) async {
+  Future<void> dismissMergeCandidate({
+    required int personId,
+    required int otherId,
+  }) async {
     await _request(
       'POST',
       '/api/persons/$personId/merge-candidates/dismiss',
@@ -434,7 +440,10 @@ class ApiClient {
     );
   }
 
-  Future<void> mergePerson({required int sourceId, required int targetId}) async {
+  Future<void> mergePerson({
+    required int sourceId,
+    required int targetId,
+  }) async {
     await _request(
       'POST',
       '/api/persons/merge',
@@ -444,9 +453,9 @@ class ApiClient {
 
   Future<List<GfriendsItem>> gfriends(int id) async {
     final j = await _request('GET', '/api/persons/$id/gfriends');
-    return asMapList(j is Map ? j['items'] : null)
-        .map(GfriendsItem.fromJson)
-        .toList();
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(GfriendsItem.fromJson).toList();
   }
 
   Future<void> setAvatarUrl(
@@ -478,10 +487,7 @@ class ApiClient {
     await _multipart(
       'POST',
       '/api/persons/$personId/avatar',
-      fields: {
-        'source': 'upload',
-        if (crop != null) 'crop': jsonEncode(crop),
-      },
+      fields: {'source': 'upload', if (crop != null) 'crop': jsonEncode(crop)},
       filePath: filePath,
     );
   }
@@ -492,10 +498,14 @@ class ApiClient {
   }
 
   Future<List<Tag>> tags({int limit = 500, int? libraryId}) async {
-    final j = await _request('GET', '/api/tags', query: {
-      'limit': '$limit',
-      if (libraryId != null && libraryId > 0) 'library': '$libraryId',
-    });
+    final j = await _request(
+      'GET',
+      '/api/tags',
+      query: {
+        'limit': '$limit',
+        if (libraryId != null && libraryId > 0) 'library': '$libraryId',
+      },
+    );
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
   }
 
@@ -747,8 +757,7 @@ class ApiClient {
 
   Future<dynamic> duplicates() => _request('GET', '/api/duplicates/media');
 
-  Future<dynamic> duplicatesWorks() =>
-      _request('GET', '/api/duplicates/works');
+  Future<dynamic> duplicatesWorks() => _request('GET', '/api/duplicates/works');
 
   Future<void> dismissDuplicate(String kind, String key) async {
     await _request(
@@ -759,11 +768,7 @@ class ApiClient {
   }
 
   Future<void> restoreDuplicates(String kind) async {
-    await _request(
-      'DELETE',
-      '/api/duplicates/dismiss',
-      query: {'kind': kind},
-    );
+    await _request('DELETE', '/api/duplicates/dismiss', query: {'kind': kind});
   }
 
   Future<dynamic> resolveDuplicatesWorks({
@@ -785,7 +790,10 @@ class ApiClient {
     return asInt(asMap(j)['job_id']);
   }
 
-  Future<dynamic> deleteEmptyFolders(int libraryId, List<Map<String, dynamic>> items) async {
+  Future<dynamic> deleteEmptyFolders(
+    int libraryId,
+    List<Map<String, dynamic>> items,
+  ) async {
     return _request(
       'POST',
       '/api/libraries/$libraryId/empty-folders/delete',
@@ -862,7 +870,6 @@ class ApiClient {
     await _request('PUT', '/api/settings', body: {'key': key, 'value': value});
   }
 
-  /// GET /api/libraries without throwing: used to probe that a server is up.
   /// Asks the local server to download a full data snapshot from another
   /// Vela backend (standalone mode). The server waits until the whole archive
   /// (≈3 GB on the LAN) is on disk, so allow up to an hour.
@@ -876,6 +883,7 @@ class ApiClient {
     return asMap(j);
   }
 
+  /// GET /api/libraries without throwing: used to probe that a server is up.
   Future<bool> ping() async {
     try {
       final j = await _request('GET', '/api/libraries');

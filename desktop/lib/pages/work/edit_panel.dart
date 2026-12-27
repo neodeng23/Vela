@@ -143,8 +143,7 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
     }
     final castIds = _cast.map((c) => c.id).toList();
     final initialIds = _initialCast.map((c) => c.id).toList();
-    if (castIds.length != initialIds.length ||
-        List.generate(castIds.length, (i) => castIds[i] != initialIds[i]).any((x) => x)) {
+    if (!listEquals(castIds, initialIds)) {
       body['person_ids'] = castIds;
     }
     if (body.isEmpty) {
@@ -214,14 +213,15 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
                 ),
               ),
               DropdownButton<String>(
-                value: const [
-                  '',
-                  'censored',
-                  'amateur',
-                  'uncensored',
-                  'fc2',
-                  'western',
-                ].contains(_c['release_family']!.text)
+                value:
+                    const [
+                      '',
+                      'censored',
+                      'amateur',
+                      'uncensored',
+                      'fc2',
+                      'western',
+                    ].contains(_c['release_family']!.text)
                     ? _c['release_family']!.text
                     : '',
                 dropdownColor: VelaColors.surface2,
@@ -234,9 +234,8 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
                   DropdownMenuItem(value: 'fc2', child: Text('FC2')),
                   DropdownMenuItem(value: 'western', child: Text('欧美')),
                 ],
-                onChanged: (v) => setState(
-                  () => _c['release_family']!.text = v ?? '',
-                ),
+                onChanged: (v) =>
+                    setState(() => _c['release_family']!.text = v ?? ''),
               ),
             ],
           ),
@@ -259,9 +258,8 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
               for (final p in _cast)
                 InputChip(
                   label: Text(p.name, style: const TextStyle(fontSize: 12)),
-                  onDeleted: () => setState(
-                    () => _cast.removeWhere((x) => x.id == p.id),
-                  ),
+                  onDeleted: () =>
+                      setState(() => _cast.removeWhere((x) => x.id == p.id)),
                   visualDensity: VisualDensity.compact,
                 ),
               if (_cast.isEmpty)
@@ -333,7 +331,10 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
                       title: Text(p.name, style: const TextStyle(fontSize: 12)),
                       trailing: Text(
                         '${p.workCount} 部',
-                        style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: VelaColors.dim,
+                        ),
                       ),
                       onTap: () => _addActor(
                         PersonRef(

@@ -31,7 +31,6 @@ class _SearchPageState extends State<SearchPage> {
   List<WorkCard> _items = const [];
   List<Person> _persons = const [];
   List<Tag> _tags = const [];
-  List<Person>? _allPersons;
   List<Tag>? _allTags;
 
   @override
@@ -56,21 +55,13 @@ class _SearchPageState extends State<SearchPage> {
     if (_searched && _ctrl.text.trim().isNotEmpty) _search();
   }
 
-  Future<void> _loadDirs() async {
-    if (_allPersons == null) {
-      try {
-        final p = await widget.api.persons();
-        _allPersons = p.items;
-      } catch (_) {
-        _allPersons = const [];
-      }
-    }
-    if (_allTags == null) {
-      try {
-        _allTags = await widget.api.tags(limit: 2000);
-      } catch (_) {
-        _allTags = const [];
-      }
+  Future<void> _loadTags() async {
+    if (_allTags != null) return;
+    try {
+      // 标签表很小（几百个），一次拉全量后本地过滤；演员有几千条，走服务端 q。
+      _allTags = await widget.api.tags(limit: 2000);
+    } catch (_) {
+      _allTags = const [];
     }
   }
 
@@ -114,7 +105,10 @@ class _SearchPageState extends State<SearchPage> {
       _searched = true;
     });
     try {
-      await _loadDirs();
+      await _loadTags();
+      final personsFuture = widget.api
+          .searchPersons(q, limit: 30)
+          .then<List<Person>>((v) => v, onError: (_) => const <Person>[]);
       final res = await widget.api.works(
         q: q,
         limit: 120,
@@ -124,10 +118,7 @@ class _SearchPageState extends State<SearchPage> {
       _page = res.page;
       _total = res.total;
       final lower = q.toLowerCase();
-      final persons = (_allPersons ?? const <Person>[])
-          .where((p) => p.name.toLowerCase().contains(lower))
-          .take(30)
-          .toList();
+      final persons = await personsFuture;
       final tags = (_allTags ?? const <Tag>[])
           .where((t) => t.name.toLowerCase().contains(lower))
           .take(30)
@@ -206,99 +197,104 @@ class _SearchPageState extends State<SearchPage> {
         child: Text('没有找到结果', style: TextStyle(color: VelaColors.muted)),
       );
     }
-    return ListView(
+    return CustomScrollView(
       controller: _scrollCtrl,
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-      children: [
-        if (_persons.isNotEmpty) ...[
-          SectionTitle('演员', hint: '${_persons.length} 位'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final p in _persons)
-                InkWell(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => EntityPage(
-                        api: widget.api,
-                        kind: 'person',
-                        id: p.id,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              if (_persons.isNotEmpty) ...[
+                SectionTitle('演员', hint: '${_persons.length} 位'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final p in _persons)
+                      InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EntityPage(
+                              api: widget.api,
+                              kind: 'person',
+                              id: p.id,
+                            ),
+                          ),
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: VelaColors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: VelaColors.line),
+                          ),
+                          child: Text(
+                            '${p.name} · ${p.workCount} 部',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: VelaColors.surface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: VelaColors.line),
-                    ),
-                    child: Text(
-                      '${p.name} · ${p.workCount} 部',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
+                  ],
                 ),
-            ],
-          ),
-        ],
-        if (_tags.isNotEmpty) ...[
-          SectionTitle('标签', hint: '${_tags.length} 个'),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final t in _tags)
-                InkWell(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          EntityPage(api: widget.api, kind: 'tag', id: t.id),
-                    ),
-                  ),
-                  child: VelaTag(t.name),
+              ],
+              if (_tags.isNotEmpty) ...[
+                SectionTitle('标签', hint: '${_tags.length} 个'),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in _tags)
+                      InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EntityPage(
+                              api: widget.api,
+                              kind: 'tag',
+                              id: t.id,
+                            ),
+                          ),
+                        ),
+                        child: VelaTag(t.name),
+                      ),
+                  ],
                 ),
-            ],
+              ],
+              if (_items.isNotEmpty)
+                SectionTitle('影片', hint: '${_items.length} 条结果'),
+            ]),
           ),
-        ],
-        if (_items.isNotEmpty) ...[
-          SectionTitle('影片', hint: '${_items.length} 条结果'),
-          PosterGrid(
+        ),
+        if (_items.isNotEmpty)
+          PosterGridSliver(
             api: widget.api,
             items: _items,
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
-            onTap: (item) {
-              if (item.isSeries) {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SeriesPage(
-                      api: widget.api,
-                      seriesId: item.id,
-                      title: item.title,
-                    ),
-                  ),
-                );
-                return;
-              }
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => WorkDetailPage(
-                    api: widget.api,
-                    workId: item.id,
-                    title: item.title,
-                  ),
-                ),
-              );
-            },
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            onTap: _openItem,
           ),
-        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
       ],
+    );
+  }
+
+  void _openItem(WorkCard item) {
+    if (item.isSeries) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              SeriesPage(api: widget.api, seriesId: item.id, title: item.title),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            WorkDetailPage(api: widget.api, workId: item.id, title: item.title),
+      ),
     );
   }
 }

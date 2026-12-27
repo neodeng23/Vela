@@ -153,10 +153,7 @@ class _UnmatchedTabState extends State<_UnmatchedTab> {
           const Padding(
             padding: EdgeInsets.all(32),
             child: Center(
-              child: Text(
-                '没有未匹配文件',
-                style: TextStyle(color: VelaColors.muted),
-              ),
+              child: Text('没有未匹配文件', style: TextStyle(color: VelaColors.muted)),
             ),
           )
         else

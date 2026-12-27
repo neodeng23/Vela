@@ -193,9 +193,7 @@ class ManualScrapeDialogState extends State<ManualScrapeDialog> {
                                           if (_picking ==
                                               '${asStr(c['source'])}:${asStr(c['id'])}')
                                             const Padding(
-                                              padding: EdgeInsets.only(
-                                                left: 6,
-                                              ),
+                                              padding: EdgeInsets.only(left: 6),
                                               child: SizedBox(
                                                 width: 12,
                                                 height: 12,

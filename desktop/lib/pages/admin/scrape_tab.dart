@@ -113,7 +113,9 @@ class _ScrapeTabState extends State<_ScrapeTab> {
 
   Future<void> _saveRouting() async {
     try {
-      final decoded = jsonDecode(_draft.text.trim().isEmpty ? '{}' : _draft.text);
+      final decoded = jsonDecode(
+        _draft.text.trim().isEmpty ? '{}' : _draft.text,
+      );
       await widget.api.putScrapeRouting(decoded);
       if (!mounted) return;
       setState(() {
@@ -181,10 +183,7 @@ class _ScrapeTabState extends State<_ScrapeTab> {
                 runSpacing: spacing,
                 children: [
                   for (final s in _sources)
-                    SizedBox(
-                      width: width,
-                      child: _sourceCard(s),
-                    ),
+                    SizedBox(width: width, child: _sourceCard(s)),
                 ],
               );
             },
@@ -228,8 +227,7 @@ class _ScrapeTabState extends State<_ScrapeTab> {
                               ),
                             ),
                         ],
-                        onChanged: (v) =>
-                            setState(() => _batchLib = v ?? 0),
+                        onChanged: (v) => setState(() => _batchLib = v ?? 0),
                       ),
                     ),
                     SizedBox(
@@ -283,18 +281,15 @@ class _ScrapeTabState extends State<_ScrapeTab> {
               if (!_editing)
                 OutlinedButton(
                   onPressed: () {
-                    _draft.text = const JsonEncoder.withIndent('  ').convert(
-                      asMap(_routing['overrides']),
-                    );
+                    _draft.text = const JsonEncoder.withIndent(
+                      '  ',
+                    ).convert(asMap(_routing['overrides']));
                     setState(() => _editing = true);
                   },
                   child: const Text('高级覆盖（JSON）'),
                 )
               else ...[
-                FilledButton(
-                  onPressed: _saveRouting,
-                  child: const Text('保存'),
-                ),
+                FilledButton(onPressed: _saveRouting, child: const Text('保存')),
                 const SizedBox(width: 8),
                 OutlinedButton(
                   onPressed: () => setState(() => _editing = false),
@@ -453,10 +448,7 @@ class _ScrapeTabState extends State<_ScrapeTab> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(k, style: const TextStyle(fontSize: 10, color: VelaColors.dim)),
-        Text(
-          v,
-          style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-        ),
+        Text(v, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
       ],
     );
   }

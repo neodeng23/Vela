@@ -320,7 +320,9 @@ class _MoveDialogState extends State<_MoveDialog> {
   List<Map<String, dynamic>> get _visibleDirs {
     final q = _filterCtrl.text.trim().toLowerCase();
     if (q.isEmpty) return _dirs;
-    return _dirs.where((d) => asStr(d['name']).toLowerCase().contains(q)).toList();
+    return _dirs
+        .where((d) => asStr(d['name']).toLowerCase().contains(q))
+        .toList();
   }
 
   Future<void> _submit() async {
@@ -542,12 +544,10 @@ class _MoveDialogState extends State<_MoveDialog> {
                                             _filterCtrl.clear();
                                             if (t.source == '115') {
                                               setState(
-                                                () => _cidStack.add(
-                                                  (
-                                                    cid: asStr(d['key']),
-                                                    name: asStr(d['name']),
-                                                  ),
-                                                ),
+                                                () => _cidStack.add((
+                                                  cid: asStr(d['key']),
+                                                  name: asStr(d['name']),
+                                                )),
                                               );
                                             } else {
                                               setState(
@@ -576,14 +576,31 @@ class _MoveDialogState extends State<_MoveDialog> {
                                   ),
                                   onChanged: (_) => setState(() {}),
                                   onSubmitted: (_) {
-                                    final q = _filterCtrl.text.trim().toLowerCase();
-                                    final exact = _dirs.where((d) => asStr(d['name']).toLowerCase() == q).firstOrNull;
+                                    final q = _filterCtrl.text
+                                        .trim()
+                                        .toLowerCase();
+                                    final exact = _dirs
+                                        .where(
+                                          (d) =>
+                                              asStr(d['name']).toLowerCase() ==
+                                              q,
+                                        )
+                                        .firstOrNull;
                                     if (exact != null) {
                                       _filterCtrl.clear();
                                       if (t.source == '115') {
-                                        setState(() => _cidStack.add((cid: asStr(exact['key']), name: asStr(exact['name']))));
+                                        setState(
+                                          () => _cidStack.add((
+                                            cid: asStr(exact['key']),
+                                            name: asStr(exact['name']),
+                                          )),
+                                        );
                                       } else {
-                                        setState(() => _path = _path.isEmpty ? asStr(exact['name']) : '$_path/${asStr(exact['name'])}');
+                                        setState(
+                                          () => _path = _path.isEmpty
+                                              ? asStr(exact['name'])
+                                              : '$_path/${asStr(exact['name'])}',
+                                        );
                                       }
                                       _browse();
                                     } else {
@@ -594,7 +611,9 @@ class _MoveDialogState extends State<_MoveDialog> {
                               ),
                               const SizedBox(width: 6),
                               OutlinedButton(
-                                onPressed: _filterCtrl.text.trim().isEmpty ? null : _createFolder,
+                                onPressed: _filterCtrl.text.trim().isEmpty
+                                    ? null
+                                    : _createFolder,
                                 child: const Text('新建'),
                               ),
                             ],

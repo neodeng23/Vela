@@ -1186,6 +1186,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   Future<void> _pollSpeed() async {
     if (!mounted || _disposed) return;
+    if (!_opened || !_playing) {
+      // 没在播就不打服务端：不会在面板打开/暂停/出错时每秒发请求。
+      if (_speedBps != 0) setState(() => _speedBps = 0);
+      return;
+    }
     try {
       final st = await widget.api.streamStats(widget.fileId);
       if (!mounted || _disposed) return;

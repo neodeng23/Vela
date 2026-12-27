@@ -112,9 +112,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
 
   List<Map<String, dynamic>> get _empties {
     final det = asMap(_job?['detail']);
-    return asMapList(det['empty_folders'])
-        .where((f) => !_removed.contains(asStr(f['path'])))
-        .toList();
+    return asMapList(
+      det['empty_folders'],
+    ).where((f) => !_removed.contains(asStr(f['path']))).toList();
   }
 
   bool get _jobRunning {
@@ -128,24 +128,29 @@ class _OrganizeTabState extends State<_OrganizeTab> {
     final ok = await confirmAction(
       context,
       title: '删除空文件夹',
-      message: '删除 ${items.length} 个空文件夹？\n${src == '115' ? '115 上会进入回收站。' : '本地磁盘上直接删除文件夹（不可恢复）。'}',
+      message:
+          '删除 ${items.length} 个空文件夹？\n${src == '115' ? '115 上会进入回收站。' : '本地磁盘上直接删除文件夹（不可恢复）。'}',
       confirmLabel: '删除',
       destructive: true,
     );
     if (!ok || !mounted) return;
     setState(() => _deleting = true);
     try {
-      final res = asMap(await widget.api.deleteEmptyFolders(
-        _emptyLib,
-        items
-            .map((f) => {
+      final res = asMap(
+        await widget.api.deleteEmptyFolders(
+          _emptyLib,
+          items
+              .map(
+                (f) => {
                   'path': asStr(f['path']),
                   if (asStr(f['cid']).isNotEmpty) 'cid': asStr(f['cid']),
                   if (asStr(f['parent_cid']).isNotEmpty)
                     'parent_cid': asStr(f['parent_cid']),
-                })
-            .toList(),
-      ));
+                },
+              )
+              .toList(),
+        ),
+      );
       final results = asMapList(res['results']);
       for (final r in results) {
         if (asBool(res['ok']) || r['ok'] == true) {
@@ -293,7 +298,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
   List<Map<String, dynamic>> get _visibleDirs {
     final q = _dstFilter.text.trim().toLowerCase();
     if (q.isEmpty) return _dirs;
-    return _dirs.where((d) => asStr(d['name']).toLowerCase().contains(q)).toList();
+    return _dirs
+        .where((d) => asStr(d['name']).toLowerCase().contains(q))
+        .toList();
   }
 
   Future<void> _enterDir(Map<String, dynamic> d) async {
@@ -301,9 +308,15 @@ class _OrganizeTabState extends State<_OrganizeTab> {
     if (lib == null) return;
     _dstFilter.clear();
     if (lib.source == '115') {
-      setState(() => _cidStack.add((cid: asStr(d['key']), name: asStr(d['name']))));
+      setState(
+        () => _cidStack.add((cid: asStr(d['key']), name: asStr(d['name']))),
+      );
     } else {
-      setState(() => _dstPath = _dstPath.isEmpty ? asStr(d['name']) : '$_dstPath/${asStr(d['name'])}');
+      setState(
+        () => _dstPath = _dstPath.isEmpty
+            ? asStr(d['name'])
+            : '$_dstPath/${asStr(d['name'])}',
+      );
     }
     await _browseDst();
   }
@@ -358,13 +371,15 @@ class _OrganizeTabState extends State<_OrganizeTab> {
       _moveMsg = '移动中…';
     });
     try {
-      final res = asMap(await widget.api.batchWorks(
-        action: 'move',
-        workIds: _picked.toList(),
-        targetLibraryId: _dstLib,
-        targetCid: is115 ? _cidStack.last.cid : null,
-        targetPath: is115 ? null : _dstPath,
-      ));
+      final res = asMap(
+        await widget.api.batchWorks(
+          action: 'move',
+          workIds: _picked.toList(),
+          targetLibraryId: _dstLib,
+          targetCid: is115 ? _cidStack.last.cid : null,
+          targetPath: is115 ? null : _dstPath,
+        ),
+      );
       final total = asInt(res['total']);
       final failed = asInt(res['failed']);
       if (mounted) {
@@ -492,13 +507,17 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                     ),
                     const Spacer(),
                     OutlinedButton(
-                      onPressed: _deleting ? null : () => _deleteFolders(_empties),
+                      onPressed: _deleting
+                          ? null
+                          : () => _deleteFolders(_empties),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.red.shade300,
                         side: BorderSide(color: Colors.red.shade900),
                         visualDensity: VisualDensity.compact,
                       ),
-                      child: Text(_deleting ? '删除中…' : '删除全部 ${_empties.length} 个'),
+                      child: Text(
+                        _deleting ? '删除中…' : '删除全部 ${_empties.length} 个',
+                      ),
                     ),
                   ],
                 ),
@@ -508,7 +527,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                   decoration: BoxDecoration(
                     color: VelaColors.bg.withValues(alpha: 0.6),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.06),
+                    ),
                   ),
                   child: ListView(
                     shrinkWrap: true,
@@ -603,8 +624,8 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                     items: _srcLib == 0
                         ? _libs
                         : _libs
-                            .where((l) => l.source == _lib(_srcLib)?.source)
-                            .toList(),
+                              .where((l) => l.source == _lib(_srcLib)?.source)
+                              .toList(),
                     onChanged: _pickDst,
                   ),
                 ],
@@ -616,7 +637,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                   decoration: BoxDecoration(
                     color: VelaColors.bg.withValues(alpha: 0.7),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.06),
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,7 +654,10 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                               InkWell(
                                 onTap: () {
                                   setState(() {
-                                    _cidStack.removeRange(i + 1, _cidStack.length);
+                                    _cidStack.removeRange(
+                                      i + 1,
+                                      _cidStack.length,
+                                    );
                                     _dstFilter.clear();
                                   });
                                   _browseDst();
@@ -675,8 +701,20 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                 ),
                               ),
                             ),
-                            for (var i = 0; i < _dstPath.split('/').where((s) => s.isNotEmpty).length; i++) ...[
-                              const Icon(Icons.chevron_right, size: 13, color: VelaColors.dim),
+                            for (
+                              var i = 0;
+                              i <
+                                  _dstPath
+                                      .split('/')
+                                      .where((s) => s.isNotEmpty)
+                                      .length;
+                              i++
+                            ) ...[
+                              const Icon(
+                                Icons.chevron_right,
+                                size: 13,
+                                color: VelaColors.dim,
+                              ),
                               InkWell(
                                 onTap: () {
                                   setState(() {
@@ -695,7 +733,10 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                     vertical: 3,
                                   ),
                                   child: Text(
-                                    _dstPath.split('/').where((s) => s.isNotEmpty).elementAt(i),
+                                    _dstPath
+                                        .split('/')
+                                        .where((s) => s.isNotEmpty)
+                                        .elementAt(i),
                                     style: const TextStyle(
                                       fontSize: 12,
                                       color: VelaColors.muted,
@@ -728,7 +769,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                 child: SizedBox(
                                   width: 18,
                                   height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 ),
                               )
                             : _browseErr != null
@@ -788,7 +831,10 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                               onSubmitted: (_) {
                                 final q = _dstFilter.text.trim().toLowerCase();
                                 final exact = _dirs
-                                    .where((d) => asStr(d['name']).toLowerCase() == q)
+                                    .where(
+                                      (d) =>
+                                          asStr(d['name']).toLowerCase() == q,
+                                    )
                                     .firstOrNull;
                                 if (exact != null) {
                                   _enterDir(exact);
@@ -826,7 +872,8 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                     TextButton(
                       onPressed: () {
                         setState(() {
-                          if (_picked.length == _works.length && _works.isNotEmpty) {
+                          if (_picked.length == _works.length &&
+                              _works.isNotEmpty) {
                             _picked.clear();
                           } else {
                             _picked
@@ -855,7 +902,8 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                         ),
                       ),
                     FilledButton.icon(
-                      onPressed: _moveBusy || _picked.isEmpty || _lib(_dstLib) == null
+                      onPressed:
+                          _moveBusy || _picked.isEmpty || _lib(_dstLib) == null
                           ? null
                           : _doMove,
                       icon: _moveBusy
@@ -865,7 +913,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.drive_file_move_outline, size: 15),
-                      label: Text(_moveBusy ? '移动中…' : '移动选中（${_picked.length}）'),
+                      label: Text(
+                        _moveBusy ? '移动中…' : '移动选中（${_picked.length}）',
+                      ),
                     ),
                   ],
                 ),
@@ -875,7 +925,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                   decoration: BoxDecoration(
                     color: VelaColors.bg.withValues(alpha: 0.6),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.06),
+                    ),
                   ),
                   child: _worksLoading && _works.isEmpty
                       ? const Padding(
@@ -919,7 +971,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                       const SizedBox(width: 8),
                                       if (w.poster.isNotEmpty)
                                         ClipRRect(
-                                          borderRadius: BorderRadius.circular(3),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                           child: SizedBox(
                                             width: 28,
                                             height: 38,
@@ -936,23 +990,29 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                           height: 38,
                                           decoration: BoxDecoration(
                                             color: VelaColors.surface2,
-                                            borderRadius: BorderRadius.circular(3),
+                                            borderRadius: BorderRadius.circular(
+                                              3,
+                                            ),
                                           ),
                                         ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             Text(
                                               w.title,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 12),
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                              ),
                                             ),
                                             Text(
                                               [
-                                                if (w.javNumber.isNotEmpty) w.javNumber,
+                                                if (w.javNumber.isNotEmpty)
+                                                  w.javNumber,
                                                 if (w.year > 0) '${w.year}',
                                                 if (w.kind == 'series') '剧集',
                                               ].join(' · '),
@@ -978,7 +1038,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
                                     onPressed: _worksLoading
                                         ? null
                                         : () => _loadWorks(),
-                                    child: Text(_worksLoading ? '加载中…' : '加载更多'),
+                                    child: Text(
+                                      _worksLoading ? '加载中…' : '加载更多',
+                                    ),
                                   ),
                                 ),
                               ),
@@ -994,12 +1056,12 @@ class _OrganizeTabState extends State<_OrganizeTab> {
   }
 
   Widget _sectionTitle(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+    ),
+  );
 
   Widget _libDropdown({
     required int value,

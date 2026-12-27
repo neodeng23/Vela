@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "Vela" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "Vela" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Vela. All rights reserved." "\0"
             VALUE "OriginalFilename", "vela.exe" "\0"
             VALUE "ProductName", "Vela" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

@@ -28,8 +28,9 @@ class _ClimaxButtonState extends State<_ClimaxButton> {
     try {
       await widget.api.patchWork(widget.workId, {'climax_count': next});
       widget.onChanged();
-    } catch (_) {
-      // 保存失败保持原值
+    } catch (e) {
+      // 保存失败保持原值，并告知用户
+      if (mounted) showSnack(context, '保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -48,7 +49,9 @@ class _ClimaxButtonState extends State<_ClimaxButton> {
           decoration: BoxDecoration(
             color: VelaColors.accent.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: VelaColors.accent.withValues(alpha: 0.35)),
+            border: Border.all(
+              color: VelaColors.accent.withValues(alpha: 0.35),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

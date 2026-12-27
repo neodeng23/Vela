@@ -56,9 +56,7 @@ class _OverviewTabState extends State<_OverviewTab> {
     final unmatched = _libs.fold<int>(0, (n, l) => n + l.unmatchedCount);
     final pct = totalVideos > 0 ? (matched * 100 / totalVideos).round() : 0;
     final running = _jobs.where((j) => asStr(j['status']) == 'running').length;
-    final failed = _jobs
-        .where((j) => asStr(j['status']) == 'failed')
-        .length;
+    final failed = _jobs.where((j) => asStr(j['status']) == 'failed').length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
@@ -76,8 +74,7 @@ class _OverviewTabState extends State<_OverviewTab> {
           builder: (context, constraints) {
             final cols = constraints.maxWidth >= 900 ? 4 : 2;
             const spacing = 12.0;
-            final width =
-                (constraints.maxWidth - spacing * (cols - 1)) / cols;
+            final width = (constraints.maxWidth - spacing * (cols - 1)) / cols;
             Widget stat(String label, String value, String sub) => Container(
               width: width,
               padding: const EdgeInsets.all(14),
@@ -104,7 +101,10 @@ class _OverviewTabState extends State<_OverviewTab> {
                   const SizedBox(height: 2),
                   Text(
                     sub,
-                    style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: VelaColors.muted,
+                    ),
                   ),
                 ],
               ),
@@ -113,7 +113,11 @@ class _OverviewTabState extends State<_OverviewTab> {
               spacing: spacing,
               runSpacing: spacing,
               children: [
-                stat('作品总数', fmtCount(_workTotal), '${fmtCount(totalVideos)} 个视频文件'),
+                stat(
+                  '作品总数',
+                  fmtCount(_workTotal),
+                  '${fmtCount(totalVideos)} 个视频文件',
+                ),
                 stat(
                   '媒体库',
                   '${_libs.length}',
@@ -197,10 +201,8 @@ class _OverviewTabState extends State<_OverviewTab> {
                                   Expanded(
                                     child: LinearProgressIndicator(
                                       value: l.videoCount > 0
-                                          ? (l.matchedCount / l.videoCount).clamp(
-                                              0.0,
-                                              1.0,
-                                            )
+                                          ? (l.matchedCount / l.videoCount)
+                                                .clamp(0.0, 1.0)
                                           : 0,
                                       minHeight: 3,
                                       backgroundColor: VelaColors.surface2,

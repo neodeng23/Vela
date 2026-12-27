@@ -17,7 +17,9 @@ import 'package:vela_desktop/theme.dart';
 Future<bool> _serverUp() async {
   try {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-    final req = await c.getUrl(Uri.parse('http://127.0.0.1:7788/api/libraries'));
+    final req = await c.getUrl(
+      Uri.parse('http://127.0.0.1:7788/api/libraries'),
+    );
     final res = await req.close();
     await res.drain<void>();
     c.close(force: true);
@@ -67,7 +69,10 @@ void main() {
         };
         try {
           await tester.pumpWidget(
-            MaterialApp(theme: buildVelaTheme(), home: Scaffold(body: page)),
+            MaterialApp(
+              theme: buildVelaTheme(),
+              home: Scaffold(body: page),
+            ),
           );
           await tester.pump(const Duration(milliseconds: 600));
           await tester.pump(const Duration(milliseconds: 600));
@@ -86,7 +91,10 @@ void main() {
       // Also probe a narrower window: overflow bugs usually show up there.
       tester.view.physicalSize = const Size(1024, 768);
       await probe('home@1024', HomePage(api: api, scope: scope));
-      await probe('folders@1024', FoldersPage(api: api, scope: scope, initialLibraryId: lib.id));
+      await probe(
+        'folders@1024',
+        FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
+      );
       tester.view.physicalSize = const Size(1455, 909);
       await tester.pump();
       await probe('home', HomePage(api: api, scope: scope));

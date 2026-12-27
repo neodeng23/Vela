@@ -30,8 +30,9 @@ class _UserDimsRowState extends State<_UserDimsRow> {
     try {
       await widget.api.patchWork(widget.workId, body);
       widget.onChanged();
-    } catch (_) {
-      // keep previous state on failure
+    } catch (e) {
+      // keep previous state on failure, and tell the user
+      if (mounted) showSnack(context, '保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

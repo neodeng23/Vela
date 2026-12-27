@@ -30,8 +30,9 @@ class _DecrackToggleState extends State<_DecrackToggle> {
         add: !widget.active,
       );
       widget.onChanged();
-    } catch (_) {
-      // 失败保持原状态
+    } catch (e) {
+      // 失败保持原状态，并告知用户
+      if (mounted) showSnack(context, '保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -81,9 +81,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
       await widget.api.dismissDuplicate(_dismissKind, key);
       if (mounted) {
         setState(() {
-          _msg = _mode == 'multidisc'
-              ? '已确认多碟片并隐藏该组'
-              : '已标记为不是重复（全部保留），不再提示';
+          _msg = _mode == 'multidisc' ? '已确认多碟片并隐藏该组' : '已标记为不是重复（全部保留），不再提示';
         });
       }
       _load();
@@ -123,17 +121,14 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
         .map((f) => asInt(f['id']))
         .toList();
     if (keep == 0 || rest.isEmpty) return;
-    final title = _mode == 'sha1'
-        ? '删除重复文件'
-        : '删除同一部片子的重复文件';
+    final title = _mode == 'sha1' ? '删除重复文件' : '删除同一部片子的重复文件';
     final what = _mode == 'sha1'
         ? '同组其余 ${rest.length} 个重复文件'
         : '同一部片子「${asStr(g['title'])}」的其余 ${rest.length} 个文件';
     final ok = await confirmAction(
       context,
       title: title,
-      message:
-          '保留文件 #$keep，删除$what？\n115 文件进入回收站，本地文件直接删除且不可恢复。',
+      message: '保留文件 #$keep，删除$what？\n115 文件进入回收站，本地文件直接删除且不可恢复。',
       confirmLabel: '删除',
       destructive: true,
     );
@@ -175,8 +170,9 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     final data = _data;
     final groups = _groupsOf(data);
     final ignored = data == null ? 0 : asInt(data['ignored_groups']);
-    final multiCount =
-        _mode == 'multidisc' ? 0 : asInt(data?['multi_disc_groups']);
+    final multiCount = _mode == 'multidisc'
+        ? 0
+        : asInt(data?['multi_disc_groups']);
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
       children: [
@@ -220,7 +216,9 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
               style: const TextStyle(fontSize: 12, color: VelaColors.muted),
             ),
           ),
-        if (data != null && _mode != 'multidisc' && asInt(data['total_groups']) > 0)
+        if (data != null &&
+            _mode != 'multidisc' &&
+            asInt(data['total_groups']) > 0)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Wrap(
@@ -229,10 +227,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
               children: [
                 _miniStat('重复分组', '${asInt(data['total_groups'])}'),
                 _miniStat('重复文件', '${asInt(data['total_files'])}'),
-                _miniStat(
-                  '可释放空间',
-                  formatBytes(asInt(data['wasted_bytes'])),
-                ),
+                _miniStat('可释放空间', formatBytes(asInt(data['wasted_bytes']))),
               ],
             ),
           ),
@@ -273,9 +268,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
         decoration: BoxDecoration(
           color: active ? VelaColors.fg : VelaColors.surface,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? VelaColors.fg : VelaColors.line,
-          ),
+          border: Border.all(color: active ? VelaColors.fg : VelaColors.line),
         ),
         child: Text(
           label,
@@ -343,11 +336,17 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
           Row(
             children: [
               if (_mode == 'sha1')
-                VelaTag(asStr(g['sha1']).length > 12
-                    ? asStr(g['sha1']).substring(0, 12)
-                    : asStr(g['sha1']))
+                VelaTag(
+                  asStr(g['sha1']).length > 12
+                      ? asStr(g['sha1']).substring(0, 12)
+                      : asStr(g['sha1']),
+                )
               else
-                const Icon(Icons.movie_outlined, size: 16, color: VelaColors.dim),
+                const Icon(
+                  Icons.movie_outlined,
+                  size: 16,
+                  color: VelaColors.dim,
+                ),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
@@ -455,10 +454,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                         ),
                         child: const Text(
                           '无图',
-                          style: TextStyle(
-                            fontSize: 9,
-                            color: VelaColors.dim,
-                          ),
+                          style: TextStyle(fontSize: 9, color: VelaColors.dim),
                         ),
                       ),
                     const SizedBox(width: 8),

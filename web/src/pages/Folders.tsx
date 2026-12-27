@@ -705,11 +705,11 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
 export default function FoldersPage() {
   const { libraries, selected, filtered, loading, selectOnly } = useLibraryFilter()
   const initial = new URLSearchParams(window.location.search)
-  const initialCategory = useRef(initial.get('category') || '').current
+  const initialLibrary = useRef(Number(initial.get('library') || 0)).current
   const [mode, setMode] = useState<'works' | 'folders'>(() =>
     initial.get('mode') === 'folders' || (!!initial.get('path') && initial.get('mode') !== 'works') ? 'folders' : 'works',
   )
-  const [libId, setLibId] = useState<number>(() => Number(initial.get('library') || 0))
+  const [libId, setLibId] = useState<number>(() => initialLibrary)
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
   const queryClient = useQueryClient()
@@ -718,20 +718,24 @@ export default function FoldersPage() {
 
   useEffect(() => {
     if (loading) return
-    // 分类入口固定在该库（等下面的 selectOnly 把侧栏切过去）
-    if (initialCategory && libId > 0) return
+    // 带 library 参数的入口（分类卡 / 影片面包屑）固定在该库，等下面的
+    // selectOnly 把侧栏切过去再参与「当前库是否在 scope 里」的判断。
+    if (initialLibrary > 0 && libId === initialLibrary && libraries.some((l) => l.id === libId)) return
     if (!libId || !activeLibs.some((l) => l.id === libId)) {
       setLibId(activeLibs[0]?.id || 0)
       setPath('')
     }
-  }, [activeLibs, libId, loading, initialCategory])
+  }, [activeLibs, libId, loading, initialLibrary, libraries])
 
-  // 分类入口（/folders?library=8&category=欧美剧集）：把侧栏切到只选中该库，
-  // 与媒体库页 /library/{id} 一样，分类 tab 才会显示。
+  // 入口（/folders?library=8[&category=欧美剧集]）：把侧栏切到只选中该库，
+  // 跟媒体库页 /library/{id} 一样——否则 works 列表用的是侧栏里原来选中的库。
+  // 只在 libId 变化时跑一次，不覆盖用户之后在侧栏的多选。
   useEffect(() => {
-    if (loading || !initialCategory || libId <= 0) return
+    if (loading || libraries.length === 0 || libId <= 0) return
+    if (!libraries.some((l) => l.id === libId)) return
     if (!(selected.length === 1 && selected[0] === libId)) selectOnly(libId)
-  }, [loading, initialCategory, libId, selected, selectOnly])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libId, loading, libraries.length])
 
   const q = useQuery({
     queryKey: ['folders', libId, path],
@@ -812,7 +816,7 @@ export default function FoldersPage() {
       ) : activeLibs.length === 0 || libId === 0 ? (
         <EmptyState icon={<Folder className="h-7 w-7" />} title="没有可浏览的媒体库" hint="先在左侧打开至少一个媒体库" />
       ) : mode === 'works' ? (
-        initialCategory && libId > 0 && !(selected.length === 1 && selected[0] === libId) ? (
+        initialLibrary > 0 && libId > 0 && !(selected.length === 1 && selected[0] === libId) ? (
           <div className="py-8 text-sm text-muted">加载中…</div>
         ) : (
           <ContentWorks libId={libId} libKind={lib?.kind} singleLibrary={activeLibs.length === 1} />

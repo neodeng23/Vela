@@ -607,12 +607,9 @@ class _LibraryCardState extends State<_LibraryCard> {
                 style: TextStyle(fontSize: 12, color: VelaColors.muted),
               ),
               const SizedBox(width: 8),
-              OutlinedButton(
+              _rowActionButton(
+                label: _saving ? '保存中…' : '保存',
                 onPressed: _saving ? null : _save,
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-                child: Text(_saving ? '保存中…' : '保存'),
               ),
               const Spacer(),
               _rowActionButton(
@@ -633,34 +630,33 @@ class _LibraryCardState extends State<_LibraryCard> {
     );
   }
 
-  // 刮削/扫描共用同一套按钮尺寸与字体基线，避免两个按钮文字高低/大小不一。
+  // 保存/刮削/扫描共用同一套按钮尺寸与字体基线，保证三个按钮文字对齐。
   Widget _rowActionButton({
-    required IconData icon,
+    IconData? icon,
     required String label,
     required VoidCallback? onPressed,
   }) {
+    const textStyle = TextStyle(
+      fontSize: 14,
+      height: 1.2,
+      fontWeight: FontWeight.w500,
+    );
+    final style = OutlinedButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      minimumSize: const Size(0, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: textStyle,
+    );
+    final text = Text(label, style: textStyle);
+    if (icon == null) {
+      return OutlinedButton(onPressed: onPressed, style: style, child: text);
+    }
     return OutlinedButton.icon(
       onPressed: onPressed,
       icon: Icon(icon, size: 15),
-      label: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 12,
-          height: 1.2,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-      style: OutlinedButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        minimumSize: const Size(0, 32),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: const TextStyle(
-          fontSize: 12,
-          height: 1.2,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
+      label: text,
+      style: style,
     );
   }
 

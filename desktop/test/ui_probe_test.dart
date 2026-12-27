@@ -13,6 +13,7 @@ import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/pages/home_page.dart';
 import 'package:vela_desktop/pages/work_page.dart';
 import 'package:vela_desktop/theme.dart';
+import 'package:vela_desktop/widgets.dart';
 
 Future<bool> _serverUp() async {
   try {
@@ -103,7 +104,7 @@ void main() {
         FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
       );
       await probe(
-        'folders-folders-mode',
+        'folders-mode',
         FoldersPage(
           api: api,
           scope: scope,
@@ -111,6 +112,32 @@ void main() {
           initialWorksMode: false,
         ),
       );
+      await probe(
+        'folders-embedded',
+        FoldersPage(
+          api: api,
+          scope: scope,
+          embedded: true,
+          initialLibraryId: lib.id,
+        ),
+      );
+      // 被 push 出来的内容页（首页分类卡片也传 scope）必须自带顶栏+返回键：
+      // 是否嵌入 Shell 由 embedded 决定，不能拿 scope 是否存在来猜。
+      await probe(
+        'folders-pushed-with-scope',
+        FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: FoldersPage(api: api, scope: scope, initialLibraryId: lib.id),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(VelaHeader), findsOneWidget);
+      expect(find.byType(VelaBackButton), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
       await probe('admin', AdminPage(api: api));
       if (workId > 0) {
         await probe(

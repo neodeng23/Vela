@@ -286,7 +286,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       index: _tab,
       children: [
         HomePage(api: api, scope: scope),
-        FoldersPage(api: api, scope: scope),
+        FoldersPage(api: api, scope: scope, embedded: true),
         SearchPage(api: api, scope: scope),
         AdminPage(
           api: api,

@@ -120,6 +120,9 @@ class VelaHeader extends StatelessWidget {
     this.subtitle,
   });
 
+  /// 顶栏固定高度：窗口全屏层要把它留在外面可见。
+  static const double height = 48;
+
   final String title;
   final Widget? leading;
   final Widget? trailing;
@@ -128,7 +131,7 @@ class VelaHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 48,
+      height: height,
       decoration: const BoxDecoration(
         color: VelaColors.bg,
         border: Border(bottom: BorderSide(color: VelaColors.line)),

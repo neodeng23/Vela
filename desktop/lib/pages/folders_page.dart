@@ -16,6 +16,7 @@ class FoldersPage extends StatefulWidget {
     super.key,
     required this.api,
     this.scope,
+    this.embedded = false,
     this.initialLibraryId = 0,
     this.initialPath = '',
     this.initialWorksMode = true,
@@ -24,6 +25,11 @@ class FoldersPage extends StatefulWidget {
 
   final ApiClient api;
   final LibraryScope? scope;
+
+  /// Shell 里的「内容」tab（顶栏由 Shell 提供）；false = 被 push 出来的
+  /// 独立页：自带 Scaffold + VelaHeader（返回键）。不能靠 scope 判断——
+  /// 首页分类卡片 push 时也会把 scope 传进来做库过滤。
+  final bool embedded;
   final int initialLibraryId;
   final String initialPath;
   final bool initialWorksMode;
@@ -161,8 +167,8 @@ class _FoldersPageState extends State<FoldersPage> {
   @override
   Widget build(BuildContext context) {
     final body = _buildScroll(context);
-    if (widget.scope != null) return body; // Shell 的内容 tab：顶栏由 Shell 提供
-    // 从别的页面 push 进来：补上带返回键的页头，否则整页没有出口
+    if (widget.embedded) return body; // Shell 的内容 tab：顶栏由 Shell 提供
+    // 被 push 出来的独立页：补上带返回键的页头，否则整页没有出口
     return Scaffold(
       body: Column(
         children: [

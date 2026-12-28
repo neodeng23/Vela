@@ -38,7 +38,7 @@ desktop/
 
 ## 构建（Windows，Windows PC）
 
-前置：Flutter 3.47.2+、Visual Studio 2022（Desktop development with C++）+ Windows SDK。
+前置：Flutter 3.50.4+、Visual Studio 2022（Desktop development with C++）+ Windows SDK。
 
 ```powershell
 # 在仓库根目录
@@ -70,3 +70,4 @@ flutter build windows --release
 - 播放器用 media_kit 自带控件；顶栏已接音轨/字幕切换菜单（`player.stream.tracks` → `setAudioTrack`/`setSubtitleTrack`），外挂字幕未接；桌面端管理区仍在浏览器 `/admin`。
 - Windows 上的 GUI 实际运行（连 Mac 后端 / 独立模式拉起 `vela-server.exe` / 播放）待 neo 在 Windows PC 上实跑验证。
 - **2026-12-25 晚重编（`69cbb88`）**：去掉 shared_preferences，配置落 `<exe dir>\vela-data\desktop.json`；runner `main.cpp` 把 TMP/TEMP/TMPDIR 指到 `<exe dir>\vela-data\tmp`；独立模式 `--data`/日志也在 `vela-data`。Windows PC：`flutter pub get` / analyze 0 issue / test 5/5 / `flutter build windows --release` 34.0s exit 0；`vela.exe` sha256 `406804C4…52E2F` 已复制到 `D:\Vela\output`。`vela-server.exe`（69cbb88）不传 `--data` 实测在 `D:\Vela\output\vela-data` 建 vela.db/tmp，`C:\Users\...\AppData\Roaming\Vela` 不存在。文档监听已删除（手动扫描 + 定时扫描），Gfriends 索引预置在 `D:\Vela\output\vela-data\gfriends\gfriends-filetree.json`，缺失时自动从 GitHub 下载。GUI 仍未实跑。
+- **2026-12-28 升级 Flutter 3.50.4（修复播放器点击进度条跳播闪退）**：根因是 Flutter 3.47.2 在 pushed route 中的 Slider 序列化出孤儿语义节点，引擎 `ui::AXTree::Unserialize` 拒绝更新后无障碍树冻结，后续 reparenting 更新在 `AccessibilityBridge::CreateRemoveReparentedNodesUpdate` 空指针崩溃（上游 flutter/flutter#190357；修复 PR #193372，CP-stable #198077，已进入 3.50.3+）。改为 Flutter 3.50.4（Dart 3.14.4）构建，`pubspec.yaml` 约束与构建前置同步提升到 3.50.4+；`pubspec.lock` 随 SDK 更新 `test_api 0.7.14` 并新增传递依赖 `listen 1.0.1`，`windows/flutter/generated_plugin*` 由工具重新生成。验证：`flutter analyze` 仅 20 条 `material.dart` 弃用 info（无 error/warning）、`flutter test` 12/12 通过、`flutter build windows --release` 108.5s 成功；UIA 对照：3.47.2 打开播放器后语义树冻结（无 Slider/控制按钮），3.50.4 立即出现进度/音量 Slider 与控制按钮，真实鼠标点击进度条中点跳到 54:24（服务端 progress 更新为 3264s、stream-stats 持续拉流），又分别点击 10%/80%/45%（10:54 / 1:27:00 / 48:33）均正常，进程无崩溃、无新 dump；收起/重开播放器语义树正常刷新。残留风险：更进一步的嵌套 reparenting 修复（flutter/flutter#195448）目前只在 master，3.50.4 未包含；窗口全屏/全屏（OverlayPortal 重挂载）路径本次未完成有效验证。本次仅改代码与记录，未更新发布目录产物。

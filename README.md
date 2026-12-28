@@ -134,7 +134,7 @@ vela-data\               首次运行后生成：客户端配置与本地数据�
 
 ### 自行构建 Windows 客户端
 
-前置：Flutter 3.47.2+、Visual Studio 2022（Desktop development with C++）。详见 `desktop/README.md`。
+前置：Flutter 3.50.4+、Visual Studio 2022（Desktop development with C++）。详见 `desktop/README.md`。
 
 ```powershell
 cd desktop

@@ -9,9 +9,10 @@ import "strings"
 // decode = codec names it can decode ("hevc", "hevc10", "h264", ...),
 // maxBitrate (bits/s) and maxWidth (px) are bounds; 0 means no bound.
 // Headset marks a VR headset browser (Pico/Quest): its direct-play rule is
-// codec-based (H.264 8-bit up to 4096 wide plays as-is; anything else is
-// transcoded to the headset HLS profile) instead of a flat bitrate/width cap —
-// a flat cap forces every 4K VR file through on-demand transcoding, which
+// codec-based instead of a flat bitrate/width cap — H.264 8-bit up to 4096
+// wide, and HEVC (up to 8192 wide) when the client reports decode support
+// for that bit depth. Anything else is transcoded to the headset HLS profile.
+// A flat cap forces every 4K VR file through on-demand transcoding, which
 // makes each seek wait for a freshly encoded segment.
 type Capabilities struct {
 	Decode     map[string]bool
@@ -23,9 +24,13 @@ type Capabilities struct {
 // HeadsetHLSWidth / HeadsetHLSBitrate is the transcode target for headset
 // clients that cannot direct-play a file.
 const (
-	HeadsetHLSWidth       = 1920
-	HeadsetHLSBitrate     = int64(8_000_000)
-	headsetDirectMaxWidth = 4096
+	HeadsetHLSWidth   = 1920
+	HeadsetHLSBitrate = int64(8_000_000)
+	// Headset direct-play width ceilings. H.264 8-bit is the always-on
+	// baseline (XR2-class decoders handle 4K60 H.264); HEVC is only direct
+	// when the browser claims decode support for its bit depth.
+	headsetH264MaxWidth = 4096
+	headsetHEVCMaxWidth = 8192
 )
 
 // ParseDecode turns the "decode=hevc,hevc10" query value into a codec set.
@@ -126,14 +131,7 @@ func (p Profile) containerDirectPlayable() bool {
 
 func (p Profile) exceeds(c Capabilities) bool {
 	if c.Headset {
-		// Headset: only the picture's shape decides. H.264 8-bit up to
-		// headsetDirectMaxWidth direct-plays regardless of bitrate (the
-		// XR2-class decoder handles 4K60 H.264); anything wider or in
-		// another codec is transcoded, so no bitrate cap applies here.
-		if !p.isH264() || p.tenBit() || p.Width > headsetDirectMaxWidth {
-			return true
-		}
-		return false
+		return p.headsetExceeds(c)
 	}
 	if c.MaxBitrate > 0 && p.Bitrate > c.MaxBitrate {
 		return true
@@ -142,6 +140,30 @@ func (p Profile) exceeds(c Capabilities) bool {
 		return true
 	}
 	return false
+}
+
+// headsetExceeds is the headset direct-play rule: no flat bitrate cap — the
+// codec and the client's reported decode support decide.
+//   - H.264 8-bit up to 4096 wide: always direct (XR2-class decoders handle
+//     4K60 H.264; the bitrate is irrelevant).
+//   - HEVC up to 8192 wide: direct only when the browser reports hevc /
+//     hevc10 for that bit depth (Emby direct-plays the same way on Pico).
+//   - everything else: transcoded to the headset HLS profile.
+func (p Profile) headsetExceeds(c Capabilities) bool {
+	if p.isH264() {
+		return p.tenBit() || p.Width > headsetH264MaxWidth
+	}
+	if p.isHEVC() {
+		if p.tenBit() {
+			if !c.Decode["hevc10"] {
+				return true
+			}
+		} else if !c.Decode["hevc"] && !c.Decode["hevc10"] {
+			return true
+		}
+		return p.Width > headsetHEVCMaxWidth
+	}
+	return true
 }
 
 // Decide walks the six-level decision tree (04-web-playback-hevc.md).
@@ -164,7 +186,7 @@ func Decide(p Profile, c Capabilities) Plan {
 	reason := "transcode"
 	switch {
 	case c.Headset && exceeded:
-		reason = "headset: not H.264 8-bit within 4096 wide: transcode"
+		reason = "headset: codec/width/decode not direct-playable: transcode"
 	case exceeded:
 		reason = "exceeds client bitrate/width limit: transcode"
 	case !videoOK:

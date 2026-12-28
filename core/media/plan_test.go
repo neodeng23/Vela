@@ -96,15 +96,35 @@ func TestDecideHeadset(t *testing.T) {
 	if plan := Decide(vr, hs); plan.Level != 5 {
 		t.Fatalf("headset 10bit h264 = %+v", plan)
 	}
-	// HEVC (8 or 10 bit) is transcoded even when the client claims decode
-	// support: the headset rule is codec-based until HEVC direct-play is
-	// validated on real hardware.
+	// HEVC direct-plays when the browser reports decode support for its bit
+	// depth (Pico: decode=hevc,hevc10,hev1) — the Emby behaviour: the Pico
+	// browser hardware-decodes 8K HEVC. Up to 8192 wide.
 	vr.PixelFormat = "yuv420p"
 	vr.VideoCodec = "hevc"
+	vr.Width, vr.Height = 8192, 4096
 	hsDecode := Capabilities{Headset: true, Decode: ParseDecode("hevc,hevc10")}
-	if plan := Decide(vr, hsDecode); plan.Level != 5 || plan.Reason != "headset: not H.264 8-bit within 4096 wide: transcode" {
-		t.Fatalf("headset hevc = %+v", plan)
+	if plan := Decide(vr, hsDecode); plan.Level != 1 || plan.Protocol != "range" {
+		t.Fatalf("headset 8K hevc 8bit with decode = %+v", plan)
 	}
+	// 10-bit HEVC needs hevc10; plain hevc is not enough.
+	vr.PixelFormat = "yuv420p10le"
+	if plan := Decide(vr, hsDecode); plan.Level != 1 {
+		t.Fatalf("headset 8K hevc10 with hevc10 = %+v", plan)
+	}
+	if plan := Decide(vr, Capabilities{Headset: true, Decode: ParseDecode("hevc")}); plan.Level != 5 {
+		t.Fatalf("headset 8K hevc10 without hevc10 = %+v", plan)
+	}
+	// HEVC without any decode claim is transcoded (no blind direct play).
+	vr.PixelFormat = "yuv420p"
+	if plan := Decide(vr, hs); plan.Level != 5 || plan.Reason != "headset: codec/width/decode not direct-playable: transcode" {
+		t.Fatalf("headset hevc without decode = %+v", plan)
+	}
+	// HEVC wider than 8192 is transcoded even with decode support.
+	vr.Width, vr.Height = 10240, 5120
+	if plan := Decide(vr, hsDecode); plan.Level != 5 {
+		t.Fatalf("headset 10240 hevc = %+v", plan)
+	}
+	vr.Width, vr.Height = 4096, 2048
 	// Direct-play still needs browser-playable audio; dts goes to the
 	// H.264 HLS level (video copy, audio re-encoded) rather than range.
 	vr.VideoCodec = "h264"

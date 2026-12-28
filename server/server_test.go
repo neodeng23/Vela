@@ -375,14 +375,19 @@ func TestMediaPlanAndStream(t *testing.T) {
 	if body := rec.Body.String(); !strings.Contains(body, `"level":5`) || !strings.Contains(body, `w=1920`) || !strings.Contains(body, `b=8000000`) {
 		t.Fatalf("flat cap plan = %s", body)
 	}
-	// Headset + HEVC 8-bit → transcode, src carries the headset HLS profile
-	// even though the client sent no maxBitrate/maxWidth at all.
+	// Headset + HEVC: direct-plays when the client reports decode support
+	// (hevc/hevc10), transcodes to the fixed headset HLS profile (1920/8M)
+	// when it doesn't.
 	if _, err := db.Exec(`UPDATE media_file SET video_codec='hevc' WHERE id=?`, fid); err != nil {
 		t.Fatal(err)
 	}
 	rec = doRequest(h, http.MethodGet, base+"/plan?device=headset&decode=hevc,hevc10", "")
+	if body := rec.Body.String(); !strings.Contains(body, `"level":1`) || !strings.Contains(body, `"protocol":"range"`) {
+		t.Fatalf("headset hevc with decode plan = %s", body)
+	}
+	rec = doRequest(h, http.MethodGet, base+"/plan?device=headset", "")
 	if body := rec.Body.String(); !strings.Contains(body, `"level":5`) || !strings.Contains(body, `w=1920`) || !strings.Contains(body, `b=8000000`) {
-		t.Fatalf("headset hevc plan = %s", body)
+		t.Fatalf("headset hevc without decode plan = %s", body)
 	}
 	if _, err := db.Exec(`UPDATE media_file SET video_codec='h264' WHERE id=?`, fid); err != nil {
 		t.Fatal(err)

@@ -160,9 +160,35 @@ select{height:40px;font-size:14px;background:#141414;color:#f0f0f0;border:1px so
     return p||'flat';
   }
   function loadScript(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
+  // 解码能力探测（与主站 device.ts 同口径）：canPlayType 初筛 +
+  // mediaCapabilities.decodingInfo 确认（1920x1080 / 8M / 30fps）。
+  var decodeProbe=null;
+  function probeDecode(){
+    if(decodeProbe)return decodeProbe;
+    decodeProbe=new Promise(function(resolve){
+      var v=document.createElement('video');
+      var caps=navigator.mediaCapabilities;
+      var cands=[['hevc','video/mp4; codecs="hvc1.1.6.L153.B0"'],['hevc10','video/mp4; codecs="hvc1.2.4.L153.B0"'],['hev1','video/mp4; codecs="hev1.1.6.L153.B0"']];
+      var out=[],i=0;
+      function next(){
+        if(i>=cands.length){resolve(out.join(','));return;}
+        var name=cands[i][0],type=cands[i][1];i++;
+        var ok=false;try{ok=!!v.canPlayType(type);}catch(e){}
+        if(!ok){next();return;}
+        if(caps&&typeof caps.decodingInfo==='function'){
+          caps.decodingInfo({type:'file',video:{contentType:type,width:1920,height:1080,bitrate:8000000,framerate:30}}).then(function(r){if(r&&r.supported)out.push(name);next();}).catch(next);
+        }else{out.push(name);next();}
+      }
+      next();
+    });
+    return decodeProbe;
+  }
   function loadPlan(id){
     statusEl.textContent='准备中…';
-    fetch('/api/files/'+id+'/plan?device=headset').then(function(r){return r.json();}).then(function(p){
+    probeDecode().then(function(dc){
+      var q='device=headset'+(dc?'&decode='+encodeURIComponent(dc):'');
+      return fetch('/api/files/'+id+'/plan?'+q).then(function(r){return r.json();});
+    }).then(function(p){
       if(!p||p.error){statusEl.textContent='失败：'+(p&&p.error||'unknown');dlog('plan',{id:id,error:p&&p.error||'unknown'});return;}
       if(p.processing){setTimeout(function(){loadPlan(id);},1000);return;}
       dlog('plan',{id:id,level:p.level,protocol:p.protocol,reason:p.reason});

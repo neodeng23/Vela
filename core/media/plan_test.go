@@ -75,3 +75,65 @@ func TestDecideOtherLevels(t *testing.T) {
 		t.Fatalf("10bit h264 = %+v", plan)
 	}
 }
+
+func TestDecideHeadset(t *testing.T) {
+	// Headset profile: H.264 8-bit up to 4096 wide direct-plays regardless
+	// of bitrate (4K VR at ~27 Mbps is the common case); no flat 8M/1920 cap.
+	hs := Capabilities{Headset: true}
+	vr := Profile{Container: "mp4", VideoCodec: "h264", AudioCodec: "aac", PixelFormat: "yuv420p", Width: 4096, Height: 2048, Bitrate: 27_000_000}
+	if plan := Decide(vr, hs); plan.Level != 1 || plan.Protocol != "range" {
+		t.Fatalf("headset 4K h264 8bit = %+v", plan)
+	}
+	// Width is measured on the encoded frame: a portrait 2880x5760 is wider
+	// than 4096 on its long edge too, but p.Width is the coded width (2880)
+	// so it direct-plays; a 5760x2880 landscape frame does not.
+	vr.Width, vr.Height = 5760, 2880
+	if plan := Decide(vr, hs); plan.Level != 5 || plan.Protocol != "transcode" {
+		t.Fatalf("headset 5760 h264 = %+v", plan)
+	}
+	// 10-bit H.264 is not headset direct-play material.
+	vr.Width, vr.Height, vr.PixelFormat = 4096, 2048, "yuv420p10le"
+	if plan := Decide(vr, hs); plan.Level != 5 {
+		t.Fatalf("headset 10bit h264 = %+v", plan)
+	}
+	// HEVC (8 or 10 bit) is transcoded even when the client claims decode
+	// support: the headset rule is codec-based until HEVC direct-play is
+	// validated on real hardware.
+	vr.PixelFormat = "yuv420p"
+	vr.VideoCodec = "hevc"
+	hsDecode := Capabilities{Headset: true, Decode: ParseDecode("hevc,hevc10")}
+	if plan := Decide(vr, hsDecode); plan.Level != 5 || plan.Reason != "headset: not H.264 8-bit within 4096 wide: transcode" {
+		t.Fatalf("headset hevc = %+v", plan)
+	}
+	// Direct-play still needs browser-playable audio; dts goes to the
+	// H.264 HLS level (video copy, audio re-encoded) rather than range.
+	vr.VideoCodec = "h264"
+	vr.AudioCodec = "dts"
+	if plan := Decide(vr, hs); plan.Level != 4 || plan.Protocol != "hls" {
+		t.Fatalf("headset h264 + dts = %+v", plan)
+	}
+	// A client may still send maxBitrate/maxWidth; on a headset they are
+	// ignored for the direct-play decision.
+	capped := Capabilities{Headset: true, MaxBitrate: 8_000_000, MaxWidth: 1920}
+	vr.AudioCodec = "aac"
+	if plan := Decide(vr, capped); plan.Level != 1 {
+		t.Fatalf("headset with stale caps = %+v", plan)
+	}
+	// HLSCaps: headset gets the fixed 1920/8M transcode target; others keep
+	// whatever they sent.
+	if w, b := HLSCaps(capped); w != HeadsetHLSWidth || b != HeadsetHLSBitrate {
+		t.Fatalf("HLSCaps headset = %d/%d", w, b)
+	}
+	if w, b := HLSCaps(Capabilities{MaxWidth: 1280, MaxBitrate: 4_000_000}); w != 1280 || b != 4_000_000 {
+		t.Fatalf("HLSCaps plain = %d/%d", w, b)
+	}
+	if w, b := HLSCaps(Capabilities{}); w != 0 || b != 0 {
+		t.Fatalf("HLSCaps desktop = %d/%d", w, b)
+	}
+	// Sanity: the same 4K file on a non-headset client with the old flat
+	// cap still transcodes (desktop behaviour unchanged).
+	flat := Capabilities{MaxBitrate: 8_000_000, MaxWidth: 1920}
+	if plan := Decide(vr, flat); plan.Level != 5 || plan.Reason != "exceeds client bitrate/width limit: transcode" {
+		t.Fatalf("flat cap unchanged = %+v", plan)
+	}
+}

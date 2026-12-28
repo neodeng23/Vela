@@ -64,11 +64,13 @@ describe('getDeviceProfile', () => {
     expect(p.maxBitrate).toBe(10_000_000)
     expect(p.maxWidth).toBe(1920)
   })
-  it('headset gets lower caps', () => {
+  it('headset has no flat bitrate cap (server applies codec rule via device=headset)', () => {
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Pico Neo 4' })
     const p = getDeviceProfile()
     expect(p.headset).toBe(true)
-    expect(p.maxBitrate).toBe(8_000_000)
+    expect(p.mobile).toBe(true)
+    expect(p.maxBitrate).toBe(0)
+    expect(p.maxWidth).toBe(0)
     expect(p.posterWidth).toBe(200)
   })
 })

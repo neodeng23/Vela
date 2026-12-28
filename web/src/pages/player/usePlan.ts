@@ -34,6 +34,7 @@ export function usePlan({
   const caps = useMemo(
     () => ({
       decode: decodeFailed ? '' : (decodeSupport ?? ''),
+      headset: profile.headset,
       maxBitrate: profile.maxBitrate,
       maxWidth: profile.maxWidth,
     }),
@@ -65,6 +66,7 @@ export function usePlan({
     queryFn: () => {
       const qs = new URLSearchParams()
       if (caps.decode) qs.set('decode', caps.decode)
+      if (caps.headset) qs.set('device', 'headset')
       if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
       if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
       if (audio > 0) qs.set('audio', String(audio))

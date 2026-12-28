@@ -156,7 +156,9 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		Decode:     media.ParseDecode(r.URL.Query().Get("decode")),
 		MaxBitrate: maxBitrate,
 		MaxWidth:   maxWidth,
+		Headset:    strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("device")), "headset"),
 	}
+	hlsMaxWidth, hlsMaxBitrate := media.HLSCaps(caps)
 	plan := media.Decide(mediaProfile(f), caps)
 	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
 	audioOrd, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("audio")))
@@ -193,8 +195,8 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		// source takes >20s per 6s segment even with the overlay done at the
 		// output size. Cap burn-in at 1080p unless the client asked for
 		// something smaller.
-		if w := clampMaxWidth(caps.MaxWidth); w == 0 || w > 1920 {
-			caps.MaxWidth = 1920
+		if w := clampMaxWidth(hlsMaxWidth); w == 0 || w > 1920 {
+			hlsMaxWidth = 1920
 		}
 	}
 	// native=1: the caller (Windows desktop client / libmpv) plays the original
@@ -211,10 +213,10 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	hlsSrc := func(audio int) string {
 		q := url.Values{}
-		if w := clampMaxWidth(caps.MaxWidth); w > 0 {
+		if w := clampMaxWidth(hlsMaxWidth); w > 0 {
 			q.Set("w", strconv.Itoa(w))
 		}
-		if b := clampMaxBitrate(caps.MaxBitrate); b > 0 {
+		if b := clampMaxBitrate(hlsMaxBitrate); b > 0 {
 			q.Set("b", strconv.FormatInt(b, 10))
 		}
 		if audio > 0 {

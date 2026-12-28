@@ -41,8 +41,13 @@ export function getDeviceProfile(): DeviceProfile {
     tablet,
     headset,
     touch: touchPoints > 0 || coarse || mobile,
-    maxBitrate: headset ? 8_000_000 : mobile ? 10_000_000 : 0,
-    maxWidth: headset || mobile ? 1920 : 0,
+    // Headset: no flat bitrate/width cap — the server's headset rule
+    // (H.264 8-bit ≤4096 direct-plays, anything else transcodes to
+    // 1920/8M) is codec-based and sent via `device=headset`. A flat cap
+    // here forced every 4K VR file through on-demand transcoding, which
+    // made each seek wait for a freshly encoded segment.
+    maxBitrate: headset ? 0 : mobile ? 10_000_000 : 0,
+    maxWidth: headset ? 0 : mobile ? 1920 : 0,
     posterWidth: headset ? 200 : 300,
   }
   return cached

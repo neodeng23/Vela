@@ -360,6 +360,33 @@ func TestMediaPlanAndStream(t *testing.T) {
 	if rec := doRequest(h, http.MethodGet, base+"/plan?maxBitrate=nope", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad maxBitrate = %d", rec.Code)
 	}
+	// Headset rule (device=headset): a 4K H.264 8-bit file direct-plays even
+	// at 27 Mbps (no flat 8M/1920 cap), and a non-direct-playable file gets
+	// the fixed 1920/8M HLS target in its src.
+	if _, err := db.Exec(`UPDATE media_file SET width=4096, height=2048, bitrate=27000000 WHERE id=?`, fid); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, base+"/plan?device=headset", "")
+	if body := rec.Body.String(); !strings.Contains(body, `"level":1`) || !strings.Contains(body, `"protocol":"range"`) {
+		t.Fatalf("headset 4K h264 plan = %s", body)
+	}
+	// Same file with the old flat cap still transcodes (other clients unchanged).
+	rec = doRequest(h, http.MethodGet, base+"/plan?maxBitrate=8000000&maxWidth=1920", "")
+	if body := rec.Body.String(); !strings.Contains(body, `"level":5`) || !strings.Contains(body, `w=1920`) || !strings.Contains(body, `b=8000000`) {
+		t.Fatalf("flat cap plan = %s", body)
+	}
+	// Headset + HEVC 8-bit → transcode, src carries the headset HLS profile
+	// even though the client sent no maxBitrate/maxWidth at all.
+	if _, err := db.Exec(`UPDATE media_file SET video_codec='hevc' WHERE id=?`, fid); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(h, http.MethodGet, base+"/plan?device=headset&decode=hevc,hevc10", "")
+	if body := rec.Body.String(); !strings.Contains(body, `"level":5`) || !strings.Contains(body, `w=1920`) || !strings.Contains(body, `b=8000000`) {
+		t.Fatalf("headset hevc plan = %s", body)
+	}
+	if _, err := db.Exec(`UPDATE media_file SET video_codec='h264' WHERE id=?`, fid); err != nil {
+		t.Fatal(err)
+	}
 
 	rec = doRequest(h, http.MethodGet, base+"/stream", "")
 	if rec.Code != http.StatusOK || rec.Body.String() != "0123456789abcdef" || rec.Header().Get("Accept-Ranges") != "bytes" {

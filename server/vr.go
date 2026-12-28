@@ -162,7 +162,7 @@ select{height:40px;font-size:14px;background:#141414;color:#f0f0f0;border:1px so
   function loadScript(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
   function loadPlan(id){
     statusEl.textContent='准备中…';
-    fetch('/api/files/'+id+'/plan?maxBitrate=8000000&maxWidth=1920').then(function(r){return r.json();}).then(function(p){
+    fetch('/api/files/'+id+'/plan?device=headset').then(function(r){return r.json();}).then(function(p){
       if(!p||p.error){statusEl.textContent='失败：'+(p&&p.error||'unknown');dlog('plan',{id:id,error:p&&p.error||'unknown'});return;}
       if(p.processing){setTimeout(function(){loadPlan(id);},1000);return;}
       dlog('plan',{id:id,level:p.level,protocol:p.protocol,reason:p.reason});

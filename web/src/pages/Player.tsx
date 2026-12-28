@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Camera, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { Camera, ChevronLeft, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { fmtClock } from '../api'
 import { patchPlayPrefs } from '../prefs'
 import { useMonitorFullscreen } from '../fullscreen'
@@ -18,7 +18,7 @@ import { useWebFullscreen } from './player/useWebFullscreen'
 import { useScreenshot } from './player/useScreenshot'
 import { useGestures } from './player/useGestures'
 
-export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: string; initialFileId?: number }) {
+export default function PlayerPanel({ workId, initialFileId = 0, onClose }: { workId: string; initialFileId?: number; onClose?: () => void }) {
   const refs = usePlayerRefs()
   const { videoRef, containerRef, prefsRef } = refs
   const [audio, setAudio] = useState(0)
@@ -336,6 +336,18 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
                 className="h-2 w-full cursor-pointer accent-[var(--color-accent)]"
               />
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                {onClose && (isFullscreen || webFullscreen) ? (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    title="收起播放器，回到详情页（保持全屏）"
+                    aria-label="返回详情"
+                    className={ctlBtnWide}
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                    <span className="text-[11px]">返回</span>
+                  </button>
+                ) : null}
                 {hasDiscs ? (
                   <button
                     type="button"

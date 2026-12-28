@@ -216,7 +216,7 @@ export function WorkPage() {
               <X className="h-3.5 w-3.5" /> 收起播放器
             </button>
           </div>
-          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} />
+          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} onClose={closePlayer} />
         </section>
       ) : null}
       <WorkHero work={w} videos={videos} editing={editing} onToggleEdit={() => setEditing((v) => !v)} onPlay={openPlayer} />

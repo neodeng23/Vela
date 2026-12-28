@@ -5,8 +5,11 @@ import '../api.dart';
 import '../app_paths.dart';
 import '../config.dart';
 import '../theme.dart';
+import '../updater/update_controller.dart';
+import '../updater/update_installer.dart';
 import '../widgets.dart';
 import 'settings_playback_page.dart';
+import 'settings_update_section.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
@@ -14,11 +17,15 @@ class SettingsPage extends StatelessWidget {
     required this.api,
     required this.config,
     required this.onResetConfig,
+    required this.updateController,
+    required this.updateHost,
   });
 
   final ApiClient api;
   final AppConfig config;
   final Future<void> Function() onResetConfig;
+  final UpdateController updateController;
+  final UpdateInstallHost updateHost;
 
   Future<void> _openExternal(BuildContext context, String url) async {
     final ok = await launchUrl(
@@ -87,6 +94,12 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        const SectionTitle('更新'),
+        SettingsUpdateSection(
+          controller: updateController,
+          host: updateHost,
+          openExternal: (url) => _openExternal(context, url),
         ),
         const SectionTitle('说明'),
         Text(

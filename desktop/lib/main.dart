@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'app_paths.dart';
 import 'config.dart';
 import 'route_observer.dart';
 import 'desktop_state.dart';
@@ -9,9 +12,21 @@ import 'pages/setup_page.dart';
 import 'shell.dart';
 import 'standalone.dart';
 import 'theme.dart';
+import 'updater/update_handshake.dart';
+import 'updater/update_mutex.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A manual double-click while the helper is replacing files would race the
+  // updater and could start an old half-replaced build. Helper-launched
+  // processes are exempt (they carry VELA_UPDATE_LAUNCH).
+  final launch = UpdateLaunch.fromEnvironment();
+  if (Platform.isWindows &&
+      !launch.isHelperLaunched &&
+      helperMutexHeld(toolDirectory())) {
+    showUpdateInProgressMessage();
+    exit(0);
+  }
   MediaKit.ensureInitialized();
 
   await windowManager.ensureInitialized();

@@ -38,6 +38,11 @@ class StandaloneServer {
 
   static bool get running => _spawnedByUs;
 
+  /// True only when this app process spawned the server and that process is
+  /// still tracked. The updater-launched build must not silently reuse a
+  /// server started by another installation.
+  static bool get ownsServer => _spawnedByUs && _process != null;
+
   /// Ensures a Vela server answers on 127.0.0.1:7788, spawning the bundled
   /// server when nothing is listening. Returns the base URL.
   static Future<String> ensureStarted({
@@ -55,7 +60,7 @@ class StandaloneServer {
 
     if (_spawnedByUs && _process != null) {
       // Already spawned in this app session; just wait for it to come up.
-      return _waitReady(onStatus);
+      return _waitReady(onStatus, proc: _process);
     }
 
     final sep = Platform.pathSeparator;
@@ -169,7 +174,14 @@ class StandaloneServer {
     _process = null;
     _spawnedByUs = false;
     if (proc != null) {
-      proc.kill();
+      try {
+        proc.kill();
+      } catch (_) {}
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // The helper will clean up an unresponsive server by image path.
+      }
     }
     try {
       await _logSink?.flush();

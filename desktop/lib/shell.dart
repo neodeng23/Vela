@@ -17,10 +17,16 @@ import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
 import 'standalone.dart';
 import 'theme.dart';
+import 'updater/update_controller.dart';
+import 'updater/update_installer.dart';
+import 'updater/update_service.dart';
 import 'widgets.dart';
 
 /// Closes the bundled server (if we started it) before the window dies.
 class _CloseGuard extends WindowListener {
+  _CloseGuard({this.onError});
+
+  final void Function(Object error)? onError;
   bool _closing = false;
 
   @override
@@ -31,15 +37,23 @@ class _CloseGuard extends WindowListener {
   }
 
   Future<void> _shutdown() async {
-    await StandaloneServer.stop();
-    // Let the window close through the normal WM_CLOSE → DestroyWindow →
-    // WM_DESTROY path. windowManager.destroy() posts WM_QUIT without
-    // destroying the window, so the Flutter engine is torn down after the
-    // message loop already stopped and the process hangs for a long time.
-    // Releasing preventClose and closing again runs the runner's own
-    // shutdown (WM_DESTROY → FlutterWindow::OnDestroy → PostQuitMessage).
-    await windowManager.setPreventClose(false);
-    await windowManager.close();
+    try {
+      await StandaloneServer.stop();
+      // Let the window close through the normal WM_CLOSE → DestroyWindow →
+      // WM_DESTROY path. windowManager.destroy() posts WM_QUIT without
+      // destroying the window, so the Flutter engine is torn down after the
+      // message loop already stopped and the process hangs for a long time.
+      // Releasing preventClose and closing again runs the runner's own
+      // shutdown (WM_DESTROY → FlutterWindow::OnDestroy → PostQuitMessage).
+      await windowManager.setPreventClose(false);
+      await windowManager.close();
+    } catch (e) {
+      _closing = false;
+      try {
+        await windowManager.setPreventClose(true);
+      } catch (_) {}
+      onError?.call(e);
+    }
   }
 }
 
@@ -60,7 +74,8 @@ class ShellPage extends StatefulWidget {
 }
 
 class _ShellPageState extends State<ShellPage> with WindowListener {
-  final _closeGuard = _CloseGuard();
+  late final _CloseGuard _closeGuard;
+  late final UpdateController _updateController;
   ApiClient? _api;
   LibraryScope? _scope;
   String? _error;
@@ -75,10 +90,15 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   Timer? _boundsSaveTimer;
   Timer? _autoSyncTimer;
   bool _autoSyncRunning = false;
+  bool _autoSyncSuspended = false;
+  bool _updateStartupHandled = false;
 
   @override
   void initState() {
     super.initState();
+    _closeGuard = _CloseGuard(onError: _onCloseError);
+    _updateController = UpdateController();
+    unawaited(_updateController.initialize());
     windowManager.addListener(_closeGuard);
     windowManager.addListener(this);
     unawaited(windowManager.setPreventClose(true));
@@ -91,6 +111,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     _boundsSaveTimer?.cancel();
     _autoSyncTimer?.cancel();
     _tabNotifier.dispose();
+    _updateController.dispose();
     windowManager.removeListener(this);
     windowManager.removeListener(_closeGuard);
     unawaited(windowManager.setPreventClose(false));
@@ -158,6 +179,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   }
 
   Future<void> _start() async {
+    _updateStartupHandled = false;
+    final launch = _updateController.launch;
     setState(() {
       _starting = true;
       _error = null;
@@ -171,6 +194,11 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
             if (mounted) setState(() => _status = s);
           },
         );
+        if (launch.isNewVersion && !StandaloneServer.ownsServer) {
+          throw StandaloneError(
+            '更新启动时复用了其他 Vela 实例的本地服务（7788 已被占用），无法确认新版本已就绪。',
+          );
+        }
       }
       final api = ApiClient(base);
       if (!await api.ping()) {
@@ -179,6 +207,9 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       }
       final scope = LibraryScope(api);
       await scope.load();
+      if (launch.isNewVersion) {
+        await _updateController.writeReadyForLaunch();
+      }
       if (!mounted) {
         scope.dispose();
         api.close();
@@ -191,7 +222,11 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         _canPop = false;
       });
       if (widget.config.isStandalone) _scheduleAutoSync();
+      unawaited(_processUpdateStartup());
     } catch (e) {
+      if (launch.isNewVersion) {
+        await _updateController.writeStartupFailedForLaunch(friendlyError(e));
+      }
       if (mounted) {
         setState(() {
           _error = friendlyError(e);
@@ -225,6 +260,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   }
 
   void _scheduleAutoSync() {
+    if (_autoSyncSuspended) return;
     _autoSyncTimer?.cancel();
     _autoSyncTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -243,18 +279,25 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   /// 就自动双向同步一次（完成后重启本地服务应用新数据）；不通则每分钟重试。
   Future<void> _tryAutoSync() async {
     final api = _api;
-    if (api == null || _autoSyncRunning || !mounted) return;
+    if (api == null || _autoSyncRunning || _autoSyncSuspended || !mounted) {
+      return;
+    }
     _autoSyncRunning = true;
     ApiClient? probe;
     try {
       final st = await api.syncStatus();
+      if (_autoSyncSuspended || !mounted) return;
       final base = asStr(st['base_url']);
       if (base.isEmpty || st['running'] == true) return;
       if (_syncedRecently(asStr(st['last_sync_at']))) return;
       probe = ApiClient(base);
       if (!await probe.ping()) return;
+      if (_autoSyncSuspended || !mounted) return;
       final r = await api.syncRun();
       if (!mounted) return;
+      // syncRun 已在服务端完成，必须重启本地服务才能应用新快照；挂起只阻止
+      // 新的同步启动，不跳过已开始同步的收尾（_prepareForUpdate 在
+      // _autoSyncRunning 为 true 时不会让挂起生效）。
       if (r['restart_required'] == true) await _restartLocalServer();
     } catch (_) {
       // 连不上/同步失败：保持静默，下一分钟再试；设置页可手动同步看错误。
@@ -262,6 +305,102 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       probe?.close();
       _autoSyncRunning = false;
     }
+  }
+
+  // ---- 在线更新：同步互斥、关窗与启动结果 ----
+
+  Future<bool> _isSyncRunning() async {
+    if (_autoSyncRunning) return true;
+    final api = _api;
+    if (api == null) return false;
+    try {
+      final st = await api.syncStatus();
+      return st['running'] == true;
+    } catch (_) {
+      // 查询失败时不在这里拦截；真正安装前 prepareForUpdate 会再查一次并报错。
+      return false;
+    }
+  }
+
+  /// Suspends auto-sync and refuses to start while a sync is running. Never
+  /// interrupts an in-flight sync. Returns false when an auto-sync is in
+  /// flight or the server reports a running sync (and restores auto-sync);
+  /// throws when the sync state cannot be read.
+  Future<bool> _prepareForUpdate() async {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+    _autoSyncSuspended = true;
+    if (_autoSyncRunning) {
+      _restoreAutoSync();
+      return false;
+    }
+    final api = _api;
+    if (api == null) {
+      _restoreAutoSync();
+      return false;
+    }
+    try {
+      final st = await api.syncStatus();
+      if (st['running'] == true || _autoSyncRunning) {
+        _restoreAutoSync();
+        return false;
+      }
+      return true;
+    } catch (e) {
+      _restoreAutoSync();
+      throw UpdateException('无法确认同步状态：${friendlyError(e)}');
+    }
+  }
+
+  void _restoreAutoSync() {
+    _autoSyncSuspended = false;
+    if (mounted && widget.config.isStandalone) _scheduleAutoSync();
+  }
+
+  void _onCloseError(Object error) {
+    if (!mounted) return;
+    _updateController.notifyCloseFailed(error);
+    _restoreAutoSync();
+    showSnack(context, '关闭窗口失败：${friendlyError(error)}');
+  }
+
+  Future<void> _processUpdateStartup() async {
+    if (_updateStartupHandled) return;
+    _updateStartupHandled = true;
+    UpdateStartupNotice? notice;
+    try {
+      notice = await _updateController.processStartup();
+    } catch (_) {
+      return;
+    }
+    if (notice == null || !mounted) return;
+    final n = notice;
+    if (!notice.useDialog) {
+      showSnack(context, '${n.title}：${n.message}');
+      return;
+    }
+    await showAppDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: VelaColors.surface,
+        title: Text(n.title, style: const TextStyle(fontSize: 16)),
+        content: SelectableText(
+          n.message,
+          style: const TextStyle(
+            fontSize: 13,
+            color: VelaColors.muted,
+            height: 1.6,
+          ),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: VelaColors.accent),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _scheduleCanPop() {
@@ -352,6 +491,15 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     }
     final api = _api!;
     final scope = _scope!;
+    final updateHost = UpdateInstallHost(
+      mode: widget.config.isStandalone ? 'standalone' : 'connect',
+      prepareForUpdate: _prepareForUpdate,
+      restoreAutoSync: () async => _restoreAutoSync(),
+      closeWindow: () async {
+        await windowManager.close();
+      },
+      isSyncRunning: _isSyncRunning,
+    );
     final tabs = _ShellTabs(
       api: api,
       scope: scope,
@@ -361,6 +509,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       onRestartLocalServer: widget.config.isStandalone
           ? _restartLocalServer
           : null,
+      updateController: _updateController,
+      updateHost: updateHost,
     );
     final content = Navigator(
       key: _navKey,
@@ -440,6 +590,8 @@ class _ShellTabs extends StatelessWidget {
     required this.config,
     required this.onResetConfig,
     required this.onRestartLocalServer,
+    required this.updateController,
+    required this.updateHost,
   });
 
   final ApiClient api;
@@ -448,6 +600,8 @@ class _ShellTabs extends StatelessWidget {
   final AppConfig config;
   final Future<void> Function() onResetConfig;
   final Future<void> Function()? onRestartLocalServer;
+  final UpdateController updateController;
+  final UpdateInstallHost updateHost;
 
   @override
   Widget build(BuildContext context) {
@@ -464,7 +618,13 @@ class _ShellTabs extends StatelessWidget {
             active: index == 3,
             onRestartLocalServer: onRestartLocalServer,
           ),
-          SettingsPage(api: api, config: config, onResetConfig: onResetConfig),
+          SettingsPage(
+            api: api,
+            config: config,
+            onResetConfig: onResetConfig,
+            updateController: updateController,
+            updateHost: updateHost,
+          ),
         ],
       ),
     );

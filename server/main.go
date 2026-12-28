@@ -60,6 +60,12 @@ func main() {
 		return
 	}
 
+	// Put the server (and every ffmpeg/ffprobe child it spawns) in a
+	// KILL_ON_JOB_CLOSE job so the updater can stop the server without
+	// leaving media child processes behind. See server/job_windows.go.
+	closeJob := setupProcessJob()
+	defer closeJob()
+
 	if err := setupLogFile(*data); err != nil {
 		fmt.Fprintln(os.Stderr, "log file:", err)
 	}

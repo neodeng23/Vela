@@ -15,7 +15,8 @@
 - 放三处（缺一不可，前两处让 Flutter build/clean 后仍是完整版）：
   1. `desktop/build/windows/x64/libmpv/libmpv-2.dll`（Flutter 链接/拷贝源）
   2. `desktop/build/windows/x64/runner/Release/libmpv-2.dll`
-  3. `D:\Vela\output\libmpv-2.dll`（实际运行目录）
+  3. 发布目录的 `libmpv-2.dll`（本机为 `F:\Vela\Vela-0.0.1-windows-x64\libmpv-2.dll`；历史文档中的 `D:\Vela\output` 为旧路径）
 - 验证：`grep -a -c hdmv_pgs_subtitle`？不靠谱（字符串来自 matroska 映射表）。
   直接用 python ctypes 加载 dll 跑一小段 mpv 日志，或看 dll 大小（完整版 ~121MB / 裁剪版 ~30MB）。
 - 注意 `flutter clean` 会删掉 `build/windows/x64/libmpv/`，clean 后要重新放一份再 build。
+- 2026-12-28 已按本文档放回完整版（sha256 `CD99C0F0…33CD46`）并用真实「头文字D」流验证：3 条内嵌 PGS 均可选中解码（`sid=1/2/3`、`current-tracks/sub=*hdmv_pgs_subtitle`、无 subtitle decoder 报错），音轨 `pcm_s16le → ac3` 与播放推进正常。`flutter build` 会把 `build/windows/x64/libmpv/` 里的 dll 拷到 Release，放回后重新 build 不会退回裁剪版；只有 `flutter clean` 后才会重新解出裁剪版。

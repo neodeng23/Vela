@@ -109,7 +109,7 @@ class _WindowButtonState extends State<_WindowButton> {
   }
 }
 
-/// 应用顶栏高度（Shell 顶栏、对话框遮罩起点共用）。
+/// 应用顶栏高度（Shell 顶栏、对话框遮罩起点、窗口全屏起点共用）。
 const double velaTopBarHeight = 48;
 
 class VelaBackButton extends StatelessWidget {

@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
 import '../resume.dart';
 import '../theme.dart';
+import '../track_selection.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
 import 'entity_page.dart';
@@ -47,6 +47,7 @@ class WorkDetailPage extends StatefulWidget {
 
 class _WorkDetailPageState extends State<WorkDetailPage> {
   final _playerKey = GlobalKey();
+  late final TrackSelection _trackSelection;
   bool _loading = true;
   String? _error;
   WorkDetail? _detail;
@@ -58,7 +59,20 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   @override
   void initState() {
     super.initState();
+    _trackSelection = TrackSelection(api: widget.api, workId: widget.workId)
+      ..addListener(_onTrackSelectionChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _trackSelection.removeListener(_onTrackSelectionChanged);
+    _trackSelection.dispose();
+    super.dispose();
+  }
+
+  void _onTrackSelectionChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -97,6 +111,16 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         _error = null;
         _loading = false;
       });
+      final trackTarget =
+          nextActive ??
+          d.files
+              .where((f) => f.valid != 0 && f.fileKind == 'video')
+              .firstOrNull;
+      if (trackTarget != null) {
+        unawaited(
+          _trackSelection.setFile(trackTarget.id, progress: d.progress),
+        );
+      }
       if (nextActive != null) _scrollToPlayer();
     } catch (e) {
       if (!mounted) return;
@@ -120,23 +144,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     });
   }
 
-  Future<void> _openVr() async {
-    final url = '${widget.api.baseUrl}/vr/${widget.workId}';
-    final ok = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!ok && mounted) {
-      showSnack(context, '无法打开浏览器：$url');
-    }
-  }
-
   void _play(WorkDetail d, MediaFileRef file) {
     if (file.fileKind.isNotEmpty && file.fileKind != 'video') return;
     setState(() {
       _activeFile = file;
       _editing = false;
     });
+    unawaited(_trackSelection.setFile(file.id, progress: d.progress));
     _scrollToPlayer();
   }
 
@@ -290,7 +304,18 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       ),
                     ),
                     TextButton.icon(
-                      onPressed: () => setState(() => _activeFile = null),
+                      onPressed: () {
+                        setState(() => _activeFile = null);
+                        final first = playable.firstOrNull;
+                        if (first != null) {
+                          unawaited(
+                            _trackSelection.setFile(
+                              first.id,
+                              progress: d.progress,
+                            ),
+                          );
+                        }
+                      },
                       icon: const Icon(Icons.close, size: 16),
                       label: const Text('收起播放器'),
                       style: TextButton.styleFrom(
@@ -310,7 +335,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   files: d.files
                       .where((f) => f.valid != 0 && f.fileKind == 'video')
                       .toList(),
-                  onSwitchFile: (f) => setState(() => _activeFile = f),
+                  trackSelection: _trackSelection,
+                  onSwitchFile: (f) {
+                    setState(() => _activeFile = f);
+                    unawaited(
+                      _trackSelection.setFile(f.id, progress: d.progress),
+                    );
+                  },
                 ),
               ],
             ),
@@ -563,13 +594,36 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 icon: const Icon(Icons.edit_outlined, size: 16),
                                 label: Text(_editing ? '取消编辑' : '编辑字段'),
                               ),
-                              OutlinedButton.icon(
-                                onPressed: _openVr,
-                                icon: const Icon(
-                                  Icons.view_in_ar_outlined,
-                                  size: 16,
+                              _DetailTrackMenu(
+                                icon: Icons.subtitles_outlined,
+                                label: '字幕',
+                                enabled:
+                                    _trackSelection
+                                        .selectableSubtitles
+                                        .isNotEmpty ||
+                                    _trackSelection
+                                        .unsupportedSubtitles
+                                        .isNotEmpty,
+                                itemsBuilder: () =>
+                                    buildSubtitleMenuItems(_trackSelection),
+                                onSelected: (key) {
+                                  if (key.startsWith('__disabled')) return;
+                                  unawaited(
+                                    _trackSelection.selectSubtitle(key),
+                                  );
+                                },
+                              ),
+                              _DetailTrackMenu(
+                                icon: Icons.audiotrack,
+                                label: '音轨',
+                                enabled: _trackSelection.audioTracks.length > 1,
+                                itemsBuilder: () =>
+                                    buildAudioMenuItems(_trackSelection),
+                                onSelected: (v) => unawaited(
+                                  _trackSelection.selectAudio(
+                                    int.tryParse(v) ?? 0,
+                                  ),
                                 ),
-                                label: const Text('在浏览器中打开 VR'),
                               ),
                               // 高潮次数是 JAV 指标；影视库(mixed)/剧集一律不显示（web 同规则）
                               if (d.kind == 'jav' && d.libraryKind != 'mixed')
@@ -791,6 +845,58 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 详情卡片上的轨道菜单按钮：与播放器控制条共用同一套菜单项与选择状态。
+class _DetailTrackMenu extends StatelessWidget {
+  const _DetailTrackMenu({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.itemsBuilder,
+    required this.onSelected,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final List<PopupMenuEntry<String>> Function() itemsBuilder;
+  final ValueChanged<String> onSelected;
+
+  Future<void> _open(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    final overlayBox =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()
+            as RenderBox?;
+    if (box == null || !box.hasSize || overlayBox == null) return;
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(
+        box.localToGlobal(Offset.zero, ancestor: overlayBox),
+        box.localToGlobal(
+          box.size.bottomRight(Offset.zero),
+          ancestor: overlayBox,
+        ),
+      ),
+      Offset.zero & overlayBox.size,
+    );
+    final value = await showMenu<String>(
+      context: context,
+      position: position,
+      items: itemsBuilder(),
+      useRootNavigator: true,
+    );
+    if (value == null) return;
+    onSelected(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: enabled ? () => _open(context) : null,
+      icon: Icon(icon, size: 16),
+      label: Text(label),
     );
   }
 }

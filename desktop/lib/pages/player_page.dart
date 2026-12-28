@@ -13,6 +13,7 @@ import '../player_prefs.dart';
 import '../resume.dart';
 import '../route_observer.dart';
 import '../theme.dart';
+import '../track_selection.dart';
 import '../widgets.dart';
 
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
@@ -27,6 +28,7 @@ class PlayerPanel extends StatefulWidget {
     this.detail,
     this.files = const [],
     this.onSwitchFile,
+    required this.trackSelection,
   });
 
   final ApiClient api;
@@ -35,6 +37,9 @@ class PlayerPanel extends StatefulWidget {
   final WorkDetail? detail;
   final List<MediaFileRef> files;
   final ValueChanged<MediaFileRef>? onSwitchFile;
+
+  /// 详情卡片与播放器共用的音轨/字幕选择状态。
+  final TrackSelection trackSelection;
 
   @override
   State<PlayerPanel> createState() => _PlayerPanelState();
@@ -61,7 +66,6 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _bufferingSub;
   Tracks? _nativeTracks;
-  TracksInfo? _serverTracks;
   bool _opened = false;
   Timer? _speedTimer;
   bool _is115 = false;
@@ -69,14 +73,12 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   bool _disposed = false;
   bool _volumeReady = false;
   Future<void>? _mpvSettingsDone;
-  bool _tracksLoaded = false;
-  bool _prefsReady = false;
   bool _resumeResolved = true;
   bool _promptShown = false;
   bool _programmaticSeek = false;
   int? _resumePromptPos;
-  int _audioOrdinal = 0;
-  String _subKey = 'off';
+  bool _menuOpen = false;
+  String? _appliedExternalSubUrl;
   String _status = '正在准备播放…';
   String? _error;
   int _lastPositionSec = 0;
@@ -113,8 +115,12 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     // 建失败就报 "mkv: Failed to create file cache."。
     _mpvSettingsDone = _applyMpvSettings();
     _tracksSub = _player.stream.tracks.listen((t) {
-      if (!_disposed && mounted) setState(() => _nativeTracks = t);
+      if (!_disposed && mounted) {
+        setState(() => _nativeTracks = t);
+        unawaited(_applyTracksToPlayer());
+      }
     });
+    widget.trackSelection.addListener(_onTrackSelectionChanged);
     _playingSub = _player.stream.playing.listen((v) {
       if (!mounted || _disposed) return;
       setState(() => _playing = v);
@@ -155,7 +161,6 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       if (d != _duration && mounted) setState(() => _duration = d);
     });
     unawaited(_initPrefs());
-    _loadTracks();
     _loadPlan();
     _progressTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -175,13 +180,11 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _volumeReady = true;
     if (mounted) {
       setState(() {
-        _prefsReady = true;
         _rate = PlayerPrefs.rate;
         _volume = initialVolume;
         _lastVolume = initialVolume > 0 ? initialVolume : 100.0;
       });
     }
-    _restoreTrackPrefs();
   }
 
   /// mpv options media_kit leaves at defaults that matter for streaming
@@ -262,6 +265,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   @override
   void dispose() {
     _disposed = true;
+    widget.trackSelection.removeListener(_onTrackSelectionChanged);
     if (_hostRoute != null) velaRouteObserver.unsubscribe(this);
     _speedTimer?.cancel();
     _retryTimer?.cancel();
@@ -284,178 +288,75 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     super.dispose();
   }
 
-  Future<void> _loadTracks() async {
+  void _onTrackSelectionChanged() {
+    if (_disposed || !mounted) return;
+    setState(() {});
+    unawaited(_applyTracksToPlayer());
+  }
+
+  /// 把当前选择套到 mpv 原生轨道上。
+  ///
+  /// 服务端 ordinal 是「按类型、按流顺序」的 0-based 编号；mpv 的 track id 是
+  /// 另一套编号（可能带视频轨偏移，也可能每类各自从 1 开始），不能按 id 猜。
+  /// 原生轨道列表里 `auto`/`no` 之后的部分与文件内同类轨道的顺序一致：音轨按
+  /// 第 ordinal 条取；内嵌字幕按第 ordinal 条取（外挂字幕由 mpv 追加在末尾，
+  /// 不影响内嵌序号）。外挂字幕仍由服务端转 WebVTT 后以 URI 交给 mpv。
+  Future<void> _applyTracksToPlayer() async {
+    if (_disposed || !_opened) return;
+    final selection = widget.trackSelection;
+    if (selection.tracks == null) return;
     try {
-      final t = await widget.api.tracks(widget.fileId);
-      if (_disposed) return;
-      setState(() {
-        _serverTracks = t;
-        _tracksLoaded = true;
-      });
-      _restoreTrackPrefs();
-      _applySubtitle();
+      await _applyAudioSelection(selection);
+      if (_disposed || !_opened) return;
+      await _applySubtitleSelection(selection);
     } catch (_) {
-      if (!_disposed) {
-        setState(() => _tracksLoaded = true);
-      }
+      // mpv 轨道切换失败时保持当前轨道，避免未处理的异步异常。
     }
   }
 
-  void _restoreTrackPrefs() {
-    if (!_tracksLoaded || !_prefsReady) return;
-    if (_prefsReady) {
-      final pr = widget.detail?.progress;
-      if (PlayerPrefs.rememberTracks && pr != null) {
-        if (pr.audioStreamIndex != null &&
-            pr.audioStreamIndex! > 0 &&
-            (_serverTracks?.audio.any(
-                  (a) => a.ordinal == pr.audioStreamIndex,
-                ) ??
-                false)) {
-          _audioOrdinal = pr.audioStreamIndex!;
-        }
-        if (pr.subtitleStreamIndex != null) {
-          final found = _selectableSubtitles
-              .where((s) => s.ordinal == pr.subtitleStreamIndex)
-              .toList();
-          if (found.isNotEmpty) _subKey = found.first.key;
-        }
-      }
-      if (_subKey == 'off' &&
-          PlayerPrefs.defaultSubtitleLanguage != 'off' &&
-          PlayerPrefs.rememberTracks) {
-        final lang = PlayerPrefs.defaultSubtitleLanguage.toLowerCase();
-        final found = _selectableSubtitles.where((s) {
-          final l = s.language.toLowerCase();
-          if (lang == 'zh') {
-            return l.startsWith('zh') ||
-                l == 'chi' ||
-                l == 'zho' ||
-                s.label.contains('中');
-          }
-          return l.startsWith(lang);
-        }).toList();
-        if (found.isNotEmpty) _subKey = found.first.key;
-      }
-      _applySubtitle();
-    }
+  Future<void> _applyAudioSelection(TrackSelection selection) async {
+    final native = (_nativeTracks?.audio ?? const <AudioTrack>[])
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+    final ordinal = selection.audioOrdinal;
+    if (ordinal < 0 || ordinal >= native.length) return;
+    final target = native[ordinal];
+    if (_player.state.track.audio.id == target.id) return;
+    await _player.setAudioTrack(target);
   }
 
-  // Desktop plays the original file through libmpv: embedded subtitles (text
-  // SRT/ASS and bitmap PGS/DVD) are selected by mpv's own sid (native render,
-  // no server conversion). Only external sidecars the server converts to
-  // WebVTT go through SubtitleTrack.uri.
-  bool _isNativeSub(SubtitleTrackInfo s) => s.source == 'embedded';
-
-  List<SubtitleTrackInfo> get _selectableSubtitles =>
-      (_serverTracks?.subtitles ?? const [])
-          .where(
-            (s) =>
-                _isNativeSub(s) ||
-                (!_isNativeSub(s) && s.convertible && s.url.isNotEmpty),
-          )
-          .toList();
-
-  List<SubtitleTrackInfo> get _unsupportedSubtitles =>
-      (_serverTracks?.subtitles ?? const [])
-          .where(
-            (s) =>
-                !_isNativeSub(s) &&
-                !(!_isNativeSub(s) && s.convertible && s.url.isNotEmpty),
-          )
-          .toList();
-
-  /// 找到服务端内嵌字幕轨对应的 mpv subtitle track id（mpv 的 sid 从 1 起，
-  /// 与内嵌字幕顺序一致；先按 codec + 语言/标题精确匹配，兜底用 ordinal+1）。
-  String _mpvSubtitleSid(SubtitleTrackInfo s) {
-    final native = _nativeTracks?.subtitle ?? const <SubtitleTrack>[];
-    final codec = s.codec.toLowerCase();
-    final lang = s.language.toLowerCase();
-    for (final t in native) {
-      if (t.id == 'no' || t.id == 'auto') continue;
-      final tCodec = (t.codec ?? '').toLowerCase();
-      final tLang = (t.language ?? '').toLowerCase();
-      if (codec.isNotEmpty &&
-          tCodec == codec &&
-          (lang.isEmpty || tLang == lang)) {
-        if (s.title.isEmpty || (t.title ?? '') == s.title) return t.id;
+  Future<void> _applySubtitleSelection(TrackSelection selection) async {
+    final s = selection.selectedSubtitle;
+    if (s == null) {
+      _appliedExternalSubUrl = null;
+      if (_player.state.track.subtitle.id != 'no') {
+        await _player.setSubtitleTrack(SubtitleTrack.no());
       }
-    }
-    for (final t in native) {
-      if (t.id == 'no' || t.id == 'auto') continue;
-      if (s.title.isNotEmpty && (t.title ?? '') == s.title) return t.id;
-    }
-    return '${s.ordinal + 1}';
-  }
-
-  Future<void> _applySubtitle() async {
-    if (_disposed) return;
-    final found = _subKey == 'off'
-        ? const <SubtitleTrackInfo>[]
-        : _selectableSubtitles.where((s) => s.key == _subKey).toList();
-    if (found.isEmpty) {
-      await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
-    final s = found.first;
-    if (_isNativeSub(s)) {
+    if (s.source == 'embedded') {
+      _appliedExternalSubUrl = null;
+      final native = (_nativeTracks?.subtitle ?? const <SubtitleTrack>[])
+          .where((t) => t.id != 'auto' && t.id != 'no')
+          .toList();
+      if (s.ordinal < 0 || s.ordinal >= native.length) return;
+      final target = native[s.ordinal];
+      final current = _player.state.track.subtitle;
+      if (!current.uri && current.id == target.id) return;
+      await _player.setSubtitleTrack(target);
+      return;
+    }
+    final url = widget.api.resolveUrl(s.url);
+    if (_appliedExternalSubUrl == url) return;
+    _appliedExternalSubUrl = url;
+    try {
       await _player.setSubtitleTrack(
-        SubtitleTrack(_mpvSubtitleSid(s), null, null),
+        SubtitleTrack.uri(url, title: s.label, language: s.language),
       );
-      return;
+    } catch (_) {
+      _appliedExternalSubUrl = null;
+      rethrow;
     }
-    await _player.setSubtitleTrack(
-      SubtitleTrack.uri(
-        widget.api.resolveUrl(s.url),
-        title: s.label,
-        language: s.language,
-      ),
-    );
-  }
-
-  Future<void> _selectSubtitle(String key) async {
-    setState(() => _subKey = key);
-    await _applySubtitle();
-    _saveTrackPrefs();
-  }
-
-  Future<void> _selectAudio(int ordinal) async {
-    if (ordinal == _audioOrdinal) return;
-    setState(() => _audioOrdinal = ordinal);
-    _saveTrackPrefs();
-    // 原生码流下用 mpv 自己的音轨切换（mpv 的 aid 从 1 起，服务端 ordinal 从 0 起）。
-    final native = _nativeTracks?.audio ?? const <AudioTrack>[];
-    AudioTrack? match;
-    for (final t in native) {
-      if (t.id == 'no' || t.id == 'auto') continue;
-      if (t.id == '${ordinal + 1}' || t.id == '$ordinal') {
-        match = t;
-        break;
-      }
-    }
-    if (match != null) {
-      await _player.setAudioTrack(match);
-      return;
-    }
-    // 找不到对应原生轨时退回重新取播放方案（服务端转码路径）。
-    final pos = _player.state.position;
-    _resumeResolved = true;
-    await _loadPlan(resumeAt: pos, preserveResume: true);
-  }
-
-  void _saveTrackPrefs() {
-    if (!PlayerPrefs.rememberTracks) return;
-    final subs = _serverTracks?.subtitles ?? const <SubtitleTrackInfo>[];
-    final sub = subs.where((s) => s.key == _subKey).firstOrNull;
-    unawaited(
-      widget.api
-          .saveTrackPrefs(
-            widget.workId,
-            audioOrdinal: _audioOrdinal,
-            subtitleOrdinal: sub?.ordinal ?? -1,
-          )
-          .catchError((_) {}),
-    );
   }
 
   Future<void> _loadPlan({
@@ -491,6 +392,8 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       _opened = true;
       await (_mpvSettingsDone ?? Future<void>.value());
       if (_disposed) return;
+      _nativeTracks = null;
+      _appliedExternalSubUrl = null;
       await _player.open(Media(url), play: true);
       if (resumeAt != null && resumeAt.inSeconds > 2) {
         _programmaticSeek = true;
@@ -503,7 +406,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       } else if (!wasOpened) {
         _maybeShowResumePrompt(0);
       }
-      if (_subKey != 'off') unawaited(_applySubtitle());
+      await _applyTracksToPlayer();
       _focusNode.requestFocus();
       _bumpControls();
       if (mounted) setState(() {});
@@ -587,115 +490,65 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   Widget _subtitleMenu() {
-    final usable = _selectableSubtitles;
-    final unsupported = _unsupportedSubtitles;
-    final enabled = usable.isNotEmpty || unsupported.isNotEmpty;
+    final selection = widget.trackSelection;
+    final enabled =
+        selection.selectableSubtitles.isNotEmpty ||
+        selection.unsupportedSubtitles.isNotEmpty;
     return PopupMenuButton<String>(
       tooltip: '字幕',
       enabled: enabled,
+      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
+      useRootNavigator: true,
+      onOpened: _onMenuOpened,
+      onCanceled: _onMenuClosed,
       onSelected: (key) {
+        _onMenuClosed();
         if (key.startsWith('__disabled')) return;
-        _selectSubtitle(key);
+        unawaited(selection.selectSubtitle(key));
       },
-      itemBuilder: (_) => [
-        if (usable.isNotEmpty)
-          PopupMenuItem(
-            value: 'off',
-            child: Text(
-              _subKey == 'off' ? '● 关闭' : '关闭',
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-        for (final s in usable)
-          PopupMenuItem(
-            value: s.key,
-            child: Text(
-              _subKey == s.key
-                  ? '● ${s.label}${s.isBitmap ? '（图形字幕）' : ''}'
-                  : '${s.label}${s.isBitmap ? '（图形字幕）' : ''}',
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-        if (usable.isEmpty && unsupported.isEmpty)
-          const PopupMenuItem(
-            enabled: false,
-            child: Text('无字幕', style: TextStyle(fontSize: 13)),
-          ),
-        for (final s in unsupported)
-          PopupMenuItem(
-            enabled: false,
-            value: '__disabled_${s.key}',
-            child: Text(
-              '${s.label}（${s.isBitmap ? '图形字幕' : '字幕格式'}不支持）',
-              style: const TextStyle(fontSize: 12, color: VelaColors.dim),
-            ),
-          ),
-      ],
+      itemBuilder: (_) => buildSubtitleMenuItems(selection),
       child: _menuLabel(Icons.subtitles_outlined, '字幕'),
     );
   }
 
   Widget? _audioMenu() {
-    final list = _serverTracks?.audio ?? const <AudioTrackInfo>[];
-    final native = _nativeTracks?.audio ?? const <AudioTrack>[];
-    if (list.length <= 1 && native.length <= 2) return null;
+    final selection = widget.trackSelection;
+    if (selection.audioTracks.length <= 1) return null;
     return PopupMenuButton<String>(
       tooltip: '音轨',
+      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
+      useRootNavigator: true,
+      onOpened: _onMenuOpened,
+      onCanceled: _onMenuClosed,
       onSelected: (v) {
-        if (v == 'auto') return;
-        _selectAudio(int.tryParse(v) ?? 0);
+        _onMenuClosed();
+        unawaited(selection.selectAudio(int.tryParse(v) ?? 0));
       },
-      itemBuilder: (_) {
-        if (list.isNotEmpty) {
-          return [
-            for (final a in list)
-              PopupMenuItem(
-                value: '${a.ordinal}',
-                child: Text(
-                  a.ordinal == _audioOrdinal ? '● ${a.label}' : a.label,
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
-          ];
-        }
-        return [
-          for (final a in native)
-            PopupMenuItem(
-              value: a.id,
-              child: Text(
-                a.id == _player.state.track.audio.id
-                    ? '● ${_nativeAudioLabel(a)}'
-                    : _nativeAudioLabel(a),
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
-        ];
-      },
+      itemBuilder: (_) => buildAudioMenuItems(selection),
       child: _menuLabel(Icons.audiotrack, '音轨'),
     );
   }
 
-  String _nativeAudioLabel(AudioTrack t) {
-    if (t.id == 'auto') return '自动';
-    if (t.id == 'no') return '关闭';
-    final parts = <String>[
-      if (t.language != null && t.language!.isNotEmpty) t.language!,
-      if (t.title != null && t.title!.isNotEmpty) t.title!,
-      if (t.codec != null && t.codec!.isNotEmpty) t.codec!,
-      if (t.channels != null && t.channels!.isNotEmpty) t.channels!,
-    ];
-    return parts.isEmpty ? '音轨 ${t.id}' : parts.join(' · ');
+  // ---- 桌面播放器原生控制条（替代 media_kit 默认控件） ----
+
+  void _onMenuOpened() {
+    _menuOpen = true;
+    _controlsTimer?.cancel();
   }
 
-  // ---- 桌面播放器原生控制条（替代 media_kit 默认控件） ----
+  void _onMenuClosed() {
+    _menuOpen = false;
+    _bumpControls();
+  }
 
   void _bumpControls() {
     _controlsTimer?.cancel();
     if (!mounted) return;
     if (!_showControls) setState(() => _showControls = true);
-    if (_playing && !_seekDragging) {
+    // 菜单展开期间保持控制条可见：按钮一旦被卸载，PopupMenuButton 会丢弃选中项。
+    if (_playing && !_seekDragging && !_menuOpen) {
       _controlsTimer = Timer(const Duration(milliseconds: 2600), () {
-        if (mounted && !_seekDragging && _playing) {
+        if (mounted && !_seekDragging && _playing && !_menuOpen) {
           setState(() => _showControls = false);
         }
       });
@@ -869,7 +722,14 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
     return PopupMenuButton<double>(
       tooltip: '倍速',
-      onSelected: (r) => unawaited(_setRate(r)),
+      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
+      useRootNavigator: true,
+      onOpened: _onMenuOpened,
+      onCanceled: _onMenuClosed,
+      onSelected: (r) {
+        _onMenuClosed();
+        unawaited(_setRate(r));
+      },
       itemBuilder: (_) => [
         for (final r in rates)
           PopupMenuItem(
@@ -1331,10 +1191,14 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     );
   }
 
-  /// 窗口全屏：播放器铺满程序窗口（顶栏/侧栏一起盖住），不切 OS 全屏；
-  /// 右上角常驻一个退出胶囊，Esc / W 也能退。
+  /// 窗口全屏：播放器铺满顶栏以下的程序窗口（盖住侧栏/详情页，顶栏保持可见），
+  /// 不切 OS 全屏；右上角常驻一个退出胶囊，Esc / W 也能退。
   Widget _buildWindowFullscreen(BuildContext context) {
-    return Positioned.fill(
+    return Positioned(
+      top: velaTopBarHeight,
+      left: 0,
+      right: 0,
+      bottom: 0,
       child: Material(
         color: Colors.black,
         child: Focus(

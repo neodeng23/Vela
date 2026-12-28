@@ -291,7 +291,7 @@ class ApiClient {
   Future<void> saveTrackPrefs(
     int workId, {
     required int audioOrdinal,
-    required int subtitleOrdinal,
+    int? subtitleOrdinal,
   }) async {
     await _request(
       'PUT',

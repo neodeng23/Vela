@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 
 /* Monitor fullscreen (native Fullscreen API) for the web player.
- * Mirrors Peach's fullscreen.ts: the player root is the fullscreen element,
- * WebKit native video fullscreen is still detected, and coarse-pointer devices
- * lock landscape while fullscreen is active (released on exit). No CSS
- * "webpage fullscreen" mode is used. */
+ * Like Emby, the whole document goes fullscreen (documentElement, not the
+ * player root) so the fullscreen state survives in-app navigation: leaving
+ * the player for another page keeps the page fullscreen, and opening a video
+ * again does not need another click. WebKit native video fullscreen is still
+ * detected, and coarse-pointer devices lock landscape while fullscreen is
+ * active (released on exit). */
 
 type OrientationLock = ScreenOrientation & { lock?(orientation: 'landscape'): Promise<void> }
 
@@ -54,10 +56,7 @@ type WebkitVideo = HTMLVideoElement & {
   webkitPresentationMode?: string
 }
 
-export function useMonitorFullscreen(
-  containerRef: RefObject<HTMLElement | null>,
-  videoRef?: RefObject<HTMLVideoElement | null>,
-) {
+export function useMonitorFullscreen(videoRef?: RefObject<HTMLVideoElement | null>) {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const releaseRef = useRef<(() => void) | undefined>(undefined)
 
@@ -65,11 +64,10 @@ export function useMonitorFullscreen(
     if (typeof document === 'undefined') return false
     const doc = document as WebkitDoc
     const element = document.fullscreenElement ?? doc.webkitFullscreenElement
-    const root = containerRef.current
+    if (element && element === document.documentElement) return true
     const v = videoRef?.current as WebkitVideo | null | undefined
-    if (element && root && (element === root || root.contains(element))) return true
     return !!v?.webkitDisplayingFullscreen || v?.webkitPresentationMode === 'fullscreen'
-  }, [containerRef, videoRef])
+  }, [videoRef])
 
   useEffect(() => {
     const sync = () => {
@@ -102,11 +100,9 @@ export function useMonitorFullscreen(
   }, [active, videoRef])
 
   const toggleFullscreen = useCallback(() => {
-    const el = containerRef.current as
-      | (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void })
-      | null
+    if (typeof document === 'undefined') return
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }
     const v = videoRef?.current as WebkitVideo | null | undefined
-    if (!el) return
     const doc = document as WebkitDoc
     const current = document.fullscreenElement ?? doc.webkitFullscreenElement
     if (current) {
@@ -142,7 +138,7 @@ export function useMonitorFullscreen(
     } catch {
       /* unsupported */
     }
-  }, [containerRef, videoRef])
+  }, [videoRef])
 
   return { isFullscreen, toggleFullscreen }
 }

@@ -34,7 +34,7 @@ export default function PlayerPanel({ workId, initialFileId = 0 }: { workId: str
   const [rate, setRate] = useState(prefsRef.current.rate)
   const [resumePrompt, setResumePrompt] = useState<number | null>(null)
 
-  const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(containerRef, videoRef)
+  const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(videoRef)
   const { detail, files, fileId, fileIndex, hasDiscs, switchDisc, onSelectFile } = useWorkFiles({
     workId,
     initialFileId,

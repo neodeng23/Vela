@@ -1,23 +1,31 @@
 /* Player fullscreen + touch/tablet affordances (no backdrop-filter). */
-.vela-player:fullscreen,
-.vela-player:-webkit-full-screen {
+/* Page fullscreen (documentElement — Emby-style): the whole document goes
+   fullscreen so the state survives in-app navigation (leaving the player
+   keeps the page fullscreen). While a player is on screen it covers the
+   whole viewport. */
+:root:fullscreen .vela-player,
+:root:-webkit-full-screen .vela-player {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
   width: 100vw;
   max-width: none !important;
   height: 100vh;
   max-height: none;
+  margin: 0;
   border-radius: 0;
   background: #000;
 }
 
-.vela-player:fullscreen .vela-stage,
-.vela-player:-webkit-full-screen .vela-stage {
+:root:fullscreen .vela-player .vela-stage,
+:root:-webkit-full-screen .vela-player .vela-stage {
   position: absolute;
   inset: 0;
   aspect-ratio: auto;
 }
 
-.vela-player:fullscreen video,
-.vela-player:-webkit-full-screen video {
+:root:fullscreen .vela-player video,
+:root:-webkit-full-screen .vela-player video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -41,8 +49,8 @@
   }
 }
 
-.vela-player:fullscreen::backdrop,
-.vela-player:-webkit-full-screen::backdrop {
+:root:fullscreen::backdrop,
+:root:-webkit-full-screen::backdrop {
   background: #000;
 }
 
@@ -89,8 +97,8 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.vela-player:fullscreen .vela-stage,
-.vela-player:-webkit-full-screen .vela-stage,
+:root:fullscreen .vela-player .vela-stage,
+:root:-webkit-full-screen .vela-player .vela-stage,
 .vela-player[data-web-fullscreen='true'] .vela-stage {
   touch-action: none;
 }

@@ -81,7 +81,7 @@ class _RenameDialogState extends State<_RenameDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(null),
           child: const Text('取消'),
         ),
         FilledButton(
@@ -160,7 +160,7 @@ class _DeleteDialogState extends State<_DeleteDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(null),
           child: const Text('取消'),
         ),
         FilledButton(

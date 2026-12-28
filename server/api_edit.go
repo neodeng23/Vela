@@ -199,50 +199,43 @@ func (s *server) handleGetPerson(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleListTags lists tags with facet counts for the current browse context.
+// It accepts the same filter query as GET /api/works (library / category /
+// person_id / favorite / watched / search …) and counts, per tag, the works
+// that match every filter except the tag dimension itself (tag_ids is OR over
+// tags, so a tag's count is "how many works have this tag under the other
+// active filters"). The numbers shown in the tag bar therefore always match
+// what clicking the tag would list.
 func (s *server) handleListTags(w http.ResponseWriter, r *http.Request) {
 	limit := int64(queryLimit(r, 500, 5000))
-	out := make([]tagJSON, 0, 256)
-	// ?library=1,2 restricts the list to tags used by works in those libraries
-	// (the 内容 page tag filter follows the selected libraries).
-	if libs := parseLibraryCSV(r.URL.Query().Get("library")); len(libs) > 0 {
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(libs)), ",")
-		args := make([]any, 0, len(libs)+1)
-		for _, id := range libs {
-			args = append(args, id)
-		}
-		args = append(args, limit)
-		rows, err := s.db.QueryContext(r.Context(), `
+	lq := workListQueryFromURL(r.URL.Query())
+	lq.TagIDs = nil
+	whereSQL, args := lq.Where()
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(r.Context(), `
 SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
-FROM tag t JOIN work_tag wt ON wt.tag_id = t.id
-JOIN media_file mf ON mf.work_id = wt.work_id AND mf.valid = 1 AND mf.library_id IN (`+marks+`)
+FROM work w
+JOIN work_tag wt ON wt.work_id = w.id
+JOIN tag t ON t.id = wt.tag_id
+WHERE `+whereSQL+`
 GROUP BY t.id ORDER BY work_count DESC, t.name LIMIT ?`, args...)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it tagJSON
-			if err := rows.Scan(&it.ID, &it.Name, &it.WorkCount); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			out = append(out, it)
-		}
-		if err := rows.Err(); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": out})
-		return
-	}
-	rows, err := s.q.ListTagsWithCounts(r.Context(), limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	for _, row := range rows {
-		out = append(out, tagJSON{ID: row.ID, Name: row.Name, WorkCount: row.WorkCount})
+	defer rows.Close()
+	out := make([]tagJSON, 0, 256)
+	for rows.Next() {
+		var it tagJSON
+		if err := rows.Scan(&it.ID, &it.Name, &it.WorkCount); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }

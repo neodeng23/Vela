@@ -9,6 +9,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,6 +101,47 @@ func libraryCSV(ids []int64) string {
 	return strings.Join(parts, ",")
 }
 
+// workListQueryFromURL parses the shared browse filters (used by
+// GET /api/works and by the facet counts of GET /api/tags).
+func workListQueryFromURL(q url.Values) model.WorkListQuery {
+	lq := model.WorkListQuery{
+		LibraryIDs:    parseLibraryCSV(q.Get("library")),
+		Kind:          strings.TrimSpace(q.Get("kind")),
+		Search:        strings.TrimSpace(q.Get("q")),
+		TagIDs:        parseIntCSV(q.Get("tag_ids")),
+		Category:      strings.TrimSpace(q.Get("category")),
+		Region:        q.Get("region"),
+		ReleaseFamily: q.Get("release_family"),
+		Maker:         q.Get("maker"),
+		SeriesName:    q.Get("series_name"),
+		Favorite:      strings.TrimSpace(q.Get("favorite")),
+		Watched:       q.Get("watched"),
+		Sort:          q.Get("sort"),
+		Asc:           strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc"),
+	}
+	// /tag/{id} pages send tag_id (single tag); the browse filter uses tag_ids.
+	if tid, err := strconv.ParseInt(strings.TrimSpace(q.Get("tag_id")), 10, 64); err == nil && tid > 0 {
+		found := false
+		for _, x := range lq.TagIDs {
+			if x == tid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			lq.TagIDs = append(lq.TagIDs, tid)
+		}
+	}
+	lq.PersonID, _ = strconv.ParseInt(q.Get("person_id"), 10, 64)
+	lq.YearMin, _ = strconv.Atoi(q.Get("year_min"))
+	lq.YearMax, _ = strconv.Atoi(q.Get("year_max"))
+	lq.RatingMin, _ = strconv.ParseFloat(q.Get("rating_min"), 64)
+	lq.RatingMax, _ = strconv.ParseFloat(q.Get("rating_max"), 64)
+	lq.UserRatingMin, _ = strconv.Atoi(q.Get("user_rating_min"))
+	lq.Seed, _ = strconv.ParseInt(strings.TrimSpace(q.Get("seed")), 10, 64)
+	return lq
+}
+
 func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
@@ -113,28 +155,7 @@ func (s *server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 	if limit > 200 {
 		limit = 200
 	}
-	lq := model.WorkListQuery{
-		LibraryIDs:    parseLibraryCSV(q.Get("library")),
-		Kind:          strings.TrimSpace(q.Get("kind")),
-		Search:        strings.TrimSpace(q.Get("q")),
-		TagIDs:        parseIntCSV(q.Get("tag_ids")),
-		Category:      strings.TrimSpace(q.Get("category")),
-		Region:        q.Get("region"),
-		ReleaseFamily: q.Get("release_family"),
-		Maker:         q.Get("maker"),
-		SeriesName:    q.Get("series_name"),
-		Favorite:      q.Get("favorite") == "1",
-		Watched:       q.Get("watched"),
-		Sort:          q.Get("sort"),
-		Asc:           strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc"),
-	}
-	lq.PersonID, _ = strconv.ParseInt(q.Get("person_id"), 10, 64)
-	lq.YearMin, _ = strconv.Atoi(q.Get("year_min"))
-	lq.YearMax, _ = strconv.Atoi(q.Get("year_max"))
-	lq.RatingMin, _ = strconv.ParseFloat(q.Get("rating_min"), 64)
-	lq.RatingMax, _ = strconv.ParseFloat(q.Get("rating_max"), 64)
-	lq.UserRatingMin, _ = strconv.Atoi(q.Get("user_rating_min"))
-	lq.Seed, _ = strconv.ParseInt(strings.TrimSpace(q.Get("seed")), 10, 64)
+	lq := workListQueryFromURL(q)
 	whereSQL, args := lq.Where()
 	order := lq.OrderBy()
 	var total int64

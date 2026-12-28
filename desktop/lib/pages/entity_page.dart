@@ -125,6 +125,7 @@ class _EntityPageState extends State<EntityPage> {
     try {
       final list = await widget.api.tags(
         limit: 500,
+        personId: widget.id,
         libraryIds: scope?.selected ?? const {},
         noLibraries: scope?.isNone ?? false,
       );

@@ -33,7 +33,7 @@ function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders', res
     library: libraryId > 0 ? String(libraryId) : null,
     path: path || null,
     mode: mode !== 'works' ? mode : null,
-    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, pages: null, category: null } : {}),
+    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, category: null, favorite: null, watched: null, pages: null } : {}),
   })
 }
 
@@ -383,19 +383,30 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   })
   const [tagIds, setTagIds] = useState<number[]>(() => parseIdList(initial.get('tag_ids')))
   const [category, setCategory] = useState<string>(() => initial.get('category') || '')
+  // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（与 /api/works 的 favorite/watched 参数一致）
+  const [favorite, setFavorite] = useState<string>(() => {
+    const v = initial.get('favorite')
+    return v === '1' || v === '0' ? v : ''
+  })
+  const [watched, setWatched] = useState<string>(() => {
+    const v = initial.get('watched')
+    return v === '1' || v === '0' ? v : ''
+  })
   // 从作品详情返回时按 URL 里的 pages 补齐已加载页数，再恢复滚动位置。
   const targetPages = useRef(Math.max(1, Math.min(50, Number(initial.get('pages')) || 1)))
   const scrollRestored = useRef(false)
   const firstLib = useRef(libId)
   const qc = useQueryClient()
-  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}`
+  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}`
 
-  // 切换媒体库：重置标签筛选 / 随机种子 / 分页，回到顶部
+  // 切换媒体库：重置标签筛选 / 收藏已看筛选 / 随机种子 / 分页，回到顶部
   useEffect(() => {
     if (firstLib.current === libId) return
     firstLib.current = libId
     setTagIds([])
     setCategory('')
+    setFavorite('')
+    setWatched('')
     setSeed(Math.floor(Math.random() * 99999) + 1)
     targetPages.current = 1
     scrollRestored.current = false
@@ -423,7 +434,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   }, [libKind, sort])
 
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category, favorite, watched],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
@@ -432,6 +443,8 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       else if (order === 'asc') qs.set('order', 'asc')
       if (tagIds.length) qs.set('tag_ids', tagIds.join(','))
       if (category) qs.set('category', category)
+      if (favorite) qs.set('favorite', favorite)
+      if (watched) qs.set('watched', watched)
       return api<WorkList>('/api/works?' + qs.toString())
     },
     getNextPageParam: (last) => {
@@ -439,10 +452,16 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       return loaded < last.total ? last.page + 1 : undefined
     },
   })
+  // 标签数字 = 当前筛选（媒体库/分类/收藏/已看）下的面料计数（服务端按同一套
+  // /api/works 过滤条件算，排除标签维度自身）
+  const tagFacetQs = new URLSearchParams({ library: String(libId) })
+  if (category) tagFacetQs.set('category', category)
+  if (favorite) tagFacetQs.set('favorite', favorite)
+  if (watched) tagFacetQs.set('watched', watched)
   const tags = useQuery({
-    queryKey: ['tags', 'library', libId],
+    queryKey: ['tags', 'library', tagFacetQs.toString()],
     enabled: libId > 0,
-    queryFn: () => api<{ items: Tag[] }>(`/api/tags?library=${libId}`),
+    queryFn: () => api<{ items: Tag[] }>('/api/tags?' + tagFacetQs.toString()),
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
@@ -463,9 +482,11 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       seed: sort === 'random' ? String(seed) : null,
       tag_ids: tagIds.length ? tagIds.join(',') : null,
       category: showCategories && category ? category : null,
+      favorite: favorite || null,
+      watched: watched || null,
       pages: loadedPages > 1 ? String(loadedPages) : null,
     })
-  }, [sort, order, seed, tagIds, category, showCategories, loadedPages])
+  }, [sort, order, seed, tagIds, category, favorite, watched, showCategories, loadedPages])
 
   // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
   useEffect(() => {
@@ -535,6 +556,16 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     resetViewForFilter()
     setCategory(next)
   }
+  const pickFavorite = (next: string) => {
+    if (next === favorite) return
+    resetViewForFilter()
+    setFavorite(next)
+  }
+  const pickWatched = (next: string) => {
+    if (next === watched) return
+    resetViewForFilter()
+    setWatched(next)
+  }
   const refresh = () => {
     resetViewForFilter()
     if (sort === 'random') {
@@ -575,6 +606,32 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
         >
           <RefreshCw className={`h-3.5 w-3.5 ${list.isFetching ? 'animate-spin' : ''}`} /> 刷新
         </button>
+        {[
+          { label: '收藏', value: favorite, pick: pickFavorite, options: [['', '全部'], ['1', '已收藏'], ['0', '未收藏']] as [string, string][] },
+          { label: '已看', value: watched, pick: pickWatched, options: [['', '全部'], ['1', '已看'], ['0', '未看']] as [string, string][] },
+        ].map((g) => (
+          <div
+            key={g.label}
+            role="group"
+            aria-label={`${g.label}筛选`}
+            className="flex h-9 items-center gap-0.5 rounded-full border border-white/10 bg-surface pl-3 pr-0.5 text-xs"
+          >
+            <span className="pr-1 text-[11px] text-dim">{g.label}</span>
+            {g.options.map(([v, lab]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => g.pick(v)}
+                aria-pressed={g.value === v}
+                className={`h-8 rounded-full px-2.5 transition-colors ${
+                  g.value === v ? 'bg-fg font-medium text-bg' : 'text-muted hover:text-fg'
+                }`}
+              >
+                {lab}
+              </button>
+            ))}
+          </div>
+        ))}
         <span className="text-xs text-muted">共 {total} 部</span>
       </div>
       {showCategories && (categories.data?.items.length ?? 0) > 0 ? (

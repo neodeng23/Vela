@@ -815,44 +815,6 @@ func (q *Queries) ListSubtitleFilesByWork(ctx context.Context, workID sql.NullIn
 	return items, nil
 }
 
-const listTagsWithCounts = `-- name: ListTagsWithCounts :many
-SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
-FROM tag t
-LEFT JOIN work_tag wt ON wt.tag_id = t.id
-GROUP BY t.id
-ORDER BY work_count DESC, t.name
-LIMIT ?
-`
-
-type ListTagsWithCountsRow struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	WorkCount int64  `json:"work_count"`
-}
-
-func (q *Queries) ListTagsWithCounts(ctx context.Context, limit int64) ([]ListTagsWithCountsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTagsWithCounts, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListTagsWithCountsRow{}
-	for rows.Next() {
-		var i ListTagsWithCountsRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.WorkCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const mergeWorkPersonRows = `-- name: MergeWorkPersonRows :exec
 INSERT OR IGNORE INTO work_person (work_id, person_id, role, character_name, order_index)
 SELECT wp.work_id, ?, wp.role, wp.character_name, wp.order_index FROM work_person wp WHERE wp.person_id = ?

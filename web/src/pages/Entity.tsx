@@ -68,11 +68,15 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       return loaded < last.total ? last.page + 1 : undefined
     },
   })
+  // 演员页的标签数字 = 该演员（+当前媒体库选择）下的面料计数，不是全库数字
   const contentTags = useQuery({
     queryKey: ['entity-tags', kind, id, selectedParam],
     enabled: kind === 'person' && !!id,
-    queryFn: () =>
-      api<{ items: Tag[] }>(`/api/tags?limit=500${selectedParam ? `&library=${encodeURIComponent(selectedParam)}` : ''}`),
+    queryFn: () => {
+      const qs = new URLSearchParams({ limit: '500', person_id: id })
+      if (selectedParam) qs.set('library', selectedParam)
+      return api<{ items: Tag[] }>(`/api/tags?${qs.toString()}`)
+    },
   })
   const setSentinel = useAutoLoadMore({
     hasNextPage: works.hasNextPage,

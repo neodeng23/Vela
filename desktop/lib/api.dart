@@ -226,6 +226,8 @@ class ApiClient {
     int? seed,
     String order = '',
     String? category,
+    String favorite = '',
+    String watched = '',
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -243,6 +245,8 @@ class ApiClient {
     if (personId != null && personId > 0) query['person_id'] = '$personId';
     if (tagIds.isNotEmpty) query['tag_ids'] = tagIds.join(',');
     if (category != null && category.isNotEmpty) query['category'] = category;
+    if (favorite.isNotEmpty) query['favorite'] = favorite;
+    if (watched.isNotEmpty) query['watched'] = watched;
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -501,6 +505,10 @@ class ApiClient {
     int limit = 500,
     Set<int> libraryIds = const {},
     bool noLibraries = false,
+    int? personId,
+    String category = '',
+    String favorite = '',
+    String watched = '',
   }) async {
     final j = await _request(
       'GET',
@@ -511,6 +519,10 @@ class ApiClient {
           'library': '0'
         else if (libraryIds.isNotEmpty)
           'library': libraryIds.join(','),
+        if (personId != null && personId > 0) 'person_id': '$personId',
+        if (category.isNotEmpty) 'category': category,
+        if (favorite.isNotEmpty) 'favorite': favorite,
+        if (watched.isNotEmpty) 'watched': watched,
       },
     );
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();

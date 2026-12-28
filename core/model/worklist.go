@@ -35,7 +35,7 @@ type WorkListQuery struct {
 	RatingMax     float64
 	Maker         string
 	SeriesName    string
-	Favorite      bool
+	Favorite      string // "", "1" (favorited), "0" (not favorited)
 	Watched       string // "", "1", "0"
 	UserRatingMin int
 	Sort          string
@@ -124,12 +124,15 @@ func (q WorkListQuery) Where() (string, []any) {
 		where = append(where, "w.series_name = ?")
 		args = append(args, v)
 	}
-	if q.Favorite {
-		where = append(where, "COALESCE(w.is_favorite, 0) = 1")
+	if q.Favorite == "1" || q.Favorite == "0" {
+		// Bind the flag as an integer: COALESCE(expr, 0) has no column affinity,
+		// so a TEXT "1" would never equal an INTEGER column value in SQLite.
+		where = append(where, "COALESCE(w.is_favorite, 0) = ?")
+		args = append(args, q.Favorite == "1")
 	}
 	if q.Watched == "1" || q.Watched == "0" {
 		where = append(where, "COALESCE(w.is_watched, 0) = ?")
-		args = append(args, q.Watched)
+		args = append(args, q.Watched == "1")
 	}
 	if q.UserRatingMin > 0 {
 		where = append(where, "COALESCE(w.user_rating, 0) >= ?")

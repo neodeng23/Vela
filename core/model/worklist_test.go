@@ -65,23 +65,27 @@ func TestWorkOrderBySemantics(t *testing.T) {
 }
 
 func TestWorkWhereFragments(t *testing.T) {
-	w, args := WorkListQuery{LibraryIDs: []int64{1, 2}, Kind: "", Search: "abc", TagIDs: []int64{7, 8}, YearMin: 2020, Favorite: true, Watched: "1"}.Where()
+	w, args := WorkListQuery{LibraryIDs: []int64{1, 2}, Kind: "", Search: "abc", TagIDs: []int64{7, 8}, YearMin: 2020, Favorite: "1", Watched: "1"}.Where()
 	for _, want := range []string{
 		"mf.library_id IN (?,?)",
 		"w.kind != 'episode'",
 		"(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)",
 		"wt.tag_id IN (?,?)",
 		"COALESCE(w.year, 0) >= ?",
-		"COALESCE(w.is_favorite, 0) = 1",
+		"COALESCE(w.is_favorite, 0) = ?",
 		"COALESCE(w.is_watched, 0) = ?",
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("where missing %q\nwhere = %s", want, w)
 		}
 	}
-	// args: library ids twice, search twice, 2 tag ids, year, watched
-	if len(args) != 10 {
+	// args: library ids twice, search twice, 2 tag ids, year, favorite, watched
+	if len(args) != 11 {
 		t.Errorf("args len = %d (%v)", len(args), args)
+	}
+	// favorite=0 is the "not favorited" filter (tri-state like watched).
+	if w3, a3 := (WorkListQuery{Favorite: "0"}).Where(); !strings.Contains(w3, "COALESCE(w.is_favorite, 0) = ?") || len(a3) != 1 || a3[0] != false {
+		t.Errorf("favorite=0 where = %s args = %v", w3, a3)
 	}
 	// default (no kind) hides episodes
 	if w2, _ := (WorkListQuery{}).Where(); !strings.Contains(w2, "w.kind != 'episode'") {

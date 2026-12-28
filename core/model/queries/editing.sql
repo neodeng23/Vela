@@ -23,14 +23,6 @@ GROUP BY category;
 -- name: GetPersonByID :one
 SELECT * FROM person WHERE id = ? AND merged_into IS NULL;
 
--- name: ListTagsWithCounts :many
-SELECT t.id, t.name, COUNT(DISTINCT wt.work_id) AS work_count
-FROM tag t
-LEFT JOIN work_tag wt ON wt.tag_id = t.id
-GROUP BY t.id
-ORDER BY work_count DESC, t.name
-LIMIT ?;
-
 -- name: GetTagByID :one
 SELECT id, name FROM tag WHERE id = ?;
 

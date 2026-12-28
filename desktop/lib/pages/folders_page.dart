@@ -1216,6 +1216,9 @@ class _ContentWorksState extends State<_ContentWorks> {
   int _seed = Random().nextInt(99999) + 1;
   final Set<int> _tagIds = <int>{};
   String _category = '';
+  // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（同 /api/works 的 favorite/watched）
+  String _favorite = '';
+  String _watched = '';
   List<LibraryCategory> _categories = const [];
   final List<WorkCard> _items = [];
   List<Tag> _tags = const [];
@@ -1266,6 +1269,8 @@ class _ContentWorksState extends State<_ContentWorks> {
         oldWidget.singleLibrary != widget.singleLibrary) {
       _tagIds.clear();
       _category = '';
+      _favorite = '';
+      _watched = '';
       _categories = const [];
       _items.clear();
       _total = 0;
@@ -1283,7 +1288,13 @@ class _ContentWorksState extends State<_ContentWorks> {
 
   Future<void> _loadTags() async {
     try {
-      final list = await widget.api.tags(libraryIds: {widget.libId});
+      // 标签数字跟随当前筛选（分类/收藏/已看），与 Web 端一致
+      final list = await widget.api.tags(
+        libraryIds: {widget.libId},
+        category: _category,
+        favorite: _favorite,
+        watched: _watched,
+      );
       if (!mounted) return;
       setState(() => _tags = list);
     } catch (_) {
@@ -1311,6 +1322,8 @@ class _ContentWorksState extends State<_ContentWorks> {
         seed: _sort == 'random' ? _seed : null,
         tagIds: _tagIds,
         category: _category.isEmpty ? null : _category,
+        favorite: _favorite,
+        watched: _watched,
         page: page,
         limit: 120,
         order: _sort == 'random' ? '' : _order,
@@ -1345,6 +1358,73 @@ class _ContentWorksState extends State<_ContentWorks> {
       _seed = Random().nextInt(99999) + 1;
     }
     _load(reset: true);
+  }
+
+  void _pickFavorite(String v) {
+    if (_favorite == v) return;
+    setState(() => _favorite = v);
+    _load(reset: true);
+    _loadTags();
+  }
+
+  void _pickWatched(String v) {
+    if (_watched == v) return;
+    setState(() => _watched = v);
+    _load(reset: true);
+    _loadTags();
+  }
+
+  Widget _filterTabs(
+    String label,
+    String value,
+    List<(String, String)> options,
+    ValueChanged<String> onPick,
+  ) {
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: VelaColors.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+          ),
+          for (final o in options) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: () => onPick(o.$1),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: value == o.$1 ? VelaColors.fg : null,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  o.$2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: value == o.$1 ? VelaColors.bg : VelaColors.muted,
+                    fontWeight: value == o.$1
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   void _openWork(WorkCard w) {
@@ -1429,6 +1509,16 @@ class _ContentWorksState extends State<_ContentWorks> {
                       visualDensity: VisualDensity.compact,
                     ),
                   ),
+                  _filterTabs('收藏', _favorite, const [
+                    ('', '全部'),
+                    ('1', '已收藏'),
+                    ('0', '未收藏'),
+                  ], _pickFavorite),
+                  _filterTabs('已看', _watched, const [
+                    ('', '全部'),
+                    ('1', '已看'),
+                    ('0', '未看'),
+                  ], _pickWatched),
                   Text(
                     '共 $_total 部',
                     style: const TextStyle(
@@ -1448,6 +1538,7 @@ class _ContentWorksState extends State<_ContentWorks> {
                       if (_category.isEmpty) return;
                       setState(() => _category = '');
                       _load(reset: true);
+                      _loadTags();
                     }),
                     for (final c in _categories)
                       _tagChip(
@@ -1457,6 +1548,7 @@ class _ContentWorksState extends State<_ContentWorks> {
                           if (_category == c.path) return;
                           setState(() => _category = c.path);
                           _load(reset: true);
+                          _loadTags();
                         },
                       ),
                   ],

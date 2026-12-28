@@ -141,6 +141,7 @@ cd desktop
 flutter pub get
 flutter build windows --release
 # 产物：desktop\build\windows\x64\runner\Release\
+# 首次构建或 flutter clean 后会自动下载并校验完整版 libmpv（约 31MB，需要访问 GitHub；见 desktop/windows/LIBMPV.md）
 # 如需独立模式，把 vela-server.exe（make build-win 生成）与可选 ffmpeg.exe 放进该目录
 ```
 

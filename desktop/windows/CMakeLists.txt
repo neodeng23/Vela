@@ -57,6 +57,9 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Bundle the full libmpv build (PGS bitmap subtitles, TrueHD). See LIBMPV.md.
+include("${CMAKE_CURRENT_SOURCE_DIR}/vela_libmpv.cmake")
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

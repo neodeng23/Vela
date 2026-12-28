@@ -38,14 +38,17 @@ void main() {
         ),
       ),
     );
+    final barriersBefore = find.byType(ModalBarrier).evaluate().length;
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
+    // The dialog route adds its own barrier on top of the home route's one.
+    expect(find.byType(ModalBarrier).evaluate().length, barriersBefore + 1);
 
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(ModalBarrier), findsNothing);
+    expect(find.byType(ModalBarrier).evaluate().length, barriersBefore);
     expect(tester.takeException(), isNull);
   });
 
@@ -75,14 +78,16 @@ void main() {
         ),
       ),
     );
+    final barriersBefore = find.byType(ModalBarrier).evaluate().length;
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(ModalBarrier).evaluate().length, barriersBefore + 1);
 
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(ModalBarrier), findsNothing);
+    expect(find.byType(ModalBarrier).evaluate().length, barriersBefore);
     expect(tester.takeException(), isNull);
   });
 

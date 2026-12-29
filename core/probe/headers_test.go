@@ -77,6 +77,31 @@ func TestASFDurationWithLeadingObjects(t *testing.T) {
 	}
 }
 
+func TestAVIDurationOpenDMLStreamHeader(t *testing.T) {
+	// OpenDML: avih.dwTotalFrames is 0, frame count lives in the video strh.
+	avih := make([]byte, 56)
+	binary.LittleEndian.PutUint32(avih[0:4], 33366)
+	avihChunk := append([]byte("avih"), make([]byte, 4)...)
+	binary.LittleEndian.PutUint32(avihChunk[4:8], 56)
+	avihChunk = append(avihChunk, avih...)
+	strh := make([]byte, 56)
+	copy(strh[0:4], "vids")
+	binary.LittleEndian.PutUint32(strh[20:24], 900900)   // scale
+	binary.LittleEndian.PutUint32(strh[24:28], 27000000) // rate
+	binary.LittleEndian.PutUint32(strh[32:36], 127301)   // frames → 4247.6s
+	strhChunk := append([]byte("strh"), make([]byte, 4)...)
+	binary.LittleEndian.PutUint32(strhChunk[4:8], 56)
+	strhChunk = append(strhChunk, strh...)
+	out := append([]byte("RIFF"), make([]byte, 4)...)
+	out = append(out, []byte("AVI ")...)
+	out = append(out, avihChunk...)
+	out = append(out, strhChunk...)
+	d, ok := aviDuration(bytes.NewReader(out), int64(len(out)))
+	if !ok || d != 4248 {
+		t.Fatalf("aviDuration = %d ok=%v (want 4248)", d, ok)
+	}
+}
+
 func TestAVIDurationFromHeader(t *testing.T) {
 	// RIFF AVI with a LIST hdrl holding one avih chunk.
 	avih := make([]byte, 56)

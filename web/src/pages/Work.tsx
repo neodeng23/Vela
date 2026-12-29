@@ -8,6 +8,7 @@ import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../com
 import PlayerPanel from './Player'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
+import { useSyncUrlQuery } from '../urlSync'
 import { WorkHero } from './work/WorkHero'
 import { MediaSources, type FileModal } from './work/MediaSources'
 import { WorkEditForm } from './work/WorkEdit'
@@ -16,6 +17,7 @@ import { MoveFileDialog } from './work/MoveFileDialog'
 import { DeleteFileDialog } from './work/DeleteFileDialog'
 
 export default function SearchPage() {
+  const syncUrlQuery = useSyncUrlQuery()
   const initial = new URLSearchParams(window.location.search).get('q') ?? ''
   const [q, setQ] = useState(initial)
   const [query, setQuery] = useState(initial.trim())
@@ -45,8 +47,7 @@ export default function SearchPage() {
   const submit = (value: string) => {
     const next = value.trim()
     setQuery(next)
-    const url = next ? `/search?q=${encodeURIComponent(next)}` : '/search'
-    window.history.replaceState(null, '', url)
+    syncUrlQuery({ q: next || null }, { expectedPath: '/search', fresh: true, resetScroll: true })
   }
   return (
     <div className="mx-auto max-w-[1400px]">

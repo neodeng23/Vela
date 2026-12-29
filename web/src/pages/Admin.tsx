@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, CircleAlert, Copy, Database, ExternalLink, FileX2, FolderOpen, LayoutDashboard, Library as LibraryIcon, ListTodo, Settings, Tags as TagsIcon, UserCircle, Users } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
+import { useSyncUrlQuery } from '../urlSync'
 import type { Icon, Tab } from './admin/shared'
 import { OverviewTab } from './admin/AdminOverviewTab'
 import { LibrariesTab } from './admin/AdminLibrariesTab'
@@ -49,6 +50,7 @@ function isTab(v: string | null): v is Tab {
 }
 
 export default function AdminPage() {
+  const syncUrlQuery = useSyncUrlQuery()
   const initialSearch = new URLSearchParams(window.location.search)
   const [tab, setTabState] = useState<Tab>(() => {
     const raw = initialSearch.get('tab')
@@ -58,19 +60,13 @@ export default function AdminPage() {
   const [unmatchedLib, setUnmatchedLib] = useState(() => initialSearch.get('library') || '')
   const setTab = (key: Tab) => {
     setTabState(key)
-    const url = new URL(window.location.href)
-    url.searchParams.set('tab', key)
-    window.history.replaceState(null, '', url)
+    syncUrlQuery({ tab: key }, { expectedPath: '/admin', resetScroll: false })
   }
   const openUnmatched = (libId?: number) => {
     setTabState('unmatched')
     const lib = libId ? String(libId) : ''
     setUnmatchedLib(lib)
-    const url = new URL(window.location.href)
-    url.searchParams.set('tab', 'unmatched')
-    if (lib) url.searchParams.set('library', lib)
-    else url.searchParams.delete('library')
-    window.history.replaceState(null, '', url)
+    syncUrlQuery({ tab: 'unmatched', library: lib || null }, { expectedPath: '/admin', resetScroll: false })
   }
   return (
     <div className="flex flex-col gap-5 md:flex-row md:gap-7">

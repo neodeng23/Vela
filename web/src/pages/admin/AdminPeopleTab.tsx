@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowRightLeft, GitMerge, Search } from 'lucide-react'
 import { api, type Person } from '../../api'
 import { Modal } from '../../Modal'
+import { useSyncUrlQuery } from '../../urlSync'
 import { panel, btn, btnPrimary, input, PageHead, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
 const PERSON_CATEGORY_TABS: { key: string; label: string }[] = [
@@ -23,17 +24,18 @@ const PERSON_CATEGORY_LABELS: Record<string, string> = {
   other: '其他演员',
 }
 
-function syncPeopleUrl(category: string, text: string) {
-  const url = new URL(window.location.href)
-  url.searchParams.set('tab', 'people')
-  if (category) url.searchParams.set('category', category)
-  else url.searchParams.delete('category')
-  if (text.trim()) url.searchParams.set('q', text.trim())
-  else url.searchParams.delete('q')
-  window.history.replaceState(null, '', url)
-}
-
 export function PeopleTab() {
+  const syncUrlQuery = useSyncUrlQuery()
+  const syncPeopleUrl = (category: string, text: string) => {
+    syncUrlQuery(
+      {
+        tab: 'people',
+        category: category || null,
+        q: text.trim() || null,
+      },
+      { expectedPath: '/admin', resetScroll: false },
+    )
+  }
   const initial = new URLSearchParams(window.location.search)
   const [text, setText] = useState(() => initial.get('q') ?? '')
   const [category, setCategory] = useState(() => initial.get('category') ?? '')

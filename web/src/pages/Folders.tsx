@@ -15,27 +15,7 @@ import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
 import { TagFilterBar } from '../TagFilter'
-
-// 只改指定参数，保留其余（sort/order/seed/tag_ids/pages 由 ContentWorks 维护）。
-function replaceFoldersQuery(updates: Record<string, string | null>) {
-  // 只改写 /folders 自己的 URL：路由正在切到别的页面（pending）时不能把地址栏拉回来
-  if (window.location.pathname !== '/folders') return
-  const qs = new URLSearchParams(window.location.search)
-  for (const [k, v] of Object.entries(updates)) {
-    if (v == null || v === '') qs.delete(k)
-    else qs.set(k, v)
-  }
-  window.history.replaceState(null, '', `/folders${qs.toString() ? `?${qs.toString()}` : ''}`)
-}
-
-function syncUrl(libraryId: number, path: string, mode: 'works' | 'folders', resetContent = false) {
-  replaceFoldersQuery({
-    library: libraryId > 0 ? String(libraryId) : null,
-    path: path || null,
-    mode: mode !== 'works' ? mode : null,
-    ...(resetContent ? { sort: null, order: null, seed: null, tag_ids: null, category: null, favorite: null, watched: null, pages: null } : {}),
-  })
-}
+import { useSyncUrlQuery } from '../urlSync'
 
 function parseIdList(raw: string | null): number[] {
   if (!raw) return []
@@ -371,6 +351,7 @@ const CONTENT_SORTS: { key: ContentSort; label: string }[] = [
 // 内容 · 影片模式：去掉目录结构，直接平铺所选媒体库的影片，支持多种排序
 // （含带种子的随机：点刷新换一批）与标签筛选（无码破解固定在最左第一个）。
 function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKind?: string; singleLibrary?: boolean }) {
+  const replaceFoldersQuery = useSyncUrlQuery()
   const initial = useRef(new URLSearchParams(window.location.search)).current
   const initialSort: ContentSort = CONTENT_SORTS.some((s) => s.key === initial.get('sort'))
     ? (initial.get('sort') as ContentSort)
@@ -474,19 +455,24 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     if (loadedPages < targetPages.current && list.hasNextPage) void fetchNextPage()
   }, [list.data, list.isFetchingNextPage, loadedPages, list.hasNextPage, fetchNextPage])
 
-  // 内容视图状态写进 URL：返回/刷新都能回到原来的排序、标签、随机种子与页数
+  // 内容视图状态写进 URL：返回/刷新都能回到原来的排序、标签、随机种子与页数。
+  // resetScroll: false —— 滑到底加载下一页（loadedPages 变化）绝不能把页面弹回顶部；
+  // 切排序/标签/收藏筛选本身由下方 resetViewForFilter 显式回到顶部。
   useEffect(() => {
-    replaceFoldersQuery({
-      sort: sort === 'random' ? null : sort,
-      order: sort !== 'random' && order === 'asc' ? 'asc' : null,
-      seed: sort === 'random' ? String(seed) : null,
-      tag_ids: tagIds.length ? tagIds.join(',') : null,
-      category: showCategories && category ? category : null,
-      favorite: favorite || null,
-      watched: watched || null,
-      pages: loadedPages > 1 ? String(loadedPages) : null,
-    })
-  }, [sort, order, seed, tagIds, category, favorite, watched, showCategories, loadedPages])
+    replaceFoldersQuery(
+      {
+        sort: sort === 'random' ? null : sort,
+        order: sort !== 'random' && order === 'asc' ? 'asc' : null,
+        seed: sort === 'random' ? String(seed) : null,
+        tag_ids: tagIds.length ? tagIds.join(',') : null,
+        category: showCategories && category ? category : null,
+        favorite: favorite || null,
+        watched: watched || null,
+        pages: loadedPages > 1 ? String(loadedPages) : null,
+      },
+      { expectedPath: '/folders', resetScroll: false },
+    )
+  }, [sort, order, seed, tagIds, category, favorite, watched, showCategories, loadedPages, replaceFoldersQuery])
 
   // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
   useEffect(() => {
@@ -726,6 +712,21 @@ export default function FoldersPage() {
     queryFn: () => api<FolderBrowse>(`/api/libraries/${libId}/folders?path=${encodeURIComponent(path)}`),
   })
   const data = q.data
+  const replaceFoldersQuery = useSyncUrlQuery()
+  // 切媒体库 / 目录路径 / 显示模式属于视图切换，保持回到顶部的原有行为。
+  const syncUrl = (libraryId: number, path: string, mode: 'works' | 'folders', resetContent = false) => {
+    replaceFoldersQuery(
+      {
+        library: libraryId > 0 ? String(libraryId) : null,
+        path: path || null,
+        mode: mode !== 'works' ? mode : null,
+        ...(resetContent
+          ? { sort: null, order: null, seed: null, tag_ids: null, category: null, favorite: null, watched: null, pages: null }
+          : {}),
+      },
+      { expectedPath: '/folders', resetScroll: true },
+    )
+  }
 
   const goLib = (id: number) => {
     setLibId(id)

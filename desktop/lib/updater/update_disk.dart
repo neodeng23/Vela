@@ -4,18 +4,20 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
-typedef _GetDiskFreeSpaceExNative = Int32 Function(
-  Pointer<Utf16>,
-  Pointer<Uint64>,
-  Pointer<Uint64>,
-  Pointer<Uint64>,
-);
-typedef _GetDiskFreeSpaceExDart = int Function(
-  Pointer<Utf16>,
-  Pointer<Uint64>,
-  Pointer<Uint64>,
-  Pointer<Uint64>,
-);
+typedef _GetDiskFreeSpaceExNative =
+    Int32 Function(
+      Pointer<Utf16>,
+      Pointer<Uint64>,
+      Pointer<Uint64>,
+      Pointer<Uint64>,
+    );
+typedef _GetDiskFreeSpaceExDart =
+    int Function(
+      Pointer<Utf16>,
+      Pointer<Uint64>,
+      Pointer<Uint64>,
+      Pointer<Uint64>,
+    );
 
 const int _defaultMarginBytes = 128 * 1024 * 1024;
 

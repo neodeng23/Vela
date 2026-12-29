@@ -311,10 +311,9 @@ void main() {
       final file = File(path);
       expect(await file.exists(), isTrue);
       expect(await readJsonMap(path), data);
-      final leftovers = await Directory(p.dirname(path))
-          .list()
-          .where((e) => e.path.endsWith('.tmp'))
-          .toList();
+      final leftovers = await Directory(
+        p.dirname(path),
+      ).list().where((e) => e.path.endsWith('.tmp')).toList();
       expect(leftovers, isEmpty);
       // 落盘内容是可读 JSON。
       final rawText = await file.readAsString();
@@ -332,10 +331,9 @@ void main() {
       final map = await readJsonMap(path);
       expect(map, {'value': 2});
       expect(map!.containsKey('stale'), isFalse);
-      final names = await Directory(tmp.path)
-          .list()
-          .map((e) => p.basename(e.path))
-          .toList();
+      final names = await Directory(
+        tmp.path,
+      ).list().map((e) => p.basename(e.path)).toList();
       expect(names, ['state.json']);
     });
 
@@ -588,10 +586,9 @@ void main() {
       expect(await runHelper.exists(), isTrue);
       expect(await runHelper.readAsString(), 'definitely not a PE binary');
       // run 目录里不残留临时复制文件。
-      final runNames = await Directory(fx.runDir)
-          .list()
-          .map((e) => p.basename(e.path))
-          .toList();
+      final runNames = await Directory(
+        fx.runDir,
+      ).list().map((e) => p.basename(e.path)).toList();
       expect(runNames, ['vela-updater.exe']);
       // 更新包与源更新器未被删除。
       expect(await fx.zipFile.exists(), isTrue);

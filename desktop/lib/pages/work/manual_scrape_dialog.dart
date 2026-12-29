@@ -52,9 +52,9 @@ class ManualScrapeDialogState extends State<ManualScrapeDialog> {
       if (!mounted) return;
       final m = asMap(res);
       final items = asMapList(m['items']);
-      final failed = asMapList(m['sources'])
-          .where((s) => asStr(s['status']) != 'ok')
-          .toList();
+      final failed = asMapList(
+        m['sources'],
+      ).where((s) => asStr(s['status']) != 'ok').toList();
       setState(() {
         _items = items;
         _msg = items.isNotEmpty

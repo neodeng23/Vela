@@ -114,9 +114,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
 
   List<Map<String, dynamic>> get _empties {
     final det = asMap(_job?['detail']);
-    return asMapList(det['empty_folders'])
-        .where((f) => !_removed.contains(asStr(f['path'])))
-        .toList();
+    return asMapList(
+      det['empty_folders'],
+    ).where((f) => !_removed.contains(asStr(f['path']))).toList();
   }
 
   bool get _jobRunning {

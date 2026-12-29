@@ -1059,8 +1059,9 @@ void main() {
       addTearDown(server.close);
       final dataDir = Directory(p.join(tmp.path, 'data'));
       await dataDir.create(recursive: true);
-      await File(p.join(dataDir.path, 'vela.db'))
-          .writeAsBytes(List.filled(500, 1));
+      await File(
+        p.join(dataDir.path, 'vela.db'),
+      ).writeAsBytes(List.filled(500, 1));
       // need = 4096 + 100 + 500 (db) + 1000 (margin) = 5696
 
       final tooSmall = makeService(

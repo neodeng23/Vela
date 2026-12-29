@@ -404,8 +404,9 @@ void main() {
               expect(tester.takeException(), isNull);
               expect(find.byType(WorkDetailPage), findsOneWidget);
               expect(
-                Navigator.of(tester.element(find.byType(WorkDetailPage)))
-                    .canPop(),
+                Navigator.of(
+                  tester.element(find.byType(WorkDetailPage)),
+                ).canPop(),
                 isTrue,
               );
               expect(shellNav.canPopCurrent, isTrue);

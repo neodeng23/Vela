@@ -683,153 +683,149 @@ void main() {
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets(
-    '面包屑「首页」：有 ShellNavigationScope 调 goHome 切回 tab 0，无则 popUntil 兜底',
-    (tester) async {
-      setupOverrides();
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+  testWidgets('面包屑「首页」：有 ShellNavigationScope 调 goHome 切回 tab 0，无则 popUntil 兜底', (
+    tester,
+  ) async {
+    setupOverrides();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
-      final prevOnError = FlutterError.onError;
-      final flutterErrors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
+    final flutterErrors = <FlutterErrorDetails>[];
 
-      await tester
-          .runAsync(() async {
-            final mock = await _MockServer.start(
-              libraries: [_libJson(1), _libJson(2)],
-            );
-            final api = ApiClient(mock.baseUrl);
-            final shellNav = ShellNavigation(initialTab: 1);
-            try {
-              FlutterError.onError = (d) => flutterErrors.add(d);
+    await tester
+        .runAsync(() async {
+          final mock = await _MockServer.start(
+            libraries: [_libJson(1), _libJson(2)],
+          );
+          final api = ApiClient(mock.baseUrl);
+          final shellNav = ShellNavigation(initialTab: 1);
+          try {
+            FlutterError.onError = (d) => flutterErrors.add(d);
 
-              // 1) WorkDetailPage + ShellNavigationScope：goHome 将 currentTab 切回 0。
-              await tester.pumpWidget(
-                ShellNavigationScope(
-                  navigation: shellNav,
-                  child: MaterialApp(
-                    theme: buildVelaTheme(),
-                    home: Scaffold(
-                      body: Builder(
-                        builder: (ctx) => Column(
-                          children: [
-                            TextButton(
-                              onPressed: () => Navigator.of(ctx).push(
-                                velaPageRoute<void>(
-                                  builder: (_) => Scaffold(
-                                    body: WorkDetailPage(
-                                      api: api,
-                                      workId: 101,
-                                      title: '影片A',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              child: const Text('打开作品'),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.of(ctx).push(
-                                velaPageRoute<void>(
-                                  builder: (_) => Scaffold(
-                                    body: SeriesPage(
-                                      api: api,
-                                      seriesId: 55,
-                                      title: '剧集A',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              child: const Text('打开剧集'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-              await tester.pump();
-              await tester.tap(find.text('打开作品'));
-              await _pumpReal(tester, 700);
-              await _waitUntil(
-                tester,
-                () =>
-                    find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
-              );
-              expect(shellNav.currentTab, 1);
-              await tester.tap(find.widgetWithText(TextButton, '首页'));
-              await _pumpReal(tester, 300);
-              expect(shellNav.currentTab, 0);
-
-              // 返回根并切回内容 tab，再验 SeriesPage 的面包屑「首页」。
-              Navigator.of(tester.element(find.byType(WorkDetailPage))).pop();
-              await _pumpReal(tester, 500);
-              shellNav.selectTab(1);
-              expect(shellNav.currentTab, 1);
-              await tester.tap(find.text('打开剧集'));
-              await _pumpReal(tester, 700);
-              await _waitUntil(
-                tester,
-                () =>
-                    find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
-              );
-              await tester.tap(find.widgetWithText(TextButton, '首页'));
-              await _pumpReal(tester, 300);
-              expect(shellNav.currentTab, 0);
-              expect(flutterErrors, isEmpty);
-              expect(tester.takeException(), isNull);
-
-              // 2) 无 ShellNavigationScope：回退到本栈 popUntil(isFirst)。
-              shellNav.selectTab(1);
-              await tester.pumpWidget(
-                MaterialApp(
+            // 1) WorkDetailPage + ShellNavigationScope：goHome 将 currentTab 切回 0。
+            await tester.pumpWidget(
+              ShellNavigationScope(
+                navigation: shellNav,
+                child: MaterialApp(
                   theme: buildVelaTheme(),
                   home: Scaffold(
                     body: Builder(
-                      builder: (ctx) => Center(
-                        child: TextButton(
-                          onPressed: () => Navigator.of(ctx).push(
-                            velaPageRoute<void>(
-                              builder: (_) => Scaffold(
-                                body: WorkDetailPage(
-                                  api: api,
-                                  workId: 101,
-                                  title: '影片A',
+                      builder: (ctx) => Column(
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).push(
+                              velaPageRoute<void>(
+                                builder: (_) => Scaffold(
+                                  body: WorkDetailPage(
+                                    api: api,
+                                    workId: 101,
+                                    title: '影片A',
+                                  ),
                                 ),
                               ),
                             ),
+                            child: const Text('打开作品'),
                           ),
-                          child: const Text('单挂打开作品'),
-                        ),
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).push(
+                              velaPageRoute<void>(
+                                builder: (_) => Scaffold(
+                                  body: SeriesPage(
+                                    api: api,
+                                    seriesId: 55,
+                                    title: '剧集A',
+                                  ),
+                                ),
+                              ),
+                            ),
+                            child: const Text('打开剧集'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-              );
-              await tester.pump();
-              await tester.tap(find.text('单挂打开作品'));
-              await _pumpReal(tester, 700);
-              expect(find.byType(WorkDetailPage), findsOneWidget);
-              await tester.tap(find.widgetWithText(TextButton, '首页'));
-              await _pumpReal(tester, 600);
-              expect(find.byType(WorkDetailPage), findsNothing);
-              expect(find.text('单挂打开作品'), findsOneWidget);
-              expect(flutterErrors, isEmpty);
-              expect(tester.takeException(), isNull);
-            } finally {
-              FlutterError.onError = prevOnError;
-              await tester.pumpWidget(const SizedBox.shrink());
-              await tester.pump();
-              shellNav.dispose();
-              api.close();
-              await mock.server.close(force: true);
-            }
-          })
-          .timeout(const Duration(seconds: 60));
+              ),
+            );
+            await tester.pump();
+            await tester.tap(find.text('打开作品'));
+            await _pumpReal(tester, 700);
+            await _waitUntil(
+              tester,
+              () => find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
+            );
+            expect(shellNav.currentTab, 1);
+            await tester.tap(find.widgetWithText(TextButton, '首页'));
+            await _pumpReal(tester, 300);
+            expect(shellNav.currentTab, 0);
 
-      expect(tester.takeException(), isNull);
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+            // 返回根并切回内容 tab，再验 SeriesPage 的面包屑「首页」。
+            Navigator.of(tester.element(find.byType(WorkDetailPage))).pop();
+            await _pumpReal(tester, 500);
+            shellNav.selectTab(1);
+            expect(shellNav.currentTab, 1);
+            await tester.tap(find.text('打开剧集'));
+            await _pumpReal(tester, 700);
+            await _waitUntil(
+              tester,
+              () => find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
+            );
+            await tester.tap(find.widgetWithText(TextButton, '首页'));
+            await _pumpReal(tester, 300);
+            expect(shellNav.currentTab, 0);
+            expect(flutterErrors, isEmpty);
+            expect(tester.takeException(), isNull);
+
+            // 2) 无 ShellNavigationScope：回退到本栈 popUntil(isFirst)。
+            shellNav.selectTab(1);
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildVelaTheme(),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (ctx) => Center(
+                      child: TextButton(
+                        onPressed: () => Navigator.of(ctx).push(
+                          velaPageRoute<void>(
+                            builder: (_) => Scaffold(
+                              body: WorkDetailPage(
+                                api: api,
+                                workId: 101,
+                                title: '影片A',
+                              ),
+                            ),
+                          ),
+                        ),
+                        child: const Text('单挂打开作品'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            await tester.tap(find.text('单挂打开作品'));
+            await _pumpReal(tester, 700);
+            expect(find.byType(WorkDetailPage), findsOneWidget);
+            await tester.tap(find.widgetWithText(TextButton, '首页'));
+            await _pumpReal(tester, 600);
+            expect(find.byType(WorkDetailPage), findsNothing);
+            expect(find.text('单挂打开作品'), findsOneWidget);
+            expect(flutterErrors, isEmpty);
+            expect(tester.takeException(), isNull);
+          } finally {
+            FlutterError.onError = prevOnError;
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump();
+            shellNav.dispose();
+            api.close();
+            await mock.server.close(force: true);
+          }
+        })
+        .timeout(const Duration(seconds: 60));
+
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

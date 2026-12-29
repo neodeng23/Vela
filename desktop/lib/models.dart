@@ -452,9 +452,9 @@ class WorkDetail {
       isFavorite: asInt(j['is_favorite']),
       isWatched: asInt(j['is_watched']),
       userRating: asInt(j['user_rating']),
-      scrapeRecords: asMapList(j['scrape_records'])
-          .map(ScrapeRecordRef.fromJson)
-          .toList(),
+      scrapeRecords: asMapList(
+        j['scrape_records'],
+      ).map(ScrapeRecordRef.fromJson).toList(),
     );
   }
 }
@@ -656,9 +656,9 @@ class SeriesDetail {
       categoryLabel: asStr(j['category_label']),
       episodeCount: asInt(j['episode_count']),
       seasons: asMapList(j['seasons']).map(SeriesSeason.fromJson).toList(),
-      scrapeRecords: asMapList(j['scrape_records'])
-          .map(ScrapeRecordRef.fromJson)
-          .toList(),
+      scrapeRecords: asMapList(
+        j['scrape_records'],
+      ).map(ScrapeRecordRef.fromJson).toList(),
     );
   }
 }
@@ -1052,9 +1052,9 @@ class TracksInfo {
 
   factory TracksInfo.fromJson(Map<String, dynamic> j) => TracksInfo(
     audio: asMapList(j['audio']).map(AudioTrackInfo.fromJson).toList(),
-    subtitles: asMapList(j['subtitles'])
-        .map(SubtitleTrackInfo.fromJson)
-        .toList(),
+    subtitles: asMapList(
+      j['subtitles'],
+    ).map(SubtitleTrackInfo.fromJson).toList(),
   );
 }
 

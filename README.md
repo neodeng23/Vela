@@ -62,6 +62,7 @@ make build-win        # 交叉编译 Windows 版 bin/vela-server.exe
 | 参数 | 说明 |
 | --- | --- |
 | `--port` | HTTP 监听端口，默认 `7788`；HTTPS 使用 `port+1`（如 `7789`） |
+| `--host` | HTTP/HTTPS 监听地址（默认空 = 所有网卡；传 `127.0.0.1` 仅监听本机回环，桌面独立模式即如此） |
 | `--data` | 数据目录；默认位置也可用环境变量 `VELA_DATA_DIR` 指定 |
 | `--115-login-app` | 115 扫码登录渠道（同一账号不同实例请使用不同渠道） |
 

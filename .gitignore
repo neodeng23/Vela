@@ -12,3 +12,6 @@ desktop/.flutter-plugins
 desktop/.flutter-plugins-dependencies
 desktop/windows/flutter/ephemeral/
 desktop/*.iml
+
+# Local go build binary from server/
+/server/server

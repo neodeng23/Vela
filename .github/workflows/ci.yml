@@ -17,3 +17,14 @@ jobs:
       - run: make test
       - run: make test-race
       - run: make vet
+      - name: gofmt check
+        run: |
+          out=$(gofmt -l core server updater)
+          if [ -n "$out" ]; then
+            echo "unformatted Go files:"; echo "$out"
+            exit 1
+          fi
+      - name: module self-containment without go.work (GOWORK=off)
+        run: |
+          (cd core && GOWORK=off go mod tidy -diff && GOWORK=off go build ./...)
+          (cd server && GOWORK=off go mod tidy -diff && GOWORK=off go build ./...)

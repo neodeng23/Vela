@@ -147,8 +147,8 @@ func TestSyncColdStartFetchesOnlyMissingOrChangedOriginals(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := map[string]string{
-		"images/work_10/match1.jpg": "match-one",
-		"images/work_10/match2.jpg": "match-two",
+		"images/work_10/match1.jpg":  "match-one",
+		"images/work_10/match2.jpg":  "match-two",
 		"images/work_10/corrupt.jpg": "CORRUPT", // same size as local "corrupt"
 		"images/work_10/missing.jpg": "missing",
 	}
@@ -577,5 +577,136 @@ func TestSyncControlIdle(t *testing.T) {
 	st := decodeMap(t, rec)
 	if st["running"] != false || st["paused"] != false {
 		t.Fatalf("idle status: %s", rec.Body.String())
+	}
+}
+
+// TestPlanSyncImagesNonColdSkipsVerifiedLocalFiles: after a canceled run has
+// landed some of the new/changed images on disk (without updating prev manifest),
+// the next run must not re-download those already verified originals.
+func TestPlanSyncImagesNonColdSkipsVerifiedLocalFiles(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.dataDir = t.TempDir()
+	prevEntries := []syncImageEntry{syncEntryFor("images/work_10/kept.jpg", "kept")}
+	if err := s.writePrevSyncManifest(syncManifest{Images: prevEntries}); err != nil {
+		t.Fatal(err)
+	}
+	writeSyncImage(t, s.dataDir, "images/work_10/kept.jpg", "kept")
+	// Landed during a previous run that was canceled before writing prev manifest:
+	writeSyncImage(t, s.dataDir, "images/work_10/landed.jpg", "landed-bytes")
+	man := syncManifest{Images: []syncImageEntry{
+		syncEntryFor("images/work_10/kept.jpg", "kept"),
+		syncEntryFor("images/work_10/landed.jpg", "landed-bytes"),
+		syncEntryFor("images/work_10/missing.jpg", "missing-bytes"),
+	}}
+	ctl := newSyncRunControl(nil)
+	want, err := s.planSyncImages(context.Background(), man, ctl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 1 {
+		t.Fatalf("want = %v, only the still-missing original may be downloaded", want)
+	}
+	if _, ok := want["images/work_10/missing.jpg"]; !ok {
+		t.Fatalf("missing original must be downloaded: %v", want)
+	}
+}
+
+// TestSyncCancelSupersedesOldTarAndCleansParts: a canceled run leaves no
+// applicable tar (an older sync-incoming.tar from a superseded run is removed
+// at run start and never replaced), leaves sync.json untouched, and cleans
+// tmp/sync-pull.tar* plus stale images/*.part and .failed leftovers.
+func TestSyncCancelSupersedesOldTarAndCleansParts(t *testing.T) {
+	srcHTTP, gate := newSyncControlPrimary(t, 3)
+	dst, _ := newTestServer(t)
+	dst.dataDir = t.TempDir()
+
+	prevState := syncState{BaseURL: srcHTTP.URL, LastSyncAt: "2026-12-28T00:00:00Z", LastResult: "ok", LastBytes: 99}
+	if err := dst.writeSyncState(prevState); err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := filepath.Join(dst.dataDir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	finalPath := filepath.Join(tmpDir, syncIncomingName)
+	if err := os.WriteFile(finalPath, []byte("superseded-pending-snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(finalPath+".failed", []byte("stale-failed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSyncImage(t, dst.dataDir, "images/work_10/orphan.jpg.part", "partial-bytes")
+
+	if rec := doRequest(dst.routes(), http.MethodPut, "/api/sync/config", `{"base_url":"`+srcHTTP.URL+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("config = %d %s", rec.Code, rec.Body.String())
+	}
+	runDone := startSyncRun(dst.routes())
+	waitSyncGateStarted(t, gate)
+	// Gate is still closed, so the run is blocked before the batch can land:
+	// cancel must win deterministically and commit nothing.
+	recCancel := doRequest(dst.routes(), http.MethodPost, "/api/sync/cancel", `{}`)
+	if out := decodeMap(t, recCancel); recCancel.Code != http.StatusOK || out["canceled"] != true {
+		t.Fatalf("cancel = %d %s", recCancel.Code, recCancel.Body.String())
+	}
+	select {
+	case run := <-runDone:
+		if run.Code != http.StatusOK {
+			t.Fatalf("run status = %d %s", run.Code, run.Body.String())
+		}
+		out := decodeMap(t, run)
+		if out["canceled"] != true {
+			t.Fatalf("expected canceled run, got %s", run.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled run did not return in 5s")
+	}
+	if _, err := os.Stat(finalPath); !os.IsNotExist(err) {
+		t.Fatalf("canceled run must not leave an applicable sync-incoming.tar: %v", err)
+	}
+	if after := dst.readSyncState(); after.LastSyncAt != prevState.LastSyncAt || after.LastResult != "ok" {
+		t.Fatalf("sync.json bookmark changed on canceled run: %+v", after)
+	}
+	for _, gone := range []string{syncPullWorkName, syncPullWorkName + ".part"} {
+		if _, err := os.Stat(filepath.Join(tmpDir, gone)); !os.IsNotExist(err) {
+			t.Fatalf("tmp/%s must be cleaned: %v", gone, err)
+		}
+	}
+	if _, err := os.Stat(finalPath + ".failed"); !os.IsNotExist(err) {
+		t.Fatalf("stale .failed file must be removed at run start: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst.dataDir, "images", "work_10", "orphan.jpg.part")); !os.IsNotExist(err) {
+		t.Fatalf("stale images/*.part orphan must be removed: %v", err)
+	}
+}
+
+// TestSyncControlCommittingRejectsCancelAndPause: once a run enters committing,
+// cancelRun/pause must refuse so /api/sync/cancel never claims canceled:true.
+func TestSyncControlCommittingRejectsCancelAndPause(t *testing.T) {
+	s, _ := newTestServer(t)
+	ctl := newSyncRunControl(nil)
+	ctl.mu.Lock()
+	ctl.committing = true
+	ctl.mu.Unlock()
+	if ctl.cancelRun() {
+		t.Fatal("cancelRun must refuse once committing")
+	}
+	if ctl.isCanceled() {
+		t.Fatal("committing control must not be marked canceled")
+	}
+	if ctl.pause() {
+		t.Fatal("pause must refuse once committing")
+	}
+	s.setSyncControl(ctl)
+	defer s.setSyncControl(nil)
+	rec := doRequest(s.routes(), http.MethodPost, "/api/sync/cancel", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel status = %d %s", rec.Code, rec.Body.String())
+	}
+	if out := decodeMap(t, rec); out["canceled"] != false {
+		t.Fatalf("cancel while committing must return canceled:false: %s", rec.Body.String())
+	}
+	rec = doRequest(s.routes(), http.MethodPost, "/api/sync/pause", `{}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("pause while committing must return 409, got %d", rec.Code)
 	}
 }

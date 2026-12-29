@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/neodeng23/Vela/core/c115"
@@ -72,11 +71,14 @@ type server struct {
 	// differ (Mac backend: alipaymini default; Windows standalone: wechatmini).
 	loginApp string
 	shutdown func()
+	serveCtx context.Context
 
 	scanMu sync.Mutex
 
-	jobMu     sync.Mutex
-	jobCancel map[int64]context.CancelFunc
+	jobMu         sync.Mutex
+	jobCancel     map[int64]context.CancelFunc
+	bgJobs        int
+	bgJobsChanged chan struct{}
 
 	dataDir string
 	port    int
@@ -103,9 +105,9 @@ type server struct {
 	relaySpeeds map[int64][]relaySpeedSample
 
 	syncMu      sync.Mutex
-	syncRunning atomic.Bool
 	syncCtlMu   sync.Mutex
 	syncCtl     *syncRunControl
+	syncRunning bool
 	syncProgMu  sync.Mutex
 	syncProg    syncProgressState
 }
@@ -119,6 +121,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 		relayGate:     newKeyedSemaphore(2),
 		hlsSourceGate: newKeyedSemaphore(1),
 		imageGen:      newKeyedSemaphore(1),
+		serveCtx:      context.Background(),
 	}
 	s.newQR = func() qrProvider { return c115.NewQRLoginApp(s.loginApp) }
 	return s
@@ -351,6 +354,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 	s := newServer(q, db)
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
+	s.serveCtx = serveCtx
 	s.shutdown = cancelServe
 	s.dataDir = dataDir
 	s.port = port
@@ -398,18 +402,39 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 
 	select {
 	case <-serveCtx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
+		// Cancel background work first so handlers parked in sync pull or jobs
+		// unblock and run their cleanup defers before Shutdown returns. HTTP
+		// and HTTPS each get their own bounded drain budget.
+		s.stopBackgroundWork()
+		httpDrainCtx, cancelHTTP := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpSrv.Shutdown(httpDrainCtx)
+		cancelHTTP()
 		if httpsSrv != nil {
-			_ = httpsSrv.Shutdown(shutdownCtx)
+			httpsDrainCtx, cancelHTTPS := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = httpsSrv.Shutdown(httpsDrainCtx)
+			cancelHTTPS()
 		}
+		s.waitJobsDrained(3 * time.Second)
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err
+	}
+}
+
+// stopBackgroundWork cancels sync pulls, registered job runners and detached
+// transcode jobs so graceful shutdown does not leave half-cleaned files or
+// orphaned ffmpeg children behind.
+func (s *server) stopBackgroundWork() {
+	s.cancelSync()
+	s.cancelAllJobs()
+	s.transMu.Lock()
+	t := s.trans
+	s.transMu.Unlock()
+	if t != nil {
+		t.CancelAll()
 	}
 }
 

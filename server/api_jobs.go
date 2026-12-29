@@ -129,18 +129,67 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 // POST /api/jobs/{id}/cancel can stop it. The returned done func must be
 // deferred by the runner (it unregisters and releases the context).
 func (s *server) registerJobCancel(jobID int64) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(context.Background())
+	parent := s.serveCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	s.jobMu.Lock()
 	if s.jobCancel == nil {
 		s.jobCancel = map[int64]context.CancelFunc{}
 	}
+	if s.bgJobsChanged == nil {
+		s.bgJobsChanged = make(chan struct{}, 1)
+	}
 	s.jobCancel[jobID] = cancel
+	s.bgJobs++
 	s.jobMu.Unlock()
 	return ctx, func() {
 		s.jobMu.Lock()
 		delete(s.jobCancel, jobID)
+		s.bgJobs--
+		ch := s.bgJobsChanged
 		s.jobMu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
 		cancel()
+	}
+}
+
+// cancelAllJobs cancels every background job runner currently registered.
+func (s *server) cancelAllJobs() {
+	s.jobMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(s.jobCancel))
+	for _, cancel := range s.jobCancel {
+		cancels = append(cancels, cancel)
+	}
+	s.jobMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// waitJobsDrained waits event-driven (bounded by d) until registered job
+// runners have returned from runScan/runScrape and finished cleanup.
+func (s *server) waitJobsDrained(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		s.jobMu.Lock()
+		n, ch := s.bgJobs, s.bgJobsChanged
+		s.jobMu.Unlock()
+		if n == 0 || ch == nil {
+			return
+		}
+		select {
+		case <-timer.C:
+			return
+		case <-ch:
+		}
 	}
 }
 

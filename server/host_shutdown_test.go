@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ func TestListenAddr(t *testing.T) {
 		{name: "empty default", host: "", port: 7788, want: ":7788"},
 		{name: "ipv4 loopback", host: "127.0.0.1", port: 7788, want: "127.0.0.1:7788"},
 		{name: "ipv6 loopback", host: "::1", port: 7789, want: "[::1]:7789"},
+		{name: "ipv6 bracketed", host: "[::1]", port: 7788, want: "[::1]:7788"},
 		{name: "trim spaces", host: " 127.0.0.1 ", port: 7788, want: "127.0.0.1:7788"},
 	}
 	for _, tc := range cases {
@@ -279,5 +281,129 @@ func TestRunServeGracefulShutdown(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("runServe did not return nil within 8s after /api/shutdown")
+	}
+}
+
+// TestRunServeShutdownCancelsPausedSync: when a sync pull is parked in pause,
+// POST /api/shutdown must cancel it promptly, let runSync's cleanup defer run,
+// and return runServe quickly (well under the 5s HTTP drain timeout).
+func TestRunServeShutdownCancelsPausedSync(t *testing.T) {
+	port := 0
+	for attempt := 0; attempt < 20; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			continue
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		l2, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p+1)))
+		if err != nil {
+			continue
+		}
+		_ = l2.Close()
+		port = p
+		break
+	}
+	if port == 0 {
+		t.Fatal("no free port pair for HTTP/HTTPS")
+	}
+	t.Setenv("VELA_SHUTDOWN_TOKEN", "pause-shutdown-token")
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, os.Getenv(key))
+	}
+	dataDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe(ctx, port, dataDir, "", "127.0.0.1")
+	}()
+
+	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	deadline := time.Now().Add(20 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		resp, err := client.Get(baseURL + "/api/healthz")
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("server did not become ready")
+	}
+
+	srcHTTP, gate := newSyncControlPrimary(t, 3)
+	doLocal := func(method, path, body string, hdr map[string]string) (*http.Response, string) {
+		req, err := http.NewRequest(method, baseURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, string(b)
+	}
+	if resp, body := doLocal(http.MethodPut, "/api/sync/config", `{"base_url":"`+srcHTTP.URL+`"}`, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("config = %d %s", resp.StatusCode, body)
+	}
+
+	runDone := make(chan string, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/sync/run", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := (&http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
+		if err != nil {
+			runDone <- "err: " + err.Error()
+			return
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		runDone <- string(b)
+	}()
+	waitSyncGateStarted(t, gate)
+	if resp, body := doLocal(http.MethodPost, "/api/sync/pause", `{}`, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("pause = %d %s", resp.StatusCode, body)
+	}
+
+	start := time.Now()
+	resp, body := doLocal(http.MethodPost, "/api/shutdown", "", map[string]string{"X-Vela-Shutdown-Token": "pause-shutdown-token"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown = %d %s", resp.StatusCode, body)
+	}
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("runServe took too long to stop a paused sync (>%s): paused ctx was not canceled", time.Since(start).Round(time.Millisecond))
+	}
+	if elapsed := time.Since(start); elapsed >= 4*time.Second {
+		t.Fatalf("paused shutdown hit drain timeout: %v", elapsed)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "tmp", syncPullWorkName)); !os.IsNotExist(err) {
+		t.Fatalf("sync-pull.tar left behind after graceful shutdown: %v", err)
+	}
+	select {
+	case <-runDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("syncRun client request did not return after shutdown")
 	}
 }

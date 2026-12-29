@@ -22,7 +22,7 @@ func dbPath(dataDir string) string {
 }
 
 func listenAddr(host string, port int) string {
-	host = strings.TrimSpace(host)
+	host = strings.Trim(strings.TrimSpace(host), "[]")
 	if host == "" {
 		return ":" + strconv.Itoa(port)
 	}

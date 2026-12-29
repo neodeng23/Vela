@@ -8,6 +8,38 @@ import (
 	"time"
 )
 
+func TestManagerCancelAll(t *testing.T) {
+	m := NewManager("")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = ctx
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- m.Run(context.Background(), "job1", func(jobCtx context.Context) error {
+			close(started)
+			<-jobCtx.Done()
+			return jobCtx.Err()
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not start")
+	}
+	m.CancelAll()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("job must return an error after CancelAll")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not finish after CancelAll")
+	}
+	// Calling CancelAll on an idle manager must be a safe no-op.
+	m.CancelAll()
+}
+
 func TestRemuxArgs(t *testing.T) {
 	args := strings.Join(RemuxArgs("http://in/file", "/cache/out.mp4", "hevc", "dts"), " ")
 	for _, want := range []string{"-i http://in/file", "-c:v copy", "-tag:v hvc1", "-c:a aac", "-b:a 160k", "-movflags +faststart -f mp4", "/cache/out.mp4"} {

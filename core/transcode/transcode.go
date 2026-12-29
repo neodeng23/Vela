@@ -98,6 +98,19 @@ func (m *Manager) Run(ctx context.Context, key string, fn func(context.Context) 
 }
 
 // Exec runs ffmpeg with args; stderr is captured (bounded) into the error.
+// CancelAll cancels every running single-flight job so its ffmpeg child process
+// is killed. Used on server shutdown: detached job contexts would otherwise
+// keep ffmpeg alive after the server process exits.
+func (m *Manager) CancelAll() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		if !j.finished {
+			j.cancel()
+		}
+	}
+}
+
 func (m *Manager) Exec(ctx context.Context, args []string) error {
 	cmd := exec.CommandContext(ctx, m.FFmpegPath, args...)
 	var stderr bytes.Buffer

@@ -20,6 +20,10 @@ class SyncController extends ChangeNotifier {
   bool _serverRunning = false;
   bool _applying = false;
   bool _active = false;
+  bool _paused = false;
+  bool _canceled = false;
+  bool _controlBusy = false;
+  bool _cancelRequested = false;
 
   Map<String, dynamic> _status = const {};
   String _phase = '';
@@ -28,6 +32,7 @@ class SyncController extends ChangeNotifier {
   int _imagesDone = 0;
   int _imagesTotal = 0;
   String? _localError;
+  String? _controlError;
 
   Map<String, dynamic> get status => _status;
   bool get busy => _activeRun != null || _active || _serverRunning || _applying;
@@ -39,11 +44,50 @@ class SyncController extends ChangeNotifier {
   int get imagesTotal => _imagesTotal;
   String? get localError => _localError;
 
+  /// 暂停/继续/取消请求失败时的提示；这类错误不进入「同步失败」。
+  String? get controlError => _controlError;
+
+  /// 服务端上报的暂停状态；仅当同步确实在服务端运行时有效。
+  bool get paused => _serverRunning && !_applying && _paused;
+
+  /// 上一次同步已被取消，直到下一次运行开始前保持为 true。
+  bool get canceled => _canceled;
+
+  /// 暂停/继续/取消请求是否正在进行（或取消已受理、正在等 syncRun 收尾）。
+  bool get controlBusy => _controlBusy || _cancelRequested;
+
+  /// 当前是否允许暂停 / 继续 / 取消；应用数据（本地重启）阶段一律不允许。
+  bool get canPause =>
+      _serverRunning &&
+      !_applying &&
+      !_paused &&
+      !_controlBusy &&
+      !_cancelRequested &&
+      !_canceled;
+  bool get canResume =>
+      _serverRunning &&
+      !_applying &&
+      _paused &&
+      !_controlBusy &&
+      !_cancelRequested &&
+      !_canceled;
+  bool get canCancel =>
+      _serverRunning &&
+      !_applying &&
+      !_controlBusy &&
+      !_cancelRequested &&
+      !_canceled;
+
   double? get progress {
     if (_applying) return null;
     switch (_phase) {
       case 'downloading_db':
         if (_total > 0) return (_done / _total).clamp(0.0, 1.0).toDouble();
+        return null;
+      case 'checking_images':
+        if (_imagesTotal > 0) {
+          return (_imagesDone / _imagesTotal).clamp(0.0, 1.0).toDouble();
+        }
         return null;
       case 'downloading_images':
         if (_total > 0) return (_done / _total).clamp(0.0, 1.0).toDouble();
@@ -100,6 +144,7 @@ class SyncController extends ChangeNotifier {
       _imagesDone = asInt(st['images_done']);
       _imagesTotal = asInt(st['images_total']);
     }
+    _paused = _serverRunning && !_applying && st['paused'] == true;
     if (_serverRunning || _active || _applying) {
       _ensurePolling();
     } else {
@@ -133,6 +178,7 @@ class SyncController extends ChangeNotifier {
     late Future<void> future;
     future = _run().whenComplete(() {
       if (identical(_activeRun, future)) _activeRun = null;
+      _cancelRequested = false;
       if (!_disposed) {
         _stopPollingIfIdle();
         _notify();
@@ -140,6 +186,94 @@ class SyncController extends ChangeNotifier {
     });
     _activeRun = future;
     return future;
+  }
+
+  /// 暂停当前同步。同步刚好已经结束（409）时只刷新状态，不报「同步失败」。
+  Future<void> pause() async {
+    final api = _api;
+    if (api == null || _controlBusy || !canPause) return;
+    _controlBusy = true;
+    _controlError = null;
+    _notify();
+    try {
+      await api.syncPause();
+      if (_disposed) return;
+      _paused = true;
+    } on ApiException catch (e) {
+      if (e.status == 409) {
+        // 同步已经结束：以服务端状态为准，回到空闲即可。
+        await refresh();
+      } else {
+        _controlError = '暂停失败：${e.message}';
+      }
+    } catch (e) {
+      _controlError = '暂停失败：${friendlyError(e)}';
+    } finally {
+      _controlBusy = false;
+      _notify();
+    }
+  }
+
+  /// 继续已暂停的同步。同步刚好已经结束（409）时同样只刷新状态。
+  Future<void> resume() async {
+    final api = _api;
+    if (api == null || _controlBusy || !canResume) return;
+    _controlBusy = true;
+    _controlError = null;
+    _notify();
+    try {
+      await api.syncResume();
+      if (_disposed) return;
+      _paused = false;
+    } on ApiException catch (e) {
+      if (e.status == 409) {
+        await refresh();
+      } else {
+        _controlError = '继续失败：${e.message}';
+      }
+    } catch (e) {
+      _controlError = '继续失败：${friendlyError(e)}';
+    } finally {
+      _controlBusy = false;
+      _notify();
+    }
+  }
+
+  /// 取消当前同步。服务端受理后 syncRun 会返回 `{"canceled":true}`，
+  /// 由 [_run] 收尾：不应用半成品数据库、不重启本地服务、不报错。
+  Future<void> cancel() async {
+    final api = _api;
+    if (api == null || _controlBusy || !canCancel) return;
+    final run = _activeRun;
+    _controlBusy = true;
+    _controlError = null;
+    _notify();
+    try {
+      final canceled = await api.syncCancel();
+      if (_disposed) return;
+      if (canceled && run != null && identical(_activeRun, run)) {
+        // 已受理：等 _run 收到取消响应并收尾，期间不再提供暂停/继续/取消。
+        _cancelRequested = true;
+      } else {
+        // 同步刚好已经结束，或这次运行不归本控制器等待：刷新到最新状态。
+        if (canceled && run == null) {
+          _canceled = true;
+          _paused = false;
+        }
+        await refresh();
+      }
+    } on ApiException catch (e) {
+      if (e.status == 409) {
+        await refresh();
+      } else {
+        _controlError = '取消失败：${e.message}';
+      }
+    } catch (e) {
+      _controlError = '取消失败：${friendlyError(e)}';
+    } finally {
+      _controlBusy = false;
+      _notify();
+    }
   }
 
   Future<void> _run() async {
@@ -150,6 +284,10 @@ class SyncController extends ChangeNotifier {
       return;
     }
     _localError = null;
+    _controlError = null;
+    _canceled = false;
+    _cancelRequested = false;
+    _paused = false;
     _active = true;
     _applying = false;
     _phase = 'pushing';
@@ -162,15 +300,31 @@ class SyncController extends ChangeNotifier {
     try {
       final r = await api.syncRun();
       if (_disposed) return;
+      if (r['canceled'] == true) {
+        // 取消：服务端已停止本次同步，不应用半成品数据库、不重启本地服务。
+        _canceled = true;
+        _paused = false;
+        return;
+      }
       if (r['restart_required'] == true) {
         _applying = true;
+        _paused = false;
         _notify();
         final restart = _restartLocalServer;
         if (restart != null) await restart();
       }
     } on ApiException catch (e) {
-      if (e.status == 409) {
+      if (_cancelRequested) {
+        // 取消已受理：服务端结束请求（含连接中断）不算失败。
+        _canceled = true;
+        _paused = false;
+      } else if (e.status == 409) {
         await _waitForServerIdle();
+        if (_cancelRequested) {
+          _canceled = true;
+          _paused = false;
+          _localError = null;
+        }
       } else {
         await refresh();
         if (asStr(_status['last_result']) != 'error') {
@@ -178,7 +332,12 @@ class SyncController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      _localError = friendlyError(e);
+      if (_cancelRequested) {
+        _canceled = true;
+        _paused = false;
+      } else {
+        _localError = friendlyError(e);
+      }
     } finally {
       _applying = false;
       _active = false;

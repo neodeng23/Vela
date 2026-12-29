@@ -158,6 +158,9 @@ class _SyncPullCardState extends State<_SyncPullCard> {
 
   String _statusLine() {
     final c = widget.controller;
+    if (c.canceled) {
+      return '已取消同步，已下载并校验的图片会保留，下次同步会继续';
+    }
     final last = asStr(c.status['last_sync_at']);
     final result = asStr(c.status['last_result']);
     if (last.isEmpty) return '尚未同步';
@@ -174,30 +177,38 @@ class _SyncPullCardState extends State<_SyncPullCard> {
 
   String _progressText() {
     final c = widget.controller;
+    final head = c.paused ? '已暂停' : '同步中';
     switch (c.phase) {
       case 'pushing':
-        return '同步中 · 推送本机数据';
+        return '$head · 推送本机数据';
       case 'preparing':
-        return '同步中 · 主端准备数据';
+        return '$head · 主端准备数据';
       case 'downloading_db':
         if (c.total > 0) {
-          return '同步中 · 下载数据库 ${_mb(c.done)} / ${_mb(c.total)} MB';
+          return '$head · 下载数据库 ${_mb(c.done)} / ${_mb(c.total)} MB';
         }
-        return '同步中 · 下载数据库 ${_mb(c.done)} MB';
-      case 'downloading_images':
+        return '$head · 下载数据库 ${_mb(c.done)} MB';
+      case 'checking_images': {
+        final count = c.imagesTotal > 0
+            ? '${c.imagesDone}/${c.imagesTotal} 张'
+            : '${c.imagesDone} 张';
+        return '$head · 检查本机图片 $count';
+      }
+      case 'downloading_images': {
         final count = c.imagesTotal > 0
             ? '${c.imagesDone}/${c.imagesTotal} 张'
             : '${c.imagesDone} 张';
         if (c.total > 0) {
-          return '同步中 · 拉取图片 $count（${_mb(c.done)} / ${_mb(c.total)} MB）';
+          return '$head · 拉取图片 $count（${_mb(c.done)} / ${_mb(c.total)} MB）';
         }
-        return '同步中 · 拉取图片 $count';
+        return '$head · 拉取图片 $count';
+      }
       case 'saving':
-        return '同步中 · 保存数据';
+        return '$head · 保存数据';
       case 'applying':
-        return '同步中 · 应用数据';
+        return '$head · 应用数据';
       default:
-        return '同步中…';
+        return c.paused ? '已暂停…' : '同步中…';
     }
   }
 
@@ -232,6 +243,28 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     }
   }
 
+  Future<void> _pause() async {
+    await widget.controller.pause();
+  }
+
+  Future<void> _resume() async {
+    await widget.controller.resume();
+  }
+
+  Future<void> _cancel() async {
+    final c = widget.controller;
+    if (c.controlBusy) return;
+    final ok = await confirmAction(
+      context,
+      title: '取消同步',
+      message: '已下载并校验的图片会保留，不会应用半成品数据库，下次同步会继续。确定取消本次同步？',
+      confirmLabel: '取消同步',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await c.cancel();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -241,6 +274,9 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     final showErr =
         localErr.isNotEmpty &&
         !(statusFailed && asStr(c.status['last_error']) == localErr);
+    final controlErr = c.controlError ?? '';
+    final showControls =
+        c.canPause || c.canResume || c.canCancel || c.controlBusy;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -303,6 +339,14 @@ class _SyncPullCardState extends State<_SyncPullCard> {
                 style: const TextStyle(fontSize: 12, color: VelaColors.muted),
               ),
             ),
+          if (controlErr.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                controlErr,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -325,6 +369,31 @@ class _SyncPullCardState extends State<_SyncPullCard> {
               ),
             ],
           ),
+          if (showControls) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (c.paused)
+                  FilledButton.icon(
+                    onPressed: c.canResume ? _resume : null,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 15),
+                    label: const Text('继续'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: c.canPause ? _pause : null,
+                    icon: const Icon(Icons.pause_rounded, size: 15),
+                    label: const Text('暂停'),
+                  ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: c.canCancel ? _cancel : null,
+                  icon: const Icon(Icons.close_rounded, size: 15),
+                  label: const Text('取消'),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

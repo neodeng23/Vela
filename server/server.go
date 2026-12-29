@@ -100,6 +100,8 @@ type server struct {
 
 	syncMu      sync.Mutex
 	syncRunning atomic.Bool
+	syncCtlMu   sync.Mutex
+	syncCtl     *syncRunControl
 	syncProgMu  sync.Mutex
 	syncProg    syncProgressState
 }
@@ -227,6 +229,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/sync/images", s.handleSyncImages)
 	mux.HandleFunc("POST /api/sync/merge", s.handleSyncMerge)
 	mux.HandleFunc("GET /api/sync/status", s.handleSyncStatus)
+	mux.HandleFunc("POST /api/sync/pause", s.handleSyncPause)
+	mux.HandleFunc("POST /api/sync/resume", s.handleSyncResume)
+	mux.HandleFunc("POST /api/sync/cancel", s.handleSyncCancel)
 	mux.HandleFunc("PUT /api/sync/config", s.handleSyncConfig)
 	mux.HandleFunc("POST /api/sync/run", s.handleSyncRun)
 	mux.HandleFunc("/", s.handleWeb)

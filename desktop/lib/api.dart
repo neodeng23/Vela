@@ -119,9 +119,11 @@ class ApiClient {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      final resp = await req.close().timeout(
-        timeout ?? const Duration(seconds: 40),
-      );
+      // timeout == Duration.zero 表示不设总超时（同步可能因暂停长时间挂起）。
+      final pending = req.close();
+      final resp = timeout == Duration.zero
+          ? await pending
+          : await pending.timeout(timeout ?? const Duration(seconds: 40));
       final text = await resp.transform(utf8.decoder).join();
       // 一次成功的响应说明这次 TLS 握手是正常的：清掉之前失败时留下的
       // pin 失配标记，免得之后的其它握手错误被误报成「证书和首次不一致」。
@@ -910,13 +912,31 @@ class ApiClient {
 
   /// 双向同步：先推送本机用户数据（观看进度/收藏/评分等）到主后端合并，
   /// 再拉取数据库快照与新增/变更的图片；返回后需重启本地服务应用。
+  /// 运行期间可能因暂停长时间挂起，故不设总超时；取消时返回
+  /// `{"ok":false,"canceled":true}`。
   Future<Map<String, dynamic>> syncRun() async {
     final j = await _request(
       'POST',
       '/api/sync/run',
-      timeout: const Duration(minutes: 60),
+      timeout: Duration.zero,
     );
     return asMap(j);
+  }
+
+  /// 暂停正在运行的同步；空闲时服务端返回 409。
+  Future<void> syncPause() async {
+    await _request('POST', '/api/sync/pause');
+  }
+
+  /// 继续已暂停的同步；空闲时也幂等成功。
+  Future<void> syncResume() async {
+    await _request('POST', '/api/sync/resume');
+  }
+
+  /// 取消当前同步；返回服务端是否确实取消了一个正在运行的同步。
+  Future<bool> syncCancel() async {
+    final j = await _request('POST', '/api/sync/cancel');
+    return asMap(j)['canceled'] == true;
   }
 
   /// GET /api/libraries without throwing: used to probe that a server is up.

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
@@ -44,18 +45,24 @@ import (
 //
 // Original images are NOT in the archive. The puller diffs the manifest
 // against the previous one it kept and fetches only new/changed originals via
-// POST /api/sync/images (a tar of just those files). Derived images (thumbs /
-// mid) are machine-local: the snapshot clears thumb_path/mid_path and the
-// target regenerates them lazily on first view.
+// POST /api/sync/images (a tar of just those files). Without a previous
+// manifest (first sync after upgrading) it verifies the local originals by
+// size + sha1 first, so an existing images/ tree is not downloaded again.
+// Derived images (thumbs / mid) are machine-local: the snapshot clears
+// thumb_path/mid_path and the target regenerates them lazily on first view.
 //
-// Pull downloads that tar to <dataDir>/tmp/sync-incoming.tar; the next server
-// start applies it (see applyPendingSync) before opening the database, so the
-// I/O-heavy swap happens with nothing else touching the DB.
+// A run can be paused, resumed or canceled while in flight (syncRunControl).
+// It stages the snapshot as <dataDir>/tmp/sync-pull.tar and only renames it to
+// <dataDir>/tmp/sync-incoming.tar once every image is in place; the next
+// server start applies it (see applyPendingSync) before opening the database,
+// so the I/O-heavy swap happens with nothing else touching the DB. A failed,
+// canceled or interrupted run therefore never leaves an applicable snapshot.
 
 const (
 	syncArchiveManifest = "manifest.json"
 	syncArchiveDB       = "vela.db"
 	syncIncomingName    = "sync-incoming.tar"
+	syncPullWorkName    = "sync-pull.tar"
 	syncStageDirName    = "sync-stage"
 	syncImagesDir       = "images"
 	syncManifestPrev    = "sync-manifest.json"
@@ -420,9 +427,10 @@ type syncState struct {
 
 // syncProgressState is the in-memory progress of the sync running on this
 // machine, exposed by GET /api/sync/status for the desktop progress bar.
-// Phase is one of pushing, preparing, downloading_db, downloading_images or
-// saving; done/total are bytes for the current phase (total 0 means unknown),
-// and images_done/images_total count originals fetched.
+// Phase is one of pushing, preparing, downloading_db, checking_images,
+// downloading_images or saving; done/total are bytes for the current phase
+// (total 0 means unknown), and images_done/images_total count originals
+// checked (checking_images) or fetched (downloading_images).
 type syncProgressState struct {
 	Phase       string `json:"phase,omitempty"`
 	Done        int64  `json:"done,omitempty"`
@@ -441,6 +449,116 @@ func (s *server) getSyncProgress() syncProgressState {
 	s.syncProgMu.Lock()
 	defer s.syncProgMu.Unlock()
 	return s.syncProg
+}
+
+// errSyncCanceled marks a run stopped by POST /api/sync/cancel (or by the
+// client going away). It is not a failure: the run leaves sync.json and the
+// pending snapshot untouched.
+var errSyncCanceled = errors.New("同步已取消")
+
+// syncRunControl pauses, resumes or cancels the single in-flight sync run.
+// The run stays one blocking HTTP request; pause parks it between download
+// units, resume wakes it and cancel closes its context so blocking I/O stops.
+type syncRunControl struct {
+	mu       sync.Mutex
+	paused   bool
+	canceled bool
+	cancel   context.CancelFunc
+	wake     chan struct{}
+}
+
+func newSyncRunControl(cancel context.CancelFunc) *syncRunControl {
+	return &syncRunControl{cancel: cancel, wake: make(chan struct{}, 1)}
+}
+
+func (c *syncRunControl) signal() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *syncRunControl) pause() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		return false
+	}
+	c.paused = true
+	return true
+}
+
+func (c *syncRunControl) resume() {
+	c.mu.Lock()
+	c.paused = false
+	c.mu.Unlock()
+	c.signal()
+}
+
+func (c *syncRunControl) cancelRun() {
+	c.mu.Lock()
+	c.canceled = true
+	c.paused = false
+	cancel := c.cancel
+	c.mu.Unlock()
+	c.signal()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *syncRunControl) isPaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.paused
+}
+
+func (c *syncRunControl) isCanceled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.canceled
+}
+
+// wait parks the run while paused. It returns errSyncCanceled once the run
+// was canceled and otherwise nil when the run may proceed.
+func (c *syncRunControl) wait(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		canceled, paused := c.canceled, c.paused
+		c.mu.Unlock()
+		if canceled {
+			return errSyncCanceled
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !paused {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-c.wake:
+		}
+	}
+}
+
+func (s *server) setSyncControl(c *syncRunControl) {
+	s.syncCtlMu.Lock()
+	s.syncCtl = c
+	s.syncCtlMu.Unlock()
+}
+
+func (s *server) currentSyncControl() *syncRunControl {
+	s.syncCtlMu.Lock()
+	defer s.syncCtlMu.Unlock()
+	return s.syncCtl
+}
+
+func (s *server) syncPaused() bool {
+	if c := s.currentSyncControl(); c != nil {
+		return c.isPaused()
+	}
+	return false
 }
 
 const syncStateFile = "sync.json"
@@ -527,6 +645,7 @@ func (s *server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 		"last_merged_progress":   st.LastMergedP,
 		"last_merged_work_state": st.LastMergedW,
 		"running":                s.syncRunning.Load(),
+		"paused":                 s.syncPaused(),
 		"phase":                  prog.Phase,
 		"done":                   prog.Done,
 		"total":                  prog.Total,
@@ -787,7 +906,7 @@ FROM work`
 	return req, wrows.Err()
 }
 
-func (s *server) downloadSyncArchive(ctx context.Context, base, dst string) (int64, error) {
+func (s *server) downloadSyncArchive(ctx context.Context, base, dst string, ctl *syncRunControl) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
@@ -819,6 +938,10 @@ func (s *server) downloadSyncArchive(ctx context.Context, base, dst string) (int
 	var n int64
 	var copyErr error
 	for {
+		if werr := ctl.wait(ctx); werr != nil {
+			copyErr = werr
+			break
+		}
 		nr, rerr := resp.Body.Read(buf)
 		if nr > 0 {
 			if _, werr := f.Write(buf[:nr]); werr != nil {
@@ -852,8 +975,14 @@ func (s *server) downloadSyncArchive(ctx context.Context, base, dst string) (int
 }
 
 // runSync pushes local user-state to the primary backend, merges it there,
-// then downloads the merged snapshot for the next local server start.
-func (s *server) runSync(ctx context.Context, base string) (map[string]any, error) {
+// then downloads the merged snapshot for the next local server start. The
+// archive and the images are staged first: tmp/sync-incoming.tar only appears
+// once every image is in place, so a failed, canceled or interrupted run can
+// never be applied as a half-synced snapshot at the next start.
+func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) (map[string]any, error) {
+	if err := ctl.wait(ctx); err != nil {
+		return nil, err
+	}
 	startBookmark := model.Now()
 	state := s.readSyncState()
 	req, err := s.collectLocalUserState(state.LastSyncAt)
@@ -879,31 +1008,67 @@ func (s *server) runSync(ctx context.Context, base string) (map[string]any, erro
 		}
 	}
 
-	dst := filepath.Join(s.dataDir, "tmp", syncIncomingName)
-	n, err := s.downloadSyncArchive(ctx, base, dst)
+	if err := ctl.wait(ctx); err != nil {
+		return nil, err
+	}
+	tmpDir := filepath.Join(s.dataDir, "tmp")
+	work := filepath.Join(tmpDir, syncPullWorkName)
+	final := filepath.Join(tmpDir, syncIncomingName)
+	// A new run supersedes any snapshot left from an earlier run: it is either
+	// already applied or replaced by this run's archive. A failed or canceled
+	// run therefore leaves nothing applicable behind.
+	_ = os.Remove(final)
+	_ = os.Remove(work)
+	_ = os.Remove(work + ".part")
+	cleanup := func() {
+		_ = os.Remove(work)
+		_ = os.Remove(work + ".part")
+	}
+	n, err := s.downloadSyncArchive(ctx, base, work, ctl)
 	if err != nil {
+		cleanup()
 		return nil, err
 	}
 	// Validate the snapshot now, before any image is written: a broken
 	// archive must not leave "old DB + new images" behind.
-	manifest, err := readSyncManifestFromArchive(dst)
+	manifest, err := readSyncManifestFromArchive(work)
 	if err != nil {
-		_ = os.Remove(dst)
+		cleanup()
 		return nil, err
 	}
-	if err := validateSyncArchive(dst); err != nil {
-		_ = os.Remove(dst)
+	if err := validateSyncArchive(work); err != nil {
+		cleanup()
 		return nil, err
 	}
-	imgCount, imgBytes, err := s.pullSyncImages(ctx, base, manifest)
+	if err := ctl.wait(ctx); err != nil {
+		cleanup()
+		return nil, err
+	}
+	imgCount, imgBytes, err := s.pullSyncImages(ctx, base, manifest, ctl)
 	if err != nil {
-		_ = os.Remove(dst)
+		cleanup()
+		return nil, err
+	}
+	if err := ctl.wait(ctx); err != nil {
+		cleanup()
 		return nil, err
 	}
 	s.setSyncProgress(syncProgressState{Phase: "saving"})
 	if err := s.writePrevSyncManifest(manifest); err != nil {
-		_ = os.Remove(dst)
+		cleanup()
 		return nil, fmt.Errorf("保存同步清单失败：%w", err)
+	}
+	if ctl.isCanceled() {
+		cleanup()
+		return nil, errSyncCanceled
+	}
+	if err := os.Rename(work, final); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if ctl.isCanceled() {
+		_ = os.Remove(final)
+		return nil, errSyncCanceled
 	}
 	state.BaseURL = base
 	state.LastSyncAt = startBookmark
@@ -912,7 +1077,7 @@ func (s *server) runSync(ctx context.Context, base string) (map[string]any, erro
 	state.LastBytes = n + imgBytes
 	state.LastImages = imgCount
 	if err := s.writeSyncState(state); err != nil {
-		_ = os.Remove(dst)
+		_ = os.Remove(final)
 		return nil, fmt.Errorf("保存同步状态失败：%w", err)
 	}
 	slog.Info("sync snapshot downloaded", "bytes", n, "images", imgCount, "image_bytes", imgBytes)
@@ -961,6 +1126,77 @@ func readSyncManifestFromArchive(tarPath string) (syncManifest, error) {
 	}
 }
 
+// planSyncImages decides which originals the pull must fetch. With a previous
+// manifest it trusts matching entries (size check only); without one (first
+// sync after upgrading to incremental pulls, or after the manifest was lost)
+// it verifies every existing local original by size + sha1, so a machine that
+// already has images/ does not download the whole tree again.
+func (s *server) planSyncImages(ctx context.Context, man syncManifest, ctl *syncRunControl) (map[string]syncImageEntry, error) {
+	prev := s.readPrevSyncManifest()
+	have := make(map[string]syncImageEntry, len(prev.Images))
+	for _, e := range prev.Images {
+		have[e.Path] = e
+	}
+	cold := len(prev.Images) == 0
+	if cold {
+		s.setSyncProgress(syncProgressState{
+			Phase:       "checking_images",
+			ImagesTotal: len(man.Images),
+		})
+	}
+	want := make(map[string]syncImageEntry)
+	for i, e := range man.Images {
+		if err := ctl.wait(ctx); err != nil {
+			return nil, err
+		}
+		if cold && (i+1)%64 == 0 {
+			s.setSyncProgress(syncProgressState{
+				Phase:       "checking_images",
+				ImagesDone:  i + 1,
+				ImagesTotal: len(man.Images),
+			})
+		}
+		if e.SHA1 == "" {
+			continue
+		}
+		if pe, ok := have[e.Path]; ok && pe.SHA1 == e.SHA1 {
+			if st, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(e.Path))); err == nil && st.Size() == e.Size {
+				continue
+			}
+		} else if cold && s.localSyncImageMatches(e) {
+			continue
+		}
+		want[e.Path] = e
+	}
+	if cold {
+		s.setSyncProgress(syncProgressState{
+			Phase:       "checking_images",
+			ImagesDone:  len(man.Images),
+			ImagesTotal: len(man.Images),
+		})
+	}
+	return want, nil
+}
+
+// localSyncImageMatches reports whether the local original already holds
+// exactly the bytes the primary's manifest lists. Used only on a cold start.
+func (s *server) localSyncImageMatches(e syncImageEntry) bool {
+	if e.Path == "" || e.SHA1 == "" || e.Size <= 0 {
+		return false
+	}
+	rel, ok := syncSafeImageRel(e.Path)
+	if !ok {
+		return false
+	}
+	full := filepath.Join(s.dataDir, rel)
+	st, err := os.Stat(full)
+	if err != nil || !st.Mode().IsRegular() || st.Size() != e.Size {
+		return false
+	}
+	h, err := hashFileSHA1(full)
+	return err == nil && h == e.SHA1
+}
+
 // pullSyncImages diffs the new manifest against the previous one kept from
 // the last successful sync and downloads only new/changed originals, merging
 // them into images/. Files are fetched in batches through POST
@@ -969,23 +1205,10 @@ func readSyncManifestFromArchive(tarPath string) (syncManifest, error) {
 // DB, and derivatives of an overwritten original are invalidated by the
 // mtime check in derivativeFresh (the new original is always newer than any
 // derivative made from the old one).
-func (s *server) pullSyncImages(ctx context.Context, base string, man syncManifest) (int, int64, error) {
-	prev := s.readPrevSyncManifest()
-	have := make(map[string]syncImageEntry, len(prev.Images))
-	for _, e := range prev.Images {
-		have[e.Path] = e
-	}
-	want := make(map[string]syncImageEntry)
-	for _, e := range man.Images {
-		if e.SHA1 == "" {
-			continue
-		}
-		if pe, ok := have[e.Path]; ok && pe.SHA1 == e.SHA1 {
-			if st, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(e.Path))); err == nil && st.Size() == e.Size {
-				continue
-			}
-		}
-		want[e.Path] = e
+func (s *server) pullSyncImages(ctx context.Context, base string, man syncManifest, ctl *syncRunControl) (int, int64, error) {
+	want, err := s.planSyncImages(ctx, man, ctl)
+	if err != nil {
+		return 0, 0, err
 	}
 	if len(want) == 0 {
 		return 0, 0, nil
@@ -1007,7 +1230,7 @@ func (s *server) pullSyncImages(ctx context.Context, base string, man syncManife
 		end := min(start+syncImagesBatchMax, len(paths))
 		baseImages := total
 		baseBytes := totalBytes
-		n, b, err := s.downloadSyncImageBatch(ctx, base, paths[start:end], want, func(count int, bytes int64) {
+		n, b, err := s.downloadSyncImageBatch(ctx, base, paths[start:end], want, ctl, func(count int, bytes int64) {
 			s.setSyncProgress(syncProgressState{
 				Phase:       "downloading_images",
 				Done:        baseBytes + bytes,
@@ -1025,7 +1248,7 @@ func (s *server) pullSyncImages(ctx context.Context, base string, man syncManife
 	return total, totalBytes, nil
 }
 
-func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths []string, want map[string]syncImageEntry, onFile func(count int, bytes int64)) (int, int64, error) {
+func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths []string, want map[string]syncImageEntry, ctl *syncRunControl, onFile func(count int, bytes int64)) (int, int64, error) {
 	body, err := json.Marshal(map[string][]string{"paths": paths})
 	if err != nil {
 		return 0, 0, err
@@ -1050,6 +1273,9 @@ func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths 
 	var bytesWritten int64
 	tr := tar.NewReader(resp.Body)
 	for {
+		if err := ctl.wait(ctx); err != nil {
+			return count, bytesWritten, err
+		}
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			return count, bytesWritten, nil
@@ -1124,16 +1350,46 @@ func (s *server) writePrevSyncManifest(man syncManifest) error {
 	return writeFileAtomic(s.prevSyncManifestPath(), b)
 }
 
+func (s *server) handleSyncPause(w http.ResponseWriter, r *http.Request) {
+	ctl := s.currentSyncControl()
+	if ctl == nil || !s.syncRunning.Load() || !ctl.pause() {
+		writeError(w, http.StatusConflict, "当前没有正在运行的同步")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": true})
+}
+
+func (s *server) handleSyncResume(w http.ResponseWriter, r *http.Request) {
+	if ctl := s.currentSyncControl(); ctl != nil {
+		ctl.resume()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": false})
+}
+
+func (s *server) handleSyncCancel(w http.ResponseWriter, r *http.Request) {
+	canceled := false
+	if ctl := s.currentSyncControl(); ctl != nil && s.syncRunning.Load() {
+		ctl.cancelRun()
+		canceled = true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": canceled})
+}
+
 func (s *server) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 	if !s.syncMu.TryLock() {
 		writeError(w, http.StatusConflict, "同步进行中，请稍候")
 		return
 	}
 	defer s.syncMu.Unlock()
+	ctx, cancel := context.WithCancel(r.Context())
+	ctl := newSyncRunControl(cancel)
+	s.setSyncControl(ctl)
 	s.syncRunning.Store(true)
 	s.setSyncProgress(syncProgressState{Phase: "pushing"})
 	defer func() {
+		s.setSyncControl(nil)
 		s.syncRunning.Store(false)
+		cancel()
 		s.setSyncProgress(syncProgressState{})
 	}()
 	st := s.readSyncState()
@@ -1141,8 +1397,14 @@ func (s *server) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请先填写后端地址")
 		return
 	}
-	res, err := s.runSync(r.Context(), st.BaseURL)
+	res, err := s.runSync(ctx, st.BaseURL, ctl)
 	if err != nil {
+		// A canceled run is not a failure: leave sync.json and the pending
+		// snapshot as they were so the next run starts from the same place.
+		if ctl.isCanceled() || ctx.Err() != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "canceled": true})
+			return
+		}
 		st.LastResult = "error"
 		st.LastError = err.Error()
 		_ = s.writeSyncState(st)

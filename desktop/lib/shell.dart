@@ -92,6 +92,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   late final UpdateController _updateController;
   ApiClient? _api;
   LibraryScope? _scope;
+  String _scopeSig = '';
   String? _error;
   String _status = '';
   bool _starting = true;
@@ -129,6 +130,25 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     if (mounted) setState(() {});
   }
 
+  String _scopeSignature(LibraryScope scope) {
+    final libs = scope.libraries.map((l) => l.id).toList()..sort();
+    final disabled = scope.disabled.toList()..sort();
+    return '${libs.join(',')}|${disabled.join(',')}';
+  }
+
+  // 媒体库选择变化（切库/多选/全不选）：首页/内容/搜索 tab 里已打开的详情页
+  // 都属于旧库上下文，统一退回各自根页面，根页面再按新 scope 重载。
+  void _onScopeChangedForStacks() {
+    final scope = _scope;
+    if (scope == null) return;
+    final sig = _scopeSignature(scope);
+    if (sig == _scopeSig) return;
+    _scopeSig = sig;
+    for (final tab in const [0, 1, 2]) {
+      _shellNav.popToRoot(tab);
+    }
+  }
+
   @override
   void dispose() {
     AppShutdown.unregisterBackgroundStopper(_stopBackgroundForShutdown);
@@ -142,6 +162,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     windowManager.removeListener(this);
     windowManager.removeListener(_closeGuard);
     unawaited(windowManager.setPreventClose(false));
+    _scope?.removeListener(_onScopeChangedForStacks);
     _scope?.dispose();
     _api?.close();
     super.dispose();
@@ -247,6 +268,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         _scope = scope;
         _starting = false;
       });
+      _scopeSig = _scopeSignature(scope);
+      scope.addListener(_onScopeChangedForStacks);
       if (widget.config.isStandalone) {
         _syncController.attach(api, restartLocalServer: _restartLocalServer);
         _scheduleAutoSync();
@@ -1425,8 +1448,9 @@ class _SideAdminRail extends StatelessWidget {
                       ctrl.openTab(item.$1);
                       // 管理 tab 内可能已 push 库浏览/演员详情盖在 AdminPage 上：
                       // 点左栏菜单同时把管理栈退回根，菜单切换才看得见。
-                      ShellNavigationScope.maybeOf(context)
-                          ?.popToRoot(ShellNavigation.adminTabIndex);
+                      ShellNavigationScope.maybeOf(
+                        context,
+                      )?.popToRoot(ShellNavigation.adminTabIndex);
                     },
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
@@ -1508,8 +1532,9 @@ class _TopAdminRail extends StatelessWidget {
                       key: adminNavItemKey(t.$1),
                       onTap: () {
                         ctrl.openTab(t.$1);
-                        ShellNavigationScope.maybeOf(context)
-                            ?.popToRoot(ShellNavigation.adminTabIndex);
+                        ShellNavigationScope.maybeOf(
+                          context,
+                        )?.popToRoot(ShellNavigation.adminTabIndex);
                       },
                       borderRadius: BorderRadius.circular(999),
                       child: Container(

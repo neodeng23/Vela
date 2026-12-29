@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../library_scope.dart';
 import '../models.dart';
-import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
@@ -32,9 +31,6 @@ class _HomePageState extends State<HomePage> {
   // 随机模式固定种子：同一次会话里刷新/返回/切库重拉保持同一批影片，
   // 只有点「刷新」才换 seed 换一批（否则返回时整页影片都变了）。
   int _seed = Random().nextInt(99999) + 1;
-  bool _isVisible = true;
-  bool _scopeDirty = false;
-
   Library? get _singleLib {
     final scope = widget.scope;
     if (!scope.filtered || scope.selected.length != 1) return null;
@@ -61,24 +57,10 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final vis = TabVisibilityScope.isVisibleOf(context);
-    _isVisible = vis;
-    if (vis && _scopeDirty) {
-      _scopeDirty = false;
-      setState(() {});
-      _load(silent: true);
-    }
-  }
-
   void _onScope() {
     if (!mounted) return;
-    if (!_isVisible) {
-      _scopeDirty = true;
-      return;
-    }
+    // 与旧版一致：scope 变化立即跟随（即使本 tab 当前不可见/被详情页压住），
+    // 不再用可见性门控延后，避免隐藏页错过切库。
     setState(() {});
     _load(silent: true);
   }

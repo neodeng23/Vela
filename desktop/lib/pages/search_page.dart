@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../library_scope.dart';
 import '../models.dart';
-import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'entity_page.dart';
@@ -33,9 +32,6 @@ class _SearchPageState extends State<SearchPage> {
   List<Person> _persons = const [];
   List<Tag> _tags = const [];
   List<Tag>? _allTags;
-  bool _isVisible = true;
-  bool _scopeDirty = false;
-
   @override
   void initState() {
     super.initState();
@@ -52,24 +48,9 @@ class _SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final vis = TabVisibilityScope.isVisibleOf(context);
-    _isVisible = vis;
-    if (vis && _scopeDirty) {
-      _scopeDirty = false;
-      setState(() {});
-      if (_searched && _ctrl.text.trim().isNotEmpty) _search();
-    }
-  }
-
   void _onScopeChanged() {
     if (!mounted) return;
-    if (!_isVisible) {
-      _scopeDirty = true;
-      return;
-    }
+    // scope 变化立即跟随（不再按 tab 可见性延后）。
     setState(() {});
     if (_searched && _ctrl.text.trim().isNotEmpty) _search();
   }

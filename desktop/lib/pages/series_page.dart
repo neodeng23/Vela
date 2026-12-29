@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -5,9 +7,10 @@ import '../models.dart';
 import '../resume.dart';
 import '../shell_navigation.dart';
 import '../theme.dart';
+import '../track_selection.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
-import 'work_page.dart';
+import 'player_page.dart';
 
 class SeriesPage extends StatefulWidget {
   const SeriesPage({
@@ -15,11 +18,21 @@ class SeriesPage extends StatefulWidget {
     required this.api,
     required this.seriesId,
     this.title = '',
+    this.playerBuilder,
   });
 
   final ApiClient api;
   final int seriesId;
   final String title;
+
+  /// 测试用：自定义内嵌播放器（默认用 [PlayerPanel]）。
+  final Widget Function(
+    BuildContext context,
+    WorkDetail detail,
+    MediaFileRef file,
+    Widget defaultPlayer,
+  )?
+  playerBuilder;
 
   @override
   State<SeriesPage> createState() => _SeriesPageState();
@@ -31,26 +44,47 @@ class _SeriesPageState extends State<SeriesPage> {
   SeriesDetail? _detail;
   int _seasonIdx = 0;
 
+  // 内嵌播放：点某一集直接在本页播放，不再跳到单集详情页再点一次。
+  TrackSelection? _trackSelection;
+  WorkDetail? _playingDetail;
+  MediaFileRef? _playingFile;
+  SeriesEpisode? _playingEpisode;
+  bool _episodeLoading = false;
+  String? _episodeError;
+  int _playSeq = 0;
+  final GlobalKey _playerKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _playSeq++;
+    _trackSelection?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final d = await widget.api.series(widget.seriesId);
       if (!mounted) return;
       setState(() {
         _detail = d;
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (silent) return;
       setState(() {
         _error = friendlyError(e);
         _loading = false;
@@ -58,14 +92,206 @@ class _SeriesPageState extends State<SeriesPage> {
     }
   }
 
-  Future<void> _openEpisode(SeriesDetail d, SeriesEpisode ep) async {
-    await Navigator.of(context).push(
-      velaPageRoute<void>(
-        builder: (_) =>
-            WorkDetailPage(api: widget.api, workId: ep.id, title: ep.title),
-      ),
+  void _scrollToPlayer() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _playerKey.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+        alignment: 0.04,
+      );
+    });
+  }
+
+  void _stopPlayback() {
+    _playSeq++;
+    _trackSelection?.dispose();
+    _trackSelection = null;
+    setState(() {
+      _playingDetail = null;
+      _playingFile = null;
+      _playingEpisode = null;
+      _episodeLoading = false;
+      _episodeError = null;
+    });
+    // 收起后刷新剧集列表里的进度显示。
+    unawaited(_load(silent: true));
+  }
+
+  Future<void> _playEpisode(SeriesEpisode ep) async {
+    if (_playingEpisode?.id == ep.id && _playingFile != null) {
+      _scrollToPlayer();
+      return;
+    }
+    final seq = ++_playSeq;
+    setState(() {
+      _playingEpisode = ep;
+      _episodeLoading = true;
+      _episodeError = null;
+    });
+    _scrollToPlayer();
+    try {
+      // 单集作品（episode）的详情里有可播放文件与续播进度；复用统一详情接口。
+      final d = await widget.api.work(ep.id);
+      if (!mounted || seq != _playSeq) return;
+      final playable = d.files
+          .where((f) => f.valid != 0 && f.fileKind == 'video')
+          .toList();
+      MediaFileRef? file;
+      if (ep.fileId > 0) {
+        file = playable.where((f) => f.id == ep.fileId).firstOrNull;
+      }
+      file ??= playable.firstOrNull;
+      if (file == null) {
+        setState(() {
+          _episodeLoading = false;
+          _playingEpisode = null;
+          _episodeError = '这一集没有可播放的媒体文件';
+        });
+        return;
+      }
+      _trackSelection?.dispose();
+      final ts = TrackSelection(api: widget.api, workId: ep.id);
+      _trackSelection = ts;
+      unawaited(ts.setFile(file.id, progress: d.progress));
+      setState(() {
+        _playingDetail = d;
+        _playingFile = file;
+        _playingEpisode = ep;
+        _episodeLoading = false;
+      });
+      _scrollToPlayer();
+    } catch (e) {
+      if (!mounted || seq != _playSeq) return;
+      setState(() {
+        _episodeLoading = false;
+        _playingEpisode = null;
+        _episodeError = '加载这一集失败：${friendlyError(e)}';
+      });
+    }
+  }
+
+  Widget _buildPlayerSlot() {
+    if (_episodeError != null && _playingFile == null) {
+      return Container(
+        key: _playerKey,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: VelaColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: VelaColors.line),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, size: 16, color: VelaColors.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _episodeError!,
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _episodeError = null),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_playingFile == null) {
+      final ep = _playingEpisode;
+      return Container(
+        key: _playerKey,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        decoration: BoxDecoration(
+          color: VelaColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: VelaColors.line),
+        ),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '正在载入「${ep == null ? '' : _episodeLabel(ep)}」…',
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final ep = _playingEpisode!;
+    final d = _playingDetail!;
+    final file = _playingFile!;
+    final playable = d.files
+        .where((f) => f.valid != 0 && f.fileKind == 'video')
+        .toList();
+    return Column(
+      key: _playerKey,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.play_circle_outline,
+              size: 18,
+              color: VelaColors.accent,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '正在播放 · ${_episodeLabel(ep)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _stopPlayback,
+              icon: const Icon(Icons.close, size: 16),
+              label: const Text('收起播放器'),
+              style: TextButton.styleFrom(
+                foregroundColor: VelaColors.muted,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Builder(
+          builder: (context) {
+            final panel = PlayerPanel(
+              key: ValueKey(file.id),
+              api: widget.api,
+              workId: d.id,
+              fileId: file.id,
+              detail: d,
+              files: playable,
+              trackSelection: _trackSelection!,
+              onSwitchFile: (next) {
+                setState(() => _playingFile = next);
+                unawaited(
+                  _trackSelection?.setFile(next.id, progress: d.progress),
+                );
+              },
+            );
+            return widget.playerBuilder?.call(context, d, file, panel) ?? panel;
+          },
+        ),
+      ],
     );
-    if (mounted) _load();
   }
 
   @override
@@ -136,6 +362,12 @@ class _SeriesPageState extends State<SeriesPage> {
             ],
           ],
         ),
+        if (_episodeLoading ||
+            _episodeError != null ||
+            _playingFile != null) ...[
+          const SizedBox(height: 10),
+          _buildPlayerSlot(),
+        ],
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
@@ -252,7 +484,7 @@ class _SeriesPageState extends State<SeriesPage> {
                           const SizedBox(height: 12),
                           if (firstEp != null)
                             FilledButton.icon(
-                              onPressed: () => _openEpisode(d, firstEp),
+                              onPressed: () => _playEpisode(firstEp),
                               icon: const Icon(Icons.play_arrow, size: 18),
                               label: const Text('播放第一集'),
                             ),
@@ -303,7 +535,7 @@ class _SeriesPageState extends State<SeriesPage> {
                     api: widget.api,
                     libraryName: d.libraryName,
                     episode: ep,
-                    onTap: () => _openEpisode(d, ep),
+                    onTap: () => _playEpisode(ep),
                   ),
               ],
             ),
@@ -312,6 +544,12 @@ class _SeriesPageState extends State<SeriesPage> {
       ],
     );
   }
+}
+
+String _episodeLabel(SeriesEpisode ep) {
+  final title = ep.title.trim();
+  if (title.isNotEmpty) return title;
+  return ep.episodeNumber > 0 ? '第 ${ep.episodeNumber} 集' : '剧集';
 }
 
 String _seasonLabel(SeriesSeason season) {

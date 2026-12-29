@@ -8,7 +8,6 @@ import '../api.dart';
 import '../file_picker.dart';
 import '../library_scope.dart';
 import '../models.dart';
-import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
@@ -62,8 +61,6 @@ class _FoldersPageState extends State<FoldersPage> {
   int _targetLib = 0;
   LibraryScope? _boundScope;
   bool _started = false;
-  bool _isVisible = true;
-  bool _scopeDirty = false;
   String _lastFilterSig = '';
   int _folderLoadSeq = 0;
 
@@ -86,14 +83,6 @@ class _FoldersPageState extends State<FoldersPage> {
       _boundScope?.removeListener(_onScope);
       _boundScope = effective;
       effective?.addListener(_onScope);
-    }
-    final vis = TabVisibilityScope.isVisibleOf(context);
-    _isVisible = vis;
-    if (vis && _scopeDirty) {
-      _scopeDirty = false;
-      if (widget.initialLibraryId == 0 && mounted) {
-        _applyActiveLibraries(force: true);
-      }
     }
     if (!_started) {
       _started = true;
@@ -152,10 +141,8 @@ class _FoldersPageState extends State<FoldersPage> {
 
   void _onScope() {
     if (!mounted || widget.initialLibraryId > 0) return;
-    if (!_isVisible) {
-      _scopeDirty = true;
-      return;
-    }
+    // scope 变化即跟随（即使本页当前被压在详情页下或 tab 不可见）：
+    // 否则切库后返回内容页仍停在旧库列表。
     _applyActiveLibraries();
   }
 
@@ -193,7 +180,7 @@ class _FoldersPageState extends State<FoldersPage> {
     }
   }
 
-  void _applyActiveLibraries({bool force = false}) {
+  void _applyActiveLibraries() {
     if (!mounted) return;
     final active = _activeLibs;
     var nextId = _libId;
@@ -213,7 +200,7 @@ class _FoldersPageState extends State<FoldersPage> {
         _selectedIds.clear();
       }
     });
-    if (nextId > 0 && (needFolderLoad || force)) {
+    if (nextId > 0 && needFolderLoad) {
       _load(nextPath);
     }
     _syncWorksController();

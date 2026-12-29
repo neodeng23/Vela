@@ -52,12 +52,16 @@ class ShellNavigation extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Switch to the Home tab and pop its own stack back to HomePage.
+  /// Switch to the Home tab, popping Home's stack to HomePage and closing
+  /// detail pages left on the tab we came from (e.g. SeriesPage breadcrumb
+  /// 「首页」 shouldn't leave the old series page stacked under 内容).
   void goHome() {
-    final changed = _currentTab != homeTabIndex;
+    final previous = _currentTab;
+    final changed = previous != homeTabIndex;
     _currentTab = homeTabIndex;
     _visitedTabs.add(homeTabIndex);
     if (changed) notifyListeners();
+    if (previous != homeTabIndex) popToRoot(previous);
     popToRoot(homeTabIndex);
   }
 

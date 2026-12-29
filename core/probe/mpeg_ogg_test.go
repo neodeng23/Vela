@@ -49,6 +49,19 @@ func TestPESTimestamps(t *testing.T) {
 	}
 }
 
+func TestPESTimestampsMPEG1STDHeader(t *testing.T) {
+	// MPEG-1 PES carries a 2-byte STD buffer header (0x60 0x2e) before the
+	// PTS prefix in some encoders.
+	p := encPTS(14201)
+	q := append([]byte{0x60, 0x2e}, p...)
+	q = append(q, encPTS(12000)...)
+	buf := append([]byte{0, 0, 1, 0xE0, 0x08, 0xf0}, q...)
+	first, last, ok := pesTimestamps(buf)
+	if !ok || first != 14201 || last != 14201 {
+		t.Fatalf("std header: %d %d %v", first, last, ok)
+	}
+}
+
 func TestMPEGPESDuration(t *testing.T) {
 	// 2 MiB fake file: MPEG-1 head PTS 1s, MPEG-2 tail PTS 1s+600s.
 	const size = 2 << 20

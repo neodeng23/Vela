@@ -39,20 +39,27 @@ func pesTimestamps(buf []byte) (first, last int64, ok bool) {
 		j += i
 		i = j + 3
 		sid := buf[j+3]
-		if sid < 0xC0 || sid > 0xEF || j+11 > len(buf) {
+		if sid < 0xC0 || sid > 0xEF {
 			continue
 		}
 		pts := int64(-1)
-		switch b := buf[j+6]; {
-		case b&0xF0 == 0x20 || b&0xF0 == 0x30: // MPEG-1 PES (PTS only / PTS+DTS)
-			if v, ok := decodePTS(buf[j+6 : j+11]); ok {
-				pts = v
+		// MPEG-1 PES: PTS (0010 prefix) or PTS+DTS (0011) right after the
+		// length, or behind a 2-byte STD buffer header (e.g. 0x60 0x2e).
+		for _, p := range [2]int{j + 6, j + 8} {
+			if p+5 > len(buf) {
+				continue
 			}
-		case b&0xC0 == 0x80 && j+14 <= len(buf): // MPEG-2 PES
-			if buf[j+7]&0x80 != 0 {
-				if v, ok := decodePTS(buf[j+9 : j+14]); ok {
+			if b := buf[p]; b&0xF0 == 0x20 || b&0xF0 == 0x30 {
+				if v, ok := decodePTS(buf[p : p+5]); ok {
 					pts = v
+					break
 				}
+			}
+		}
+		// MPEG-2 PES: flags byte 0x80.. then PTS at +3.
+		if pts < 0 && j+14 <= len(buf) && buf[j+6]&0xC0 == 0x80 && buf[j+7]&0x80 != 0 {
+			if v, ok := decodePTS(buf[j+9 : j+14]); ok {
+				pts = v
 			}
 		}
 		if pts < 0 {

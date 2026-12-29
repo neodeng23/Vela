@@ -49,6 +49,34 @@ func TestASFDurationFromHeader(t *testing.T) {
 	}
 }
 
+func TestASFDurationWithLeadingObjects(t *testing.T) {
+	// Real .wmv files usually put a Header Extension Object before the File
+	// Properties Object; object sizes include the 24-byte object header.
+	fp := make([]byte, 0, 104)
+	fp = append(fp, asfFilePropsGUID[:]...)
+	var sz [8]byte
+	binary.LittleEndian.PutUint64(sz[:], 104)
+	fp = append(fp, sz[:]...)
+	payload := make([]byte, 80)
+	binary.LittleEndian.PutUint64(payload[40:48], 600*1e7)
+	fp = append(fp, payload...)
+	ext := make([]byte, 38)
+	copy(ext, []byte{0x33, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C})
+	binary.LittleEndian.PutUint64(ext[16:24], 38)
+	headerSize := uint64(30 + len(ext) + len(fp))
+	out := make([]byte, 0, headerSize)
+	out = append(out, asfHeaderGUID[:]...)
+	binary.LittleEndian.PutUint64(sz[:], headerSize)
+	out = append(out, sz[:]...)
+	out = append(out, 2, 0, 0, 0, 1, 2)
+	out = append(out, ext...)
+	out = append(out, fp...)
+	d, ok := asfDuration(bytes.NewReader(out), int64(len(out)))
+	if !ok || d != 600 {
+		t.Fatalf("asfDuration = %d ok=%v (want 600)", d, ok)
+	}
+}
+
 func TestAVIDurationFromHeader(t *testing.T) {
 	// RIFF AVI with a LIST hdrl holding one avih chunk.
 	avih := make([]byte, 56)

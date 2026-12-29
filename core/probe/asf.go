@@ -48,7 +48,10 @@ func asfDuration(r io.ReaderAt, size int64) (int64, bool) {
 	}
 	for off := int64(30); off+24 <= headerSize; {
 		objSize := int64(binary.LittleEndian.Uint64(buf[off+16 : off+24]))
-		if bytes.Equal(buf[off:off+16], asfFilePropsGUID[:]) && objSize >= 24+80 && off+24+80 <= headerSize {
+		if objSize < 24 || off+objSize > headerSize {
+			break
+		}
+		if bytes.Equal(buf[off:off+16], asfFilePropsGUID[:]) && objSize >= 24+80 {
 			p := off + 24
 			playDur := binary.LittleEndian.Uint64(buf[p+40 : p+48]) // 100 ns units
 			preroll := binary.LittleEndian.Uint64(buf[p+56 : p+64]) // milliseconds
@@ -62,10 +65,8 @@ func asfDuration(r io.ReaderAt, size int64) (int64, bool) {
 			}
 			return sec, true
 		}
-		if objSize < 24 || off+24+objSize > headerSize {
-			break
-		}
-		off += 24 + objSize
+		// The object size includes its own 24-byte header.
+		off += objSize
 	}
 	return 0, false
 }

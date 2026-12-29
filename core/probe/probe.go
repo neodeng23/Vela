@@ -82,12 +82,13 @@ func Probe(ctx context.Context, src Source) (*Profile, error) {
 	return p, nil
 }
 
-// refineRemoteDuration corrects the duration of remote files whose container
-// records it in the header: probeFFprobe only feeds ffprobe the first 4 MiB,
-// and for these containers ffprobe then reports how long the sampled packets
-// last (a few seconds) instead of the real length. The parser is chosen by
-// the probed container, not the extension (e.g. an .avi named file that is
-// really ASF).
+// refineRemoteDuration corrects the duration of remote files: probeFFprobe
+// only feeds ffprobe the first 4 MiB, and for these containers ffprobe then
+// reports how long the sampled packets last (a few seconds) instead of the
+// real length. asf/avi record it in the file header, mpeg/mpegts in the PES
+// timestamps at the start and the end, ogg in the last page's granule
+// position. The parser is chosen by the probed container, not the extension
+// (e.g. an .avi named file that is really ASF).
 func refineRemoteDuration(src Source, p *Profile) {
 	if src.R == nil || src.Size <= 0 {
 		return
@@ -101,6 +102,10 @@ func refineRemoteDuration(src Source, p *Profile) {
 		d, ok = asfDuration(src.R, src.Size)
 	case "avi":
 		d, ok = aviDuration(src.R, src.Size)
+	case "mpegts", "mpeg":
+		d, ok = mpegPESDuration(src.R, src.Size)
+	case "ogg":
+		d, ok = oggDuration(src.R, src.Size)
 	default:
 		return
 	}

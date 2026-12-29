@@ -72,7 +72,41 @@ func Probe(ctx context.Context, src Source) (*Profile, error) {
 			return p, nil
 		}
 	}
-	return probeFFprobe(ctx, src)
+	p, err := probeFFprobe(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	if src.LocalPath == "" {
+		refineRemoteDuration(ext, src, p)
+	}
+	return p, nil
+}
+
+// refineRemoteDuration corrects the duration of remote files whose container
+// records it in the header: probeFFprobe only feeds ffprobe the first 4 MiB,
+// and for these containers ffprobe then reports how long the sampled packets
+// last (a few seconds) instead of the real length.
+func refineRemoteDuration(ext string, src Source, p *Profile) {
+	if src.R == nil || src.Size <= 0 {
+		return
+	}
+	var (
+		d  int64
+		ok bool
+	)
+	switch ext {
+	case ".asf", ".wmv":
+		d, ok = asfDuration(src.R, src.Size)
+	case ".avi":
+		d, ok = aviDuration(src.R, src.Size)
+	default:
+		return
+	}
+	if !ok || d <= 0 {
+		return
+	}
+	p.DurationSec = d
+	p.Bitrate = guessBitrate(src.Size, d)
 }
 
 func containerName(ext string) string {

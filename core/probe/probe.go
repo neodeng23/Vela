@@ -77,7 +77,7 @@ func Probe(ctx context.Context, src Source) (*Profile, error) {
 		return nil, err
 	}
 	if src.LocalPath == "" {
-		refineRemoteDuration(ext, src, p)
+		refineRemoteDuration(src, p)
 	}
 	return p, nil
 }
@@ -85,8 +85,10 @@ func Probe(ctx context.Context, src Source) (*Profile, error) {
 // refineRemoteDuration corrects the duration of remote files whose container
 // records it in the header: probeFFprobe only feeds ffprobe the first 4 MiB,
 // and for these containers ffprobe then reports how long the sampled packets
-// last (a few seconds) instead of the real length.
-func refineRemoteDuration(ext string, src Source, p *Profile) {
+// last (a few seconds) instead of the real length. The parser is chosen by
+// the probed container, not the extension (e.g. an .avi named file that is
+// really ASF).
+func refineRemoteDuration(src Source, p *Profile) {
 	if src.R == nil || src.Size <= 0 {
 		return
 	}
@@ -94,10 +96,10 @@ func refineRemoteDuration(ext string, src Source, p *Profile) {
 		d  int64
 		ok bool
 	)
-	switch ext {
-	case ".asf", ".wmv":
+	switch p.Container {
+	case "asf":
 		d, ok = asfDuration(src.R, src.Size)
-	case ".avi":
+	case "avi":
 		d, ok = aviDuration(src.R, src.Size)
 	default:
 		return

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../library_scope.dart';
 import '../models.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'entity_page.dart';
@@ -32,6 +33,8 @@ class _SearchPageState extends State<SearchPage> {
   List<Person> _persons = const [];
   List<Tag> _tags = const [];
   List<Tag>? _allTags;
+  bool _isVisible = true;
+  bool _scopeDirty = false;
 
   @override
   void initState() {
@@ -49,8 +52,24 @@ class _SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final vis = TabVisibilityScope.isVisibleOf(context);
+    _isVisible = vis;
+    if (vis && _scopeDirty) {
+      _scopeDirty = false;
+      setState(() {});
+      if (_searched && _ctrl.text.trim().isNotEmpty) _search();
+    }
+  }
+
   void _onScopeChanged() {
     if (!mounted) return;
+    if (!_isVisible) {
+      _scopeDirty = true;
+      return;
+    }
     setState(() {});
     if (_searched && _ctrl.text.trim().isNotEmpty) _search();
   }
@@ -213,7 +232,7 @@ class _SearchPageState extends State<SearchPage> {
                     for (final p in _persons)
                       InkWell(
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          velaPageRoute<void>(
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'person',
@@ -250,7 +269,7 @@ class _SearchPageState extends State<SearchPage> {
                     for (final t in _tags)
                       InkWell(
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          velaPageRoute<void>(
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'tag',
@@ -283,7 +302,7 @@ class _SearchPageState extends State<SearchPage> {
   void _openItem(WorkCard item) {
     if (item.isSeries) {
       Navigator.of(context).push(
-        MaterialPageRoute<void>(
+        velaPageRoute<void>(
           builder: (_) =>
               SeriesPage(api: widget.api, seriesId: item.id, title: item.title),
         ),
@@ -291,7 +310,7 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      velaPageRoute<void>(
         builder: (_) =>
             WorkDetailPage(api: widget.api, workId: item.id, title: item.title),
       ),

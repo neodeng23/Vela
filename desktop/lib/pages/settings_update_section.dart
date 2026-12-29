@@ -98,7 +98,7 @@ class SettingsUpdateSection extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: SelectableText(
+          child: Text(
             text,
             style: const TextStyle(fontSize: 13, color: VelaColors.fg),
           ),
@@ -173,7 +173,7 @@ class SettingsUpdateSection extends StatelessWidget {
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 170),
           child: SingleChildScrollView(
-            child: SelectableText(
+            child: Text(
               m.notes.trim(),
               style: const TextStyle(
                 fontSize: 13,
@@ -309,7 +309,7 @@ class SettingsUpdateSection extends StatelessWidget {
         ],
         if (result.logPath.isNotEmpty) ...[
           const SizedBox(height: 4),
-          SelectableText(
+          Text(
             '日志：${result.logPath}',
             style: const TextStyle(fontSize: 11, color: VelaColors.dim),
           ),
@@ -327,7 +327,7 @@ class SettingsUpdateSection extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: const Color(0x55E50914)),
       ),
-      child: SelectableText(
+      child: Text(
         text,
         style: const TextStyle(
           fontSize: 12,

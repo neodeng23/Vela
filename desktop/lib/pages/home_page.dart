@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../library_scope.dart';
 import '../models.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
@@ -31,6 +32,8 @@ class _HomePageState extends State<HomePage> {
   // 随机模式固定种子：同一次会话里刷新/返回/切库重拉保持同一批影片，
   // 只有点「刷新」才换 seed 换一批（否则返回时整页影片都变了）。
   int _seed = Random().nextInt(99999) + 1;
+  bool _isVisible = true;
+  bool _scopeDirty = false;
 
   Library? get _singleLib {
     final scope = widget.scope;
@@ -58,8 +61,24 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final vis = TabVisibilityScope.isVisibleOf(context);
+    _isVisible = vis;
+    if (vis && _scopeDirty) {
+      _scopeDirty = false;
+      setState(() {});
+      _load(silent: true);
+    }
+  }
+
   void _onScope() {
     if (!mounted) return;
+    if (!_isVisible) {
+      _scopeDirty = true;
+      return;
+    }
     setState(() {});
     _load(silent: true);
   }
@@ -139,7 +158,7 @@ class _HomePageState extends State<HomePage> {
   void _openWork(int workId, String title) {
     Navigator.of(context)
         .push(
-          MaterialPageRoute<void>(
+          velaPageRoute<void>(
             builder: (_) =>
                 WorkDetailPage(api: widget.api, workId: workId, title: title),
           ),
@@ -220,7 +239,7 @@ class _HomePageState extends State<HomePage> {
                           category: c,
                           onTap: () {
                             Navigator.of(context).push(
-                              MaterialPageRoute<void>(
+                              velaPageRoute<void>(
                                 builder: (_) => FoldersPage(
                                   api: widget.api,
                                   scope: widget.scope,
@@ -559,7 +578,7 @@ class _HomePageState extends State<HomePage> {
               onTap: (w) {
                 if (w.isSeries) {
                   Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    velaPageRoute<void>(
                       builder: (_) => SeriesPage(
                         api: widget.api,
                         seriesId: w.id,

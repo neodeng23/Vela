@@ -151,6 +151,7 @@ class _OrganizeTabState extends State<_OrganizeTab> {
               .toList(),
         ),
       );
+      if (!mounted) return;
       final results = asMapList(res['results']);
       for (final r in results) {
         if (asBool(res['ok']) || r['ok'] == true) {
@@ -334,6 +335,7 @@ class _OrganizeTabState extends State<_OrganizeTab> {
         parentPath: lib.source == '115' ? null : _dstPath,
         name: name,
       );
+      if (!mounted) return;
       _dstFilter.clear();
       await _browseDst();
     } catch (e) {
@@ -382,13 +384,12 @@ class _OrganizeTabState extends State<_OrganizeTab> {
       );
       final total = asInt(res['total']);
       final failed = asInt(res['failed']);
-      if (mounted) {
-        setState(() {
-          _moveMsg = failed == 0
-              ? '完成：$total 个文件全部移动成功'
-              : '完成：成功 ${total - failed} / $total，失败 $failed';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _moveMsg = failed == 0
+            ? '完成：$total 个文件全部移动成功'
+            : '完成：成功 ${total - failed} / $total，失败 $failed';
+      });
       if (failed == 0) {
         setState(() => _picked.clear());
         await _loadWorks(reset: true);

@@ -168,7 +168,7 @@ class _LogsTabState extends State<_LogsTab> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: VelaColors.line),
             ),
-            child: SelectableText(
+            child: Text(
               _rows.join('\n'),
               style: const TextStyle(
                 fontSize: 11,

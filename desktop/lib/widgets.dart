@@ -1,4 +1,9 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'dart:ui' show ImageFilter;
+import 'package:flutter/foundation.dart'
+    show SynchronousFuture, immutable, protected;
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -112,6 +117,42 @@ class _WindowButtonState extends State<_WindowButton> {
 /// 应用顶栏高度（Shell 顶栏、对话框遮罩起点、窗口全屏起点共用）。
 const double velaTopBarHeight = 48;
 
+/// 全应用文字选区：子树里的普通 [Text] 都能鼠标拖选、Ctrl+C、右键复制。
+/// [SelectionArea] 需要 [Overlay] 祖先，必须包在路由/对话框内容外层，不能包在
+/// Navigator 之上；每个页面路由用 [velaPageRoute] 自动包一层。
+Widget velaSelectionArea(Widget child) {
+  return SelectionArea(
+    contextMenuBuilder: _velaSelectionContextMenu,
+    child: child,
+  );
+}
+
+/// 选区右键菜单：Flutter 默认按钮文案是英文 Copy / Select all，这里统一中文。
+Widget _velaSelectionContextMenu(
+  BuildContext context,
+  SelectableRegionState selectableRegionState,
+) {
+  return AdaptiveTextSelectionToolbar.buttonItems(
+    anchors: selectableRegionState.contextMenuAnchors,
+    buttonItems: [
+      for (final item in selectableRegionState.contextMenuButtonItems)
+        switch (item.type) {
+          ContextMenuButtonType.copy => item.copyWith(label: '复制'),
+          ContextMenuButtonType.selectAll => item.copyWith(label: '全选'),
+          _ => item,
+        },
+    ],
+  );
+}
+
+/// 应用内页面路由：路由内容包一层 [velaSelectionArea]，整页文字可选可复制。
+/// 每个路由独立一个选区，Ctrl+A 只选当前页面，不会带上被盖住的下层页面。
+Route<T> velaPageRoute<T>({required WidgetBuilder builder}) {
+  return MaterialPageRoute<T>(
+    builder: (context) => velaSelectionArea(builder(context)),
+  );
+}
+
 class VelaBackButton extends StatelessWidget {
   const VelaBackButton({super.key, this.onPressed});
 
@@ -137,12 +178,18 @@ class PosterCard extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.shape,
+    this.onLongPress,
+    this.selecting = false,
+    this.selected = false,
   });
 
   final ApiClient api;
   final WorkCard item;
   final VoidCallback onTap;
   final String? shape;
+  final VoidCallback? onLongPress;
+  final bool selecting;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +208,7 @@ class PosterCard extends StatelessWidget {
         : '';
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -169,75 +217,110 @@ class PosterCard extends StatelessWidget {
             aspectRatio: frameAspect,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: item.posterId > 0
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (contain)
-                          ImageFiltered(
-                            imageFilter: ImageFilter.blur(
-                              sigmaX: 18,
-                              sigmaY: 18,
-                            ),
-                            child: Opacity(
-                              opacity: 0.55,
-                              child: Image.network(
-                                imgUrl,
-                                fit: BoxFit.cover,
-                                filterQuality: FilterQuality.low,
-                                errorBuilder: (_, _, _) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            ),
-                          ),
-                        Image.network(
-                          imgUrl,
-                          fit: contain ? BoxFit.contain : BoxFit.cover,
-                          width: double.infinity,
-                          filterQuality: FilterQuality.medium,
-                          errorBuilder: (_, _, _) => const _PosterPlaceholder(),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (item.posterId > 0) ...[
+                    if (contain)
+                      ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: 18,
+                          sigmaY: 18,
                         ),
-                        if (item.rating > 0)
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: Tooltip(
-                              message:
-                                  '${ratingSourceLabel(item.ratingSource)} · ${item.rating.toStringAsFixed(1)} / ${ratingScale(item.ratingSource)}',
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 2,
+                        child: Opacity(
+                          opacity: 0.55,
+                          child: Image(
+                            image: VelaImageProvider(
+                              imgUrl,
+                              client: api.imageHttpClient,
+                            ),
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.low,
+                            errorBuilder: (_, _, _) =>
+                                const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    Image(
+                      image: VelaImageProvider(
+                        imgUrl,
+                        client: api.imageHttpClient,
+                      ),
+                      fit: contain ? BoxFit.contain : BoxFit.cover,
+                      width: double.infinity,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) => const _PosterPlaceholder(),
+                    ),
+                    if (item.rating > 0)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Tooltip(
+                          message:
+                              '${ratingSourceLabel(item.ratingSource)} · ${item.rating.toStringAsFixed(1)} / ${ratingScale(item.ratingSource)}',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.75),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.star,
+                                  size: 10,
+                                  color: Colors.amber,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.75),
-                                  borderRadius: BorderRadius.circular(4),
+                                const SizedBox(width: 2),
+                                Text(
+                                  item.rating.toStringAsFixed(1),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.amber,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.star,
-                                      size: 10,
-                                      color: Colors.amber,
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Text(
-                                      item.rating.toStringAsFixed(1),
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.amber,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              ],
                             ),
                           ),
-                      ],
-                    )
-                  : const _PosterPlaceholder(),
+                        ),
+                      ),
+                  ] else
+                    const _PosterPlaceholder(),
+                  if (selecting) ...[
+                    if (selected)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: VelaColors.accent.withValues(alpha: 0.18),
+                              border: Border.all(
+                                color: VelaColors.accent,
+                                width: 2,
+                              ),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Icon(
+                        selected ? Icons.check_circle : Icons.circle_outlined,
+                        size: 22,
+                        color: selected
+                            ? VelaColors.accent
+                            : Colors.white.withValues(alpha: 0.9),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -291,12 +374,18 @@ class PosterGridSliver extends StatelessWidget {
     required this.items,
     required this.onTap,
     this.padding = EdgeInsets.zero,
+    this.onLongPress,
+    this.selecting = false,
+    this.selectedIds = const <int>{},
   });
 
   final ApiClient api;
   final List<WorkCard> items;
   final void Function(WorkCard item) onTap;
   final EdgeInsets padding;
+  final void Function(WorkCard item)? onLongPress;
+  final bool selecting;
+  final Set<int> selectedIds;
 
   @override
   Widget build(BuildContext context) {
@@ -338,7 +427,12 @@ class PosterGridSliver extends StatelessWidget {
                             api: api,
                             item: chunk[c],
                             shape: gridShape,
+                            selecting: selecting,
+                            selected: selectedIds.contains(chunk[c].id),
                             onTap: () => onTap(chunk[c]),
+                            onLongPress: onLongPress == null
+                                ? null
+                                : () => onLongPress!(chunk[c]),
                           )
                         : const SizedBox.shrink(),
                   ),
@@ -433,6 +527,70 @@ class SectionTitle extends StatelessWidget {
   }
 }
 
+/// Loads images through the [HttpClient] shared with [ApiClient], so self-signed
+/// HTTPS endpoints trusted via TOFU / [ApiClient] pin logic load identically to API calls.
+@immutable
+class VelaImageProvider extends ImageProvider<VelaImageProvider> {
+  const VelaImageProvider(this.url, {required this.client});
+
+  final String url;
+  final HttpClient client;
+
+  @override
+  Future<VelaImageProvider> obtainKey(ImageConfiguration configuration) {
+    return SynchronousFuture<VelaImageProvider>(this);
+  }
+
+  @override
+  @protected
+  ImageStreamCompleter loadImage(
+    VelaImageProvider key,
+    ImageDecoderCallback decode,
+  ) {
+    return MultiFrameImageStreamCompleter(
+      codec: _fetchAndDecode(key, decode),
+      scale: 1.0,
+      debugLabel: key.url,
+    );
+  }
+
+  Future<ui.Codec> _fetchAndDecode(
+    VelaImageProvider key,
+    ImageDecoderCallback decode,
+  ) async {
+    if (key.url.isEmpty) {
+      throw ArgumentError.value(key.url, 'url', 'empty image url');
+    }
+    final uri = Uri.tryParse(key.url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw ArgumentError.value(key.url, 'url', 'invalid image url');
+    }
+    final req = await key.client.getUrl(uri);
+    final resp = await req.close();
+    if (resp.statusCode != HttpStatus.ok) {
+      await resp.drain<void>();
+      throw HttpException('HTTP ${resp.statusCode}', uri: uri);
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in resp) {
+      builder.add(chunk);
+    }
+    final bytes = builder.takeBytes();
+    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is VelaImageProvider && other.url == url;
+  }
+
+  @override
+  int get hashCode => url.hashCode;
+
+  @override
+  String toString() => 'VelaImageProvider("$url")';
+}
+
 class VelaImage extends StatelessWidget {
   const VelaImage({
     super.key,
@@ -458,8 +616,11 @@ class VelaImage extends StatelessWidget {
         child: Icon(placeholderIcon, color: VelaColors.dim, size: 28),
       );
     }
-    return Image.network(
-      api.urlForPath(url, width: width),
+    return Image(
+      image: VelaImageProvider(
+        api.urlForPath(url, width: width),
+        client: api.imageHttpClient,
+      ),
       fit: fit,
       width: double.infinity,
       height: double.infinity,
@@ -560,7 +721,9 @@ class _InsetDialogHost extends StatelessWidget {
           right: 0,
           top: top,
           bottom: 0,
-          child: Builder(builder: (ctx) => Center(child: builder(ctx))),
+          child: Builder(
+            builder: (ctx) => Center(child: velaSelectionArea(builder(ctx))),
+          ),
         ),
       ],
     );

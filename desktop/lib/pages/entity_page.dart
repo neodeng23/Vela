@@ -561,7 +561,7 @@ class _EntityPageState extends State<EntityPage> {
                                 InkWell(
                                   onTap: () {
                                     Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
+                                      velaPageRoute<void>(
                                         builder: (_) => EntityPage(
                                           api: widget.api,
                                           kind: 'person',
@@ -668,7 +668,7 @@ class _EntityPageState extends State<EntityPage> {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             onTap: (w) {
               Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                velaPageRoute<void>(
                   builder: (_) => WorkDetailPage(
                     api: widget.api,
                     workId: w.id,
@@ -881,8 +881,11 @@ class _AvatarDialogState extends State<_AvatarDialog> {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     Expanded(
-                                      child: Image.network(
-                                        g.url,
+                                      child: Image(
+                                        image: VelaImageProvider(
+                                          g.url,
+                                          client: widget.api.imageHttpClient,
+                                        ),
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, _, _) => Container(
                                           color: VelaColors.surface2,

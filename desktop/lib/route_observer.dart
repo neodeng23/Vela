@@ -1,6 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// 全应用共享的路由观察者：页面被新的 PageRoute 盖住时通知 RouteAware
-/// （只关心 PageRoute；对话框等 PopupRoute 不触发，避免弹窗误暂停播放）。
-final RouteObserver<PageRoute<dynamic>> velaRouteObserver =
-    RouteObserver<PageRoute<dynamic>>();
+/// 返回 [context] 所在 Navigator 自己的业务 PageRoute 观察者（若未挂则为 null）。
+///
+/// 每个 Navigator 持有独立的 RouteObserver 实例，订阅方只订阅宿主 Navigator
+/// 上的那个实例，绝不跨 Navigator 共享 observer。
+RouteObserver<PageRoute<dynamic>>? pageRouteObserverOf(BuildContext context) {
+  final nav = Navigator.maybeOf(context);
+  if (nav == null) return null;
+  for (final o in nav.widget.observers) {
+    if (o is RouteObserver<PageRoute<dynamic>>) return o;
+  }
+  return null;
+}

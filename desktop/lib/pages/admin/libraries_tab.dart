@@ -134,6 +134,7 @@ class _LibrariesTabState extends State<_LibrariesTab> {
             child: _CreateLibraryForm(
               api: widget.api,
               onCreated: (msg) {
+                if (!mounted) return;
                 setState(() {
                   _msg = msg;
                   _showCreate = false;
@@ -184,7 +185,10 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                         onOpenUnmatched: () =>
                             widget.onOpenUnmatched?.call(l.id),
                         onChanged: _load,
-                        onMsg: (m) => setState(() => _msg = m),
+                        onMsg: (m) {
+                          if (!mounted) return;
+                          setState(() => _msg = m);
+                        },
                       ),
                     ),
                 ],
@@ -259,6 +263,7 @@ class _CreateLibraryFormState extends State<_CreateLibraryForm> {
           'root_path': _rootPath.text.trim(),
       };
       final created = await widget.api.createLibrary(body);
+      if (!mounted) return;
       widget.onCreated('已创建媒体库「${created.name}」#${created.id}；可点「扫描」开始入库');
     } catch (e) {
       if (mounted) setState(() => _err = '创建失败：${friendlyError(e)}');
@@ -458,10 +463,11 @@ class _LibraryCardState extends State<_LibraryCard> {
       await widget.api.patchLibrary(widget.library.id, {
         'scan_settings': {'scan_interval_minutes': n},
       });
+      if (!mounted) return;
       widget.onMsg('已保存「${widget.library.name}」的扫描设置');
       widget.onChanged();
     } catch (e) {
-      widget.onMsg('保存失败：${friendlyError(e)}');
+      if (mounted) widget.onMsg('保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -535,8 +541,11 @@ class _LibraryCardState extends State<_LibraryCard> {
               ),
               OutlinedButton(
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => LibraryPage(api: widget.api, library: l),
+                  velaPageRoute<void>(
+                    builder: (_) => FoldersPage(
+                      api: widget.api,
+                      initialLibraryId: l.id,
+                    ),
                   ),
                 ),
                 style: OutlinedButton.styleFrom(

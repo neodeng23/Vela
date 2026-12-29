@@ -79,11 +79,10 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     });
     try {
       await widget.api.dismissDuplicate(_dismissKind, key);
-      if (mounted) {
-        setState(() {
-          _msg = _mode == 'multidisc' ? '已确认多碟片并隐藏该组' : '已标记为不是重复（全部保留），不再提示';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _msg = _mode == 'multidisc' ? '已确认多碟片并隐藏该组' : '已标记为不是重复（全部保留），不再提示';
+      });
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '操作失败：${friendlyError(e)}');
@@ -95,7 +94,8 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
   Future<void> _restoreIgnored() async {
     try {
       await widget.api.restoreDuplicates(_dismissKind);
-      if (mounted) setState(() => _msg = '已恢复显示被忽略的分组');
+      if (!mounted) return;
+      setState(() => _msg = '已恢复显示被忽略的分组');
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '恢复失败：${friendlyError(e)}');
@@ -150,13 +150,12 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
       final map = asMap(res);
       final deleted = asInt(map['deleted']);
       final failed = asInt(map['failed']);
-      if (mounted) {
-        setState(() {
-          _msg = failed == 0
-              ? '已保留 #$keep，删除 $deleted 个重复文件'
-              : '完成：保留 #$keep，删除 $deleted 个，失败 $failed';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _msg = failed == 0
+            ? '已保留 #$keep，删除 $deleted 个重复文件'
+            : '完成：保留 #$keep，删除 $deleted 个，失败 $failed';
+      });
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '删除失败：${friendlyError(e)}');

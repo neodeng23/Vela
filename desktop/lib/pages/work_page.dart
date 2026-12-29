@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../models.dart';
 import '../resume.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../track_selection.dart';
 import '../widgets.dart';
@@ -90,7 +91,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         if (_redirecting) return;
         _redirecting = true;
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute<void>(
+          velaPageRoute<void>(
             builder: (_) => SeriesPage(
               api: widget.api,
               seriesId: d.id,
@@ -164,9 +165,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   Future<void> _openLink(Widget page) async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => page));
+    await Navigator.of(context).push(velaPageRoute<void>(builder: (_) => page));
     if (mounted) _load(silent: true);
   }
 
@@ -225,7 +224,14 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton(
-              onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+              onPressed: () {
+                final nav = ShellNavigationScope.maybeOf(context);
+                if (nav != null) {
+                  nav.goHome();
+                } else {
+                  Navigator.of(context).popUntil((r) => r.isFirst);
+                }
+              },
               child: const Text('首页'),
             ),
             if (d.libraryName.isNotEmpty) ...[

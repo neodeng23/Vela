@@ -5,15 +5,15 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_paths.dart';
+import 'app_shutdown.dart';
 import 'config.dart';
-import 'route_observer.dart';
 import 'desktop_state.dart';
 import 'pages/setup_page.dart';
 import 'shell.dart';
-import 'standalone.dart';
 import 'theme.dart';
 import 'updater/update_handshake.dart';
 import 'updater/update_mutex.dart';
+import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -114,7 +114,7 @@ class _VelaRootState extends State<VelaRoot> {
   }
 
   Future<void> _onResetConfig() async {
-    await StandaloneServer.stop();
+    await AppShutdown.stopLocalServer();
     await ConfigStore.clear();
     if (!mounted) return;
     setState(() => _config = null);
@@ -126,11 +126,10 @@ class _VelaRootState extends State<VelaRoot> {
       title: 'Vela',
       debugShowCheckedModeBanner: false,
       theme: buildVelaTheme(),
-      navigatorObservers: [velaRouteObserver],
       home: _loading
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _config == null
-          ? SetupPage(onReady: _onReady)
+          ? velaSelectionArea(SetupPage(onReady: _onReady))
           : ShellPage(config: _config!, onResetConfig: _onResetConfig),
     );
   }

@@ -63,7 +63,8 @@ class _ScrapeTabState extends State<_ScrapeTab> {
   Future<void> _clearCooldown(String name) async {
     try {
       await widget.api.clearCooldown(name);
-      if (mounted) setState(() => _msg = '已清除 $name 冷却');
+      if (!mounted) return;
+      setState(() => _msg = '已清除 $name 冷却');
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '失败：${friendlyError(e)}');

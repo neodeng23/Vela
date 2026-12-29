@@ -78,6 +78,7 @@ class _PeopleTabState extends State<_PeopleTab> {
                   context: context,
                   builder: (_) => _PersonMergeDialog(api: widget.api),
                 );
+                if (!mounted) return;
                 if (merged == true) _load();
               },
               icon: const Icon(Icons.merge_type, size: 15),
@@ -176,7 +177,7 @@ class _PeopleTabState extends State<_PeopleTab> {
                       width: width,
                       child: InkWell(
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          velaPageRoute<void>(
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'person',

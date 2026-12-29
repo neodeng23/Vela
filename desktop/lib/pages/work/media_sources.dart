@@ -82,7 +82,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
             if (res.workChanged) {
               if (res.workId != null) {
                 Navigator.of(context).pushReplacement(
-                  MaterialPageRoute<void>(
+                  velaPageRoute<void>(
                     builder: (_) => WorkDetailPage(
                       api: widget.api,
                       workId: res.workId!,

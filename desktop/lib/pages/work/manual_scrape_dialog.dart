@@ -154,6 +154,7 @@ class ManualScrapeDialogState extends State<ManualScrapeDialog> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 _ManualCandidatePoster(
+                                  api: widget.api,
                                   url: asStr(c['poster_url']),
                                 ),
                                 const SizedBox(width: 10),
@@ -246,7 +247,8 @@ class ManualScrapeDialogState extends State<ManualScrapeDialog> {
 }
 
 class _ManualCandidatePoster extends StatelessWidget {
-  const _ManualCandidatePoster({required this.url});
+  const _ManualCandidatePoster({required this.api, required this.url});
+  final ApiClient api;
   final String url;
 
   @override
@@ -261,8 +263,8 @@ class _ManualCandidatePoster extends StatelessWidget {
     if (url.isEmpty) return placeholder;
     return ClipRRect(
       borderRadius: BorderRadius.circular(4),
-      child: Image.network(
-        url,
+      child: Image(
+        image: VelaImageProvider(url, client: api.imageHttpClient),
         width: 44,
         height: 62,
         fit: BoxFit.cover,

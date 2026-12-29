@@ -361,8 +361,8 @@ void main() {
 
       expect(find.text('发现新版本 v0.0.3 (build 3)'), findsOneWidget);
       expect(find.text('下载更新'), findsOneWidget);
-      // 仅头部当前版本使用 SelectableText；notes 为空时说明区不渲染。
-      expect(find.byType(SelectableText), findsOneWidget);
+      // 头部当前版本用普通 Text（可选中/复制由 SelectionArea 统一提供）；notes 为空时说明区不渲染。
+      expect(find.text('v0.0.2 (build 2)'), findsOneWidget);
       expect(find.text('   '), findsNothing);
     });
 

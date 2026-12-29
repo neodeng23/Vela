@@ -56,7 +56,8 @@ class _JobsTabState extends State<_JobsTab> {
     });
     try {
       final id = await widget.api.scanLibrary(libId);
-      if (mounted) setState(() => _msg = '已重新启动扫描任务 #$id');
+      if (!mounted) return;
+      setState(() => _msg = '已重新启动扫描任务 #$id');
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '重试失败：${friendlyError(e)}');
@@ -341,7 +342,7 @@ class _JobsTabState extends State<_JobsTab> {
                 color: VelaColors.bg.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: SelectableText(
+              child: Text(
                 j['detail'] != null
                     ? const JsonEncoder.withIndent('  ').convert(j['detail'])
                     : '（无 detail）',

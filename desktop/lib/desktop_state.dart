@@ -1,19 +1,24 @@
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'app_paths.dart';
+import 'json_file_store.dart';
 
 /// Persistent UI state under <exe dir>\vela-data\desktop_state.json.
 class DesktopStateStore {
+  @visibleForTesting
+  static String? debugPathOverride;
+
   static String get _path =>
+      debugPathOverride ??
       '${toolDataDir()}${Platform.pathSeparator}desktop_state.json';
+
+  static JsonFileStore get _store => JsonFileStore(_path);
 
   static Future<Map<String, dynamic>> read() async {
     try {
-      final f = File(_path);
-      if (!await f.exists()) return {};
-      final doc = jsonDecode(await f.readAsString());
-      return doc is Map ? Map<String, dynamic>.from(doc) : {};
+      return await _store.read();
     } catch (_) {
       return {};
     }
@@ -21,11 +26,7 @@ class DesktopStateStore {
 
   static Future<void> patch(Map<String, dynamic> values) async {
     try {
-      final data = await read();
-      data.addAll(values);
-      final f = File(_path);
-      await f.parent.create(recursive: true);
-      await f.writeAsString(jsonEncode(data), flush: true);
+      await _store.patch(values);
     } catch (_) {
       /* best-effort */
     }

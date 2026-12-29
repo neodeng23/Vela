@@ -1,20 +1,21 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
+import 'app_shutdown.dart';
 import 'config.dart';
 import 'desktop_state.dart';
-import 'route_observer.dart';
 import 'library_scope.dart';
 import 'models.dart';
+import 'pages/admin_nav.dart';
 import 'pages/admin_page.dart';
 import 'pages/folders_page.dart';
 import 'pages/home_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
+import 'shell_navigation.dart';
 import 'standalone.dart';
 import 'sync_controller.dart';
 import 'theme.dart';
@@ -23,10 +24,17 @@ import 'updater/update_installer.dart';
 import 'updater/update_service.dart';
 import 'widgets.dart';
 
-/// Closes the bundled server (if we started it) before the window dies.
+/// Runs the shared graceful-shutdown transaction (and optional sync confirm)
+/// before the window dies.
 class _CloseGuard extends WindowListener {
-  _CloseGuard({this.onError});
+  _CloseGuard({
+    required this.onConfirm,
+    required this.onShutdown,
+    this.onError,
+  });
 
+  final Future<bool> Function() onConfirm;
+  final Future<void> Function() onShutdown;
   final void Function(Object error)? onError;
   bool _closing = false;
 
@@ -34,12 +42,17 @@ class _CloseGuard extends WindowListener {
   void onWindowClose() {
     if (_closing) return;
     _closing = true;
-    unawaited(_shutdown());
+    unawaited(_runClose());
   }
 
-  Future<void> _shutdown() async {
+  Future<void> _runClose() async {
     try {
-      await StandaloneServer.stop();
+      final proceed = await onConfirm();
+      if (!proceed) {
+        _closing = false;
+        return;
+      }
+      await onShutdown();
       // Let the window close through the normal WM_CLOSE → DestroyWindow →
       // WM_DESTROY path. windowManager.destroy() posts WM_QUIT without
       // destroying the window, so the Flutter engine is torn down after the
@@ -83,11 +96,9 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   String _status = '';
   bool _starting = true;
   bool _sidebarCollapsed = false;
-  int _tab = 0;
-  final _tabNotifier = ValueNotifier<int>(0);
-  GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
-  late final _stackObserver = _StackObserver(_scheduleCanPop);
-  bool _canPop = false;
+  late final ShellNavigation _shellNav = ShellNavigation();
+  late final AdminNavController _adminNav = AdminNavController();
+  Future<void>? _closePrepareFuture;
   Timer? _boundsSaveTimer;
   Timer? _autoSyncTimer;
   bool _autoSyncSuspended = false;
@@ -97,9 +108,15 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   @override
   void initState() {
     super.initState();
-    _closeGuard = _CloseGuard(onError: _onCloseError);
+    _closeGuard = _CloseGuard(
+      onConfirm: _confirmClose,
+      onShutdown: _prepareClose,
+      onError: _onCloseError,
+    );
     _updateController = UpdateController();
     _syncController = SyncController();
+    _shellNav.addListener(_onShellNavChanged);
+    AppShutdown.registerBackgroundStopper(_stopBackgroundForShutdown);
     unawaited(_updateController.initialize());
     windowManager.addListener(_closeGuard);
     windowManager.addListener(this);
@@ -108,12 +125,19 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     _start();
   }
 
+  void _onShellNavChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    AppShutdown.unregisterBackgroundStopper(_stopBackgroundForShutdown);
     _boundsSaveTimer?.cancel();
     _autoSyncTimer?.cancel();
     _syncController.dispose();
-    _tabNotifier.dispose();
+    _shellNav.removeListener(_onShellNavChanged);
+    _shellNav.dispose();
+    _adminNav.dispose();
     _updateController.dispose();
     windowManager.removeListener(this);
     windowManager.removeListener(_closeGuard);
@@ -222,7 +246,6 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         _api = api;
         _scope = scope;
         _starting = false;
-        _canPop = false;
       });
       if (widget.config.isStandalone) {
         _syncController.attach(api, restartLocalServer: _restartLocalServer);
@@ -245,8 +268,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   /// Standalone only: stop the bundled server, wait for the port to close,
   /// respawn it (which applies a freshly pulled snapshot) and reload the app.
   Future<void> _restartLocalServer() async {
-    _syncController.detach();
-    await StandaloneServer.stop();
+    await AppShutdown.stopLocalServer();
+    _autoSyncSuspended = false;
     final probe = ApiClient(AppConfig.standaloneBase);
     try {
       for (var i = 0; i < 80; i++) {
@@ -261,8 +284,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     _api?.close();
     _api = null;
     _scope = null;
-    _navKey = GlobalKey<NavigatorState>();
-    setState(() => _canPop = false);
+    _shellNav.resetStacks();
+    _adminNav.reset();
     await _start();
   }
 
@@ -364,6 +387,52 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     showSnack(context, '关闭窗口失败：${friendlyError(error)}');
   }
 
+  Future<bool> _confirmClose() async {
+    if (!_syncController.busy || !mounted) return true;
+    final result = await showAppDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: VelaColors.surface,
+        title: const Text('正在同步数据'),
+        content: const Text('本地服务正在同步数据。立即关闭将停止同步并退出客户端。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('继续同步'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('关闭并停止'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
+  Future<void> _prepareClose() {
+    return _closePrepareFuture ??= AppShutdown.stopLocalServer();
+  }
+
+  Future<void> _closeWindowNow() async {
+    await _prepareClose();
+    await windowManager.setPreventClose(false);
+    await windowManager.close();
+  }
+
+  Future<void> _stopBackgroundForShutdown() async {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+    _boundsSaveTimer?.cancel();
+    _boundsSaveTimer = null;
+    _autoSyncSuspended = true;
+    _syncController.detach();
+    try {
+      await _saveWindowBounds();
+    } catch (_) {}
+  }
+
   Future<void> _processUpdateStartup() async {
     if (_updateStartupHandled) return;
     _updateStartupHandled = true;
@@ -384,7 +453,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       builder: (ctx) => AlertDialog(
         backgroundColor: VelaColors.surface,
         title: Text(n.title, style: const TextStyle(fontSize: 16)),
-        content: SelectableText(
+        content: Text(
           n.message,
           style: const TextStyle(
             fontSize: 13,
@@ -403,89 +472,76 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     );
   }
 
-  void _scheduleCanPop() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final can = _navKey.currentState?.canPop() ?? false;
-      if (can != _canPop) setState(() => _canPop = can);
-    });
-  }
-
-  void _selectTab(int i) {
-    setState(() => _tab = i);
-    _tabNotifier.value = i;
-    _navKey.currentState?.popUntil((r) => r.isFirst);
-    _scheduleCanPop();
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_starting || _error != null) {
-      return Scaffold(
-        body: Column(
-          children: [
-            _TopBar(
-              tab: 0,
-              onTab: null,
-              subtitle: widget.config.isStandalone
-                  ? '独立模式'
-                  : widget.config.baseUrl,
-            ),
-            Expanded(
-              child: _error != null
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.cloud_off,
-                          size: 40,
-                          color: VelaColors.muted,
-                        ),
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 40),
-                          child: Text(
-                            _error!,
-                            textAlign: TextAlign.center,
+      return velaSelectionArea(
+        Scaffold(
+          body: Column(
+            children: [
+              _TopBar(
+                tab: 0,
+                onTab: null,
+                subtitle: widget.config.isStandalone
+                    ? '独立模式'
+                    : widget.config.baseUrl,
+              ),
+              Expanded(
+                child: _error != null
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.cloud_off,
+                            size: 40,
+                            color: VelaColors.muted,
+                          ),
+                          const SizedBox(height: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 40),
+                            child: Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: VelaColors.muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              FilledButton(
+                                onPressed: _start,
+                                child: const Text('重试'),
+                              ),
+                              const SizedBox(width: 12),
+                              OutlinedButton(
+                                onPressed: widget.onResetConfig,
+                                child: const Text('更换模式 / 服务器'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const CircularProgressIndicator(),
+                          const SizedBox(height: 16),
+                          Text(
+                            _status.isEmpty ? '正在连接服务器…' : _status,
                             style: const TextStyle(
                               color: VelaColors.muted,
                               fontSize: 13,
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FilledButton(
-                              onPressed: _start,
-                              child: const Text('重试'),
-                            ),
-                            const SizedBox(width: 12),
-                            OutlinedButton(
-                              onPressed: widget.onResetConfig,
-                              child: const Text('更换模式 / 服务器'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const CircularProgressIndicator(),
-                        const SizedBox(height: 16),
-                        Text(
-                          _status.isEmpty ? '正在连接服务器…' : _status,
-                          style: const TextStyle(
-                            color: VelaColors.muted,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ],
+                        ],
+                      ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -495,162 +551,179 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       mode: widget.config.isStandalone ? 'standalone' : 'connect',
       prepareForUpdate: _prepareForUpdate,
       restoreAutoSync: () async => _restoreAutoSync(),
-      closeWindow: () async {
-        await windowManager.close();
-      },
+      closeWindow: () => _closeWindowNow(),
       isSyncRunning: _isSyncRunning,
     );
-    final tabs = _ShellTabs(
-      api: api,
-      scope: scope,
-      tab: _tabNotifier,
-      config: widget.config,
-      syncController: _syncController,
-      onResetConfig: widget.onResetConfig,
-      onRestartLocalServer: widget.config.isStandalone
-          ? _restartLocalServer
-          : null,
-      updateController: _updateController,
-      updateHost: updateHost,
-    );
-    final content = Navigator(
-      key: _navKey,
-      observers: [velaRouteObserver, _stackObserver],
-      onGenerateRoute: (settings) =>
-          MaterialPageRoute<void>(settings: settings, builder: (_) => tabs),
-    );
-    return LibraryScopeScope(
-      scope: scope,
-      child: Scaffold(
-        body: Column(
-          children: [
-            _TopBar(
-              tab: _tab,
-              canPop: _canPop,
-              onBack: () => _navKey.currentState?.maybePop(),
-              onTab: _selectTab,
-              subtitle: widget.config.isStandalone ? '独立模式' : null,
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth >= 900) {
-                    return Row(
-                      children: [
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 200),
-                          alignment: Alignment.topLeft,
-                          child: _SideLibraryRail(
-                            scope: scope,
-                            expanded: !_sidebarCollapsed,
-                            onToggleExpand: () {
-                              setState(
-                                () => _sidebarCollapsed = !_sidebarCollapsed,
-                              );
-                              unawaited(
-                                DesktopStateStore.patch({
-                                  'sidebar_collapsed': _sidebarCollapsed,
-                                }),
-                              );
-                            },
+    return ShellNavigationScope(
+      navigation: _shellNav,
+      child: AdminNavScope(
+        controller: _adminNav,
+        child: LibraryScopeScope(
+          scope: scope,
+          child: Scaffold(
+            body: Column(
+              children: [
+                velaSelectionArea(
+                  _TopBar(
+                    tab: _shellNav.currentTab,
+                    canPop: _shellNav.canPopCurrent,
+                    onBack: _shellNav.popCurrent,
+                    onTab: _shellNav.selectTab,
+                    subtitle: widget.config.isStandalone ? '独立模式' : null,
+                  ),
+                ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (constraints.maxWidth >= 900) {
+                        return Row(
+                          children: [
+                            if (_shellNav.currentTab ==
+                                ShellNavigation.adminTabIndex)
+                              const _SideAdminRail()
+                            else
+                              KeyedSubtree(
+                                key: const ValueKey('library-side-rail'),
+                                child: AnimatedSize(
+                                  duration: const Duration(milliseconds: 200),
+                                  alignment: Alignment.topLeft,
+                                  child: velaSelectionArea(
+                                    _SideLibraryRail(
+                                      scope: scope,
+                                      expanded: !_sidebarCollapsed,
+                                      onToggleExpand: () {
+                                        setState(
+                                          () => _sidebarCollapsed =
+                                              !_sidebarCollapsed,
+                                        );
+                                        unawaited(
+                                          DesktopStateStore.patch({
+                                            'sidebar_collapsed':
+                                                _sidebarCollapsed,
+                                          }),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            const VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: VelaColors.line,
+                            ),
+                            Expanded(
+                              child: _buildTabStacks(api, scope, updateHost),
+                            ),
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          if (_shellNav.currentTab ==
+                              ShellNavigation.adminTabIndex)
+                            velaSelectionArea(const _TopAdminRail())
+                          else
+                            velaSelectionArea(
+                              KeyedSubtree(
+                                key: const ValueKey('library-top-rail'),
+                                child: _LibraryRail(scope: scope),
+                              ),
+                            ),
+                          const Divider(height: 1, color: VelaColors.line),
+                          Expanded(
+                            child: _buildTabStacks(api, scope, updateHost),
                           ),
-                        ),
-                        const VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: VelaColors.line,
-                        ),
-                        Expanded(child: content),
-                      ],
-                    );
-                  }
-                  return Column(
-                    children: [
-                      _LibraryRail(scope: scope),
-                      const Divider(height: 1, color: VelaColors.line),
-                      Expanded(child: content),
-                    ],
-                  );
-                },
-              ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
-}
 
-/// Root of the nested navigator: the five top-level tabs (their state is kept
-/// by the IndexedStack while detail pages are pushed above this route).
-class _ShellTabs extends StatelessWidget {
-  const _ShellTabs({
-    required this.api,
-    required this.scope,
-    required this.tab,
-    required this.config,
-    required this.syncController,
-    required this.onResetConfig,
-    required this.onRestartLocalServer,
-    required this.updateController,
-    required this.updateHost,
-  });
+  Widget _buildTabStacks(
+    ApiClient api,
+    LibraryScope scope,
+    UpdateInstallHost updateHost,
+  ) {
+    return IndexedStack(
+      index: _shellNav.currentTab,
+      children: [
+        for (var i = 0; i < ShellNavigation.tabCount; i++)
+          _shellNav.isVisited(i)
+              ? _buildTabSlot(i, api, scope, updateHost)
+              : const SizedBox.shrink(),
+      ],
+    );
+  }
 
-  final ApiClient api;
-  final LibraryScope scope;
-  final ValueListenable<int> tab;
-  final AppConfig config;
-  final SyncController syncController;
-  final Future<void> Function() onResetConfig;
-  final Future<void> Function()? onRestartLocalServer;
-  final UpdateController updateController;
-  final UpdateInstallHost updateHost;
+  Widget _buildTabRoot(
+    int i,
+    ApiClient api,
+    LibraryScope scope,
+    UpdateInstallHost updateHost,
+  ) {
+    return switch (i) {
+      0 => HomePage(api: api, scope: scope),
+      1 => FoldersPage(api: api, scope: scope),
+      2 => SearchPage(api: api, scope: scope),
+      3 => AdminPage(
+          api: api,
+          active: _shellNav.currentTab == ShellNavigation.adminTabIndex,
+          syncController: _syncController,
+          onRestartLocalServer: widget.config.isStandalone
+              ? _restartLocalServer
+              : null,
+        ),
+      4 => SettingsPage(
+          api: api,
+          config: widget.config,
+          onResetConfig: widget.onResetConfig,
+          updateController: _updateController,
+          updateHost: updateHost,
+        ),
+      _ => const SizedBox.shrink(),
+    };
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: tab,
-      builder: (context, index, _) => IndexedStack(
-        index: index,
-        children: [
-          HomePage(api: api, scope: scope),
-          FoldersPage(api: api, scope: scope),
-          SearchPage(api: api, scope: scope),
-          AdminPage(
-            api: api,
-            active: index == 3,
-            syncController: syncController,
-            onRestartLocalServer: onRestartLocalServer,
+  Widget _buildTabSlot(
+    int i,
+    ApiClient api,
+    LibraryScope scope,
+    UpdateInstallHost updateHost,
+  ) {
+    final visible = _shellNav.currentTab == i;
+    return TabVisibilityScope(
+      visible: visible,
+      child: TickerMode(
+        enabled: visible,
+        child: Navigator(
+          key: _shellNav.tabNavKey(i),
+          observers: [
+            _shellNav.routeObserver(i),
+            _shellNav.stackObserver(i),
+          ],
+          onGenerateRoute: (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => velaSelectionArea(
+              _buildTabRoot(
+                i,
+                _api ?? api,
+                _scope ?? scope,
+                updateHost,
+              ),
+            ),
           ),
-          SettingsPage(
-            api: api,
-            config: config,
-            onResetConfig: onResetConfig,
-            updateController: updateController,
-            updateHost: updateHost,
-          ),
-        ],
+        ),
       ),
     );
   }
-}
-
-class _StackObserver extends NavigatorObserver {
-  _StackObserver(this.onChanged);
-  final VoidCallback onChanged;
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      onChanged();
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      onChanged();
-  @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      onChanged();
-  @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
-      onChanged();
 }
 
 class _TopBar extends StatelessWidget {
@@ -708,6 +781,7 @@ class _TopBar extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: InkWell(
+                          key: shellTabButtonKey(i),
                           borderRadius: BorderRadius.circular(6),
                           onTap: () => onTab!(i),
                           child: Container(
@@ -1285,6 +1359,159 @@ class _RailChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SideAdminRail extends StatelessWidget {
+  const _SideAdminRail();
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = AdminNavScope.maybeOf(context);
+    if (ctrl == null) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('admin-side-rail'),
+      width: 200,
+      color: VelaColors.bg,
+      child: ListenableBuilder(
+        listenable: ctrl,
+        builder: (context, _) {
+          final children = <Widget>[];
+          for (var i = 0; i < kAdminNavGroups.length; i++) {
+            final group = kAdminNavGroups[i];
+            if (i > 0) children.add(const SizedBox(height: 10));
+            children.add(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                child: Text(
+                  group.$1,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: VelaColors.dim,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            );
+            for (final item in group.$2) {
+              final active = ctrl.currentTab == item.$1;
+              children.add(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: InkWell(
+                    key: adminNavItemKey(item.$1),
+                    onTap: () => ctrl.openTab(item.$1),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? VelaColors.fg.withValues(alpha: 0.08)
+                            : null,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            item.$3,
+                            size: 17,
+                            color: active ? VelaColors.accent : VelaColors.muted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              item.$2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: active
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: active ? VelaColors.fg : VelaColors.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+          return ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            children: children,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TopAdminRail extends StatelessWidget {
+  const _TopAdminRail();
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = AdminNavScope.maybeOf(context);
+    if (ctrl == null) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('admin-top-rail'),
+      height: 46,
+      color: VelaColors.bg,
+      child: ListenableBuilder(
+        listenable: ctrl,
+        builder: (context, _) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            child: Row(
+              children: [
+                for (final t in kAdminFlatTabs)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      key: adminNavItemKey(t.$1),
+                      onTap: () => ctrl.openTab(t.$1),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ctrl.currentTab == t.$1
+                              ? VelaColors.fg
+                              : VelaColors.surface,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: ctrl.currentTab == t.$1
+                                ? VelaColors.fg
+                                : VelaColors.line,
+                          ),
+                        ),
+                        child: Text(
+                          t.$2,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: ctrl.currentTab == t.$1
+                                ? VelaColors.bg
+                                : VelaColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

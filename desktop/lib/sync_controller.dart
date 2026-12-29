@@ -116,6 +116,7 @@ class SyncController extends ChangeNotifier {
 
   void detach() {
     _api = null;
+    _stopPolling();
   }
 
   /// Pull the current server state; failures during a server restart are

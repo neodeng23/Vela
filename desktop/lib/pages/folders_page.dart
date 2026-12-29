@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -7,6 +8,7 @@ import '../api.dart';
 import '../file_picker.dart';
 import '../library_scope.dart';
 import '../models.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
@@ -46,12 +48,22 @@ class _FoldersPageState extends State<FoldersPage> {
   bool _libsLoading = true;
   // 内容页两种模式：影片（默认，去掉目录结构平铺影片）/ 文件夹（真实目录树）
   late bool _worksMode;
-  final ScrollController _scrollCtrl = ScrollController();
-  final GlobalKey<_ContentWorksState> _worksKey =
-      GlobalKey<_ContentWorksState>();
+  final ScrollController _worksScrollCtrl = ScrollController();
+  final ScrollController _folderScrollCtrl = ScrollController();
+  late final _ContentWorksController _worksCtrl = _ContentWorksController(
+    widget.api,
+  );
+  final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _searchTimer;
+  bool _selecting = false;
+  final Set<int> _selectedIds = <int>{};
+  bool _deleting = false;
+  bool _moving = false;
+  int _targetLib = 0;
   LibraryScope? _boundScope;
   bool _started = false;
-  bool _initialLibApplied = false;
+  bool _isVisible = true;
+  bool _scopeDirty = false;
 
   @override
   void initState() {
@@ -59,7 +71,7 @@ class _FoldersPageState extends State<FoldersPage> {
     _libId = widget.initialLibraryId;
     _path = widget.initialPath;
     _worksMode = widget.initialWorksMode;
-    _scrollCtrl.addListener(_onScroll);
+    _worksScrollCtrl.addListener(_onWorksScroll);
   }
 
   @override
@@ -71,55 +83,64 @@ class _FoldersPageState extends State<FoldersPage> {
       _boundScope = effective;
       effective?.addListener(_onScope);
     }
+    final vis = TabVisibilityScope.isVisibleOf(context);
+    _isVisible = vis;
+    if (vis && _scopeDirty) {
+      _scopeDirty = false;
+      if (widget.initialLibraryId == 0 && mounted) {
+        _applyActiveLibraries(force: true);
+      }
+    }
     if (!_started) {
       _started = true;
+      // 指定 initialLibraryId 时用页面局部单库覆盖，不修改全局筛选。
       _loadLibraries();
-    }
-    // 指定库的入口（分类卡 / 面包屑）：等同 web 的 selectOnly，让侧栏与页面
-    // 都只保留该库；影视库单库时才会出「国产电影/国产电视剧…」分类而不是别库。
-    if (!_initialLibApplied &&
-        widget.initialLibraryId > 0 &&
-        _boundScope != null &&
-        _boundScope!.libraries.any((l) => l.id == widget.initialLibraryId)) {
-      _initialLibApplied = true;
-      _boundScope!.selectOnly(widget.initialLibraryId);
     }
   }
 
   @override
   void dispose() {
     _boundScope?.removeListener(_onScope);
-    _scrollCtrl.removeListener(_onScroll);
-    _scrollCtrl.dispose();
+    _searchTimer?.cancel();
+    _searchCtrl.dispose();
+    _worksScrollCtrl.removeListener(_onWorksScroll);
+    _worksScrollCtrl.dispose();
+    _folderScrollCtrl.dispose();
+    _worksCtrl.dispose();
     super.dispose();
   }
 
   // 滑到底自动加载下一页（不需要手点「加载更多」）
-  void _onScroll() {
-    if (!_worksMode || !_scrollCtrl.hasClients) return;
-    final pos = _scrollCtrl.position;
+  void _onWorksScroll() {
+    if (!_worksMode || !_worksScrollCtrl.hasClients) return;
+    final pos = _worksScrollCtrl.position;
     if (pos.pixels >= pos.maxScrollExtent - 600) {
-      _worksKey.currentState?.loadMore();
+      _worksCtrl.loadMore();
     }
   }
 
   void _onScope() {
-    if (!mounted) return;
+    if (!mounted || widget.initialLibraryId > 0) return;
+    if (!_isVisible) {
+      _scopeDirty = true;
+      return;
+    }
     _applyActiveLibraries();
   }
 
   List<Library> get _activeLibs {
     final all = _libraries;
-    final scope = _boundScope;
-    // 无 Scope 环境的兜底（独立测试页）：指定了库就只显示该库。
-    if (scope == null) {
-      if (widget.initialLibraryId > 0) {
-        return all.where((l) => l.id == widget.initialLibraryId).toList();
-      }
-      return all;
+    if (widget.initialLibraryId > 0) {
+      return all.where((l) => l.id == widget.initialLibraryId).toList();
     }
-    if (!scope.filtered) return all;
+    final scope = _boundScope;
+    if (scope == null || !scope.filtered) return all;
     return all.where((l) => scope.contains(l.id)).toList();
+  }
+
+  String get _currentLibKind {
+    final active = _activeLibs;
+    return active.where((l) => l.id == _libId).firstOrNull?.kind ?? '';
   }
 
   Future<void> _loadLibraries() async {
@@ -130,7 +151,7 @@ class _FoldersPageState extends State<FoldersPage> {
           ? scope.libraries
           : await widget.api.libraries();
       if (!mounted) return;
-      _libraries = libs;
+      setState(() => _libraries = libs);
       _applyActiveLibraries();
     } catch (e) {
       if (!mounted) return;
@@ -142,7 +163,8 @@ class _FoldersPageState extends State<FoldersPage> {
     }
   }
 
-  void _applyActiveLibraries() {
+  void _applyActiveLibraries({bool force = false}) {
+    if (!mounted) return;
     final active = _activeLibs;
     var nextId = _libId;
     var nextPath = _path;
@@ -150,12 +172,147 @@ class _FoldersPageState extends State<FoldersPage> {
       nextId = active.isNotEmpty ? active.first.id : 0;
       nextPath = '';
     }
+    final libChanged = nextId != _libId;
+    final needFolderLoad = libChanged || (nextId > 0 && _data == null);
     setState(() {
       _libsLoading = false;
       _libId = nextId;
       _path = nextPath;
     });
-    if (nextId > 0) _load(nextPath);
+    if (nextId > 0 && (needFolderLoad || force)) {
+      _load(nextPath);
+    }
+    _syncWorksController();
+  }
+
+  void _syncWorksController() {
+    if (!mounted || _libId == 0) return;
+    final prevQuery = _worksCtrl.query;
+    _worksCtrl.ensureConfigured(
+      libId: _libId,
+      libKind: _currentLibKind,
+      singleLibrary: _activeLibs.length == 1,
+      initialCategory: widget.initialCategory,
+      loadNow: _worksMode,
+    );
+    if (_worksCtrl.query != prevQuery && _searchCtrl.text != _worksCtrl.query) {
+      _searchTimer?.cancel();
+      _searchCtrl.text = _worksCtrl.query;
+    }
+  }
+
+  void _setWorksMode(bool v) {
+    if (_worksMode == v) return;
+    setState(() => _worksMode = v);
+    if (v) {
+      _syncWorksController();
+    } else if (_libId > 0) {
+      _load(_path);
+    }
+  }
+
+  void _onSearchChanged(String v) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      _worksCtrl.setQuery(v.trim());
+    });
+  }
+
+  void _toggleSelecting() {
+    setState(() {
+      _selecting = !_selecting;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectItem(WorkCard item, {bool enterSelecting = false}) {
+    setState(() {
+      if (enterSelecting) _selecting = true;
+      if (!_selectedIds.remove(item.id)) _selectedIds.add(item.id);
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final ok = await confirmAction(
+      context,
+      title: '删除作品',
+      message:
+          '将删除选中的 ${_selectedIds.length} 部作品的媒体文件。\n115 文件进入回收站，本地文件直接删除且不可恢复。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    var failed = 0;
+    final ids = _selectedIds.toList();
+    try {
+      final res = await widget.api.batchWorks(action: 'delete', workIds: ids);
+      final map = asMap(res);
+      failed = asInt(map['failed']);
+      if (failed == 0 && map['results'] is List) {
+        for (final r in asMapList(map['results'])) {
+          if (!asBool(r['ok'])) failed++;
+        }
+      }
+    } catch (_) {
+      failed = ids.length;
+    }
+    if (!mounted) return;
+    setState(() {
+      _deleting = false;
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    showSnack(context, failed == 0 ? '已删除' : '删除完成，$failed 部失败');
+    _worksCtrl.load(reset: true);
+  }
+
+  Future<void> _moveSelected() async {
+    if (_selectedIds.isEmpty) return;
+    if (_targetLib == 0) {
+      showSnack(context, '先选择目标媒体库');
+      return;
+    }
+    final target = _libraries.where((l) => l.id == _targetLib).firstOrNull;
+    final ok = await confirmAction(
+      context,
+      title: '批量移动',
+      message:
+          '把选中的 ${_selectedIds.length} 部作品的全部媒体文件移动到「${target?.name ?? _targetLib}」根目录？',
+      confirmLabel: '移动',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _moving = true);
+    var failed = 0;
+    final ids = _selectedIds.toList();
+    try {
+      final res = await widget.api.batchWorks(
+        action: 'move',
+        workIds: ids,
+        targetLibraryId: _targetLib,
+      );
+      final map = asMap(res);
+      failed = asInt(map['failed']);
+      if (failed == 0 && map['results'] is List) {
+        for (final r in asMapList(map['results'])) {
+          if (!asBool(r['ok'])) failed++;
+        }
+      }
+    } catch (_) {
+      failed = ids.length;
+    }
+    if (!mounted) return;
+    setState(() {
+      _moving = false;
+      if (failed == 0) {
+        _selecting = false;
+        _selectedIds.clear();
+      }
+    });
+    showSnack(context, failed == 0 ? '已移动' : '移动完成，$failed 部失败');
+    _worksCtrl.load(reset: true);
   }
 
   Future<void> _load(String path) async {
@@ -188,180 +345,227 @@ class _FoldersPageState extends State<FoldersPage> {
       _data = null;
     });
     _load('');
+    _syncWorksController();
+  }
+
+  void _openWork(WorkCard w) {
+    // 返回时不刷新列表：随机种子已固定，重拉会换一批影片、也丢滚动位置。
+    // 剧集卡进剧集详情页：剧集作品本身没有媒体源。
+    Navigator.of(context).push(
+      velaPageRoute<void>(
+        builder: (_) => w.isSeries
+            ? SeriesPage(api: widget.api, seriesId: w.id, title: w.title)
+            : WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return _buildScroll(context);
+    return IndexedStack(
+      index: _worksMode ? 0 : 1,
+      children: [
+        _buildWorksScrollView(context),
+        _buildFoldersScrollView(context),
+      ],
+    );
   }
 
-  Widget _buildScroll(BuildContext context) {
+  List<Widget> _headerSlivers() {
+    final active = _activeLibs;
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+        sliver: SliverList(
+          delegate: SliverChildListDelegate([
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '媒体库',
+                        style: TextStyle(
+                          fontSize: 11,
+                          letterSpacing: 1.4,
+                          color: VelaColors.dim,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.folder_open,
+                            color: VelaColors.accent,
+                            size: 24,
+                          ),
+                          SizedBox(width: 8),
+                          const Text(
+                            '内容',
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _worksMode
+                            ? '去掉目录结构，直接平铺影片；支持排序、随机与标签筛选'
+                            : '仓库内部实际目录结构（按扫描到的媒体文件生成）',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: VelaColors.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: VelaColors.line),
+                  ),
+                  padding: const EdgeInsets.all(3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _modeBtn(
+                        '影片',
+                        _worksMode,
+                        () => _setWorksMode(true),
+                      ),
+                      _modeBtn(
+                        '文件夹',
+                        !_worksMode,
+                        () => _setWorksMode(false),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!_worksMode) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _libId > 0 ? () => _load(_path) : null,
+                    icon: const Icon(Icons.refresh, size: 15),
+                    label: const Text('刷新'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_libsLoading)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (active.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(
+                  child: Text(
+                    '没有可浏览的媒体库，先在左侧打开至少一个媒体库',
+                    style: TextStyle(color: VelaColors.muted),
+                  ),
+                ),
+              )
+            else ...[
+              if (active.length > 1)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final l in active)
+                      InkWell(
+                        onTap: () => _goLib(l.id),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: l.id == _libId
+                                ? VelaColors.fg
+                                : VelaColors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: l.id == _libId
+                                  ? VelaColors.fg
+                                  : VelaColors.line,
+                            ),
+                          ),
+                          child: Text(
+                            l.name,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: l.id == _libId
+                                  ? VelaColors.bg
+                                  : VelaColors.muted,
+                              fontWeight: l.id == _libId
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+            ],
+          ]),
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildWorksScrollView(BuildContext context) {
+    final showBody = !_libsLoading && _activeLibs.isNotEmpty;
+    return CustomScrollView(
+      controller: _worksScrollCtrl,
+      slivers: [
+        ..._headerSlivers(),
+        if (showBody)
+          ListenableBuilder(
+            listenable: _worksCtrl,
+            builder: (context, _) => SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              sliver: _buildWorksSliver(),
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 40)),
+      ],
+    );
+  }
+
+  Widget _buildFoldersScrollView(BuildContext context) {
     final active = _activeLibs;
     final lib = active.where((l) => l.id == _libId).firstOrNull;
     final showBody = !_libsLoading && active.isNotEmpty;
     return CustomScrollView(
-      controller: _scrollCtrl,
+      controller: _folderScrollCtrl,
       slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-          sliver: SliverList(
-            delegate: SliverChildListDelegate([
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '媒体库',
-                          style: TextStyle(
-                            fontSize: 11,
-                            letterSpacing: 1.4,
-                            color: VelaColors.dim,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Row(
-                          children: [
-                            Icon(
-                              Icons.folder_open,
-                              color: VelaColors.accent,
-                              size: 24,
-                            ),
-                            SizedBox(width: 8),
-                            const Text(
-                              '内容',
-                              style: TextStyle(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _worksMode
-                              ? '去掉目录结构，直接平铺影片；支持排序、随机与标签筛选'
-                              : '仓库内部实际目录结构（按扫描到的媒体文件生成）',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: VelaColors.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: VelaColors.surface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: VelaColors.line),
-                    ),
-                    padding: const EdgeInsets.all(3),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _modeBtn('影片', _worksMode, () {
-                          setState(() => _worksMode = true);
-                        }),
-                        _modeBtn('文件夹', !_worksMode, () {
-                          setState(() => _worksMode = false);
-                          _load(_path);
-                        }),
-                      ],
-                    ),
-                  ),
-                  if (!_worksMode) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: _libId > 0 ? () => _load(_path) : null,
-                      icon: const Icon(Icons.refresh, size: 15),
-                      label: const Text('刷新'),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (_libsLoading)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (active.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(
-                    child: Text(
-                      '没有可浏览的媒体库，先在左侧打开至少一个媒体库',
-                      style: TextStyle(color: VelaColors.muted),
-                    ),
-                  ),
-                )
-              else ...[
-                if (active.length > 1)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final l in active)
-                        InkWell(
-                          onTap: () => _goLib(l.id),
-                          borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: l.id == _libId
-                                  ? VelaColors.fg
-                                  : VelaColors.surface,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: l.id == _libId
-                                    ? VelaColors.fg
-                                    : VelaColors.line,
-                              ),
-                            ),
-                            child: Text(
-                              l.name,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: l.id == _libId
-                                    ? VelaColors.bg
-                                    : VelaColors.muted,
-                                fontWeight: l.id == _libId
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                const SizedBox(height: 12),
-              ],
-            ]),
-          ),
-        ),
+        ..._headerSlivers(),
         if (showBody)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            sliver: _worksMode
-                ? _ContentWorks(
-                    key: _worksKey,
-                    api: widget.api,
-                    libId: _libId,
-                    libKind: lib?.kind ?? '',
-                    singleLibrary: active.length == 1,
-                    initialCategory: widget.initialCategory,
-                  )
-                : SliverList(
-                    delegate: SliverChildListDelegate([
+            sliver: _folderBodySliver(lib),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 40)),
+      ],
+    );
+  }
+
+  Widget _folderBodySliver(Library? lib) {
+    return SliverList(
+      delegate: SliverChildListDelegate([
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -537,10 +741,391 @@ class _FoldersPageState extends State<FoldersPage> {
                         ],
                       ],
                     ]),
+    );
+  }
+
+  Widget _buildWorksSliver() {
+    final c = _worksCtrl;
+    final targetLibId = _libraries.any((l) => l.id == _targetLib)
+        ? _targetLib
+        : null;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: VelaColors.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: VelaColors.line),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: c.sort,
+                        isDense: true,
+                        dropdownColor: VelaColors.surface,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: VelaColors.muted,
+                        ),
+                        iconSize: 16,
+                        items: [
+                          for (final s in c.sorts)
+                            DropdownMenuItem(value: s.$1, child: Text(s.$2)),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) c.setSort(v);
+                        },
+                      ),
+                    ),
                   ),
+                  if (c.sort != 'random')
+                    OutlinedButton.icon(
+                      onPressed: c.toggleOrder,
+                      icon: Icon(
+                        c.order == 'asc'
+                            ? Icons.arrow_upward
+                            : Icons.arrow_downward,
+                        size: 14,
+                      ),
+                      label: Text(c.order == 'asc' ? '升序' : '降序'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: c.refresh,
+                    icon: const Icon(Icons.refresh, size: 15),
+                    label: const Text('刷新'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  _filterTabs('收藏', c.favorite, const [
+                    ('', '全部'),
+                    ('1', '已收藏'),
+                    ('0', '未收藏'),
+                  ], c.pickFavorite),
+                  _filterTabs('已看', c.watched, const [
+                    ('', '全部'),
+                    ('1', '已看'),
+                    ('0', '未看'),
+                  ], c.pickWatched),
+                  SizedBox(
+                    width: 240,
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _searchCtrl,
+                      builder: (context, value, _) => TextField(
+                        key: const ValueKey('folders-works-search'),
+                        controller: _searchCtrl,
+                        onChanged: _onSearchChanged,
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          prefixIcon: const Icon(Icons.search, size: 17),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          hintText: '搜索标题 / 番号 / 演员',
+                          suffixIcon: value.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.close, size: 15),
+                                  onPressed: () {
+                                    _searchTimer?.cancel();
+                                    _searchCtrl.clear();
+                                    _worksCtrl.setQuery('');
+                                  },
+                                ),
+                          suffixIconConstraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('folders-batch-toggle'),
+                    onPressed: _toggleSelecting,
+                    icon: Icon(
+                      _selecting ? Icons.close : Icons.checklist,
+                      size: 15,
+                    ),
+                    label: Text(_selecting ? '退出批量' : '批量选择'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  Text(
+                    '共 ${c.total} 部',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+              if (_selecting) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '已选 ${_selectedIds.length} 项',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.muted,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _selectedIds.addAll(
+                          _worksCtrl.items.map((e) => e.id),
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('全选当前'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(_selectedIds.clear),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('清空'),
+                    ),
+                    DropdownButton<int>(
+                      value: targetLibId,
+                      hint: const Text('目标库', style: TextStyle(fontSize: 12)),
+                      dropdownColor: VelaColors.surface2,
+                      underline: const SizedBox.shrink(),
+                      isDense: true,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.fg,
+                      ),
+                      items: [
+                        for (final l in _libraries)
+                          DropdownMenuItem(value: l.id, child: Text(l.name)),
+                      ],
+                      onChanged: (v) => setState(() => _targetLib = v ?? 0),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('folders-batch-move'),
+                      onPressed: _moving || _selectedIds.isEmpty
+                          ? null
+                          : _moveSelected,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: Text(_moving ? '移动中…' : '批量移动'),
+                    ),
+                    FilledButton.icon(
+                      key: const ValueKey('folders-batch-delete'),
+                      onPressed: _deleting || _moving || _selectedIds.isEmpty
+                          ? null
+                          : _deleteSelected,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.red.shade700,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 15),
+                      label: Text(_deleting ? '删除中…' : '删除所选'),
+                    ),
+                  ],
+                ),
+              ],
+              if (c.showCategories && c.categories.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _tagChip('全部', c.category.isEmpty, () {
+                      c.pickCategory('');
+                    }),
+                    for (final cat in c.categories)
+                      _tagChip(
+                        cat.workCount > 0
+                            ? '${cat.label} ${cat.workCount}'
+                            : cat.label,
+                        c.category == cat.path,
+                        () => c.pickCategory(cat.path),
+                      ),
+                  ],
+                ),
+              ],
+              if (c.tags.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ContentTagBar(
+                  tags: c.tags,
+                  selectedIds: c.tagIds,
+                  onClear: c.clearTags,
+                  onToggle: c.toggleTag,
+                ),
+              ],
+              const SizedBox(height: 12),
+            ],
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 40)),
+        ),
+        if (c.loading)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(40),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          )
+        else if (c.error != null)
+          SliverToBoxAdapter(
+            child: ErrorRetry(
+              message: c.error!,
+              onRetry: () => c.load(reset: true),
+            ),
+          )
+        else if (c.items.isEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(40),
+              child: Center(
+                child: Text(
+                  '这里还没有内容',
+                  style: TextStyle(color: VelaColors.muted),
+                ),
+              ),
+            ),
+          )
+        else ...[
+          PosterGridSliver(
+            api: widget.api,
+            items: c.items,
+            selecting: _selecting,
+            selectedIds: _selectedIds,
+            onLongPress: (item) =>
+                _toggleSelectItem(item, enterSelecting: true),
+            onTap: (w) {
+              if (_selecting) {
+                _toggleSelectItem(w);
+              } else {
+                _openWork(w);
+              }
+            },
+          ),
+          if (c.hasMore)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 12),
+                child: Center(
+                  child: OutlinedButton(
+                    onPressed: c.loadingMore ? null : () => c.load(),
+                    child: Text(c.loadingMore ? '加载中…' : '加载更多'),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ],
+    );
+  }
+
+  Widget _filterTabs(
+    String label,
+    String value,
+    List<(String, String)> options,
+    ValueChanged<String> onPick,
+  ) {
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: VelaColors.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+          ),
+          for (final o in options) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: () => onPick(o.$1),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: value == o.$1 ? VelaColors.fg : null,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  o.$2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: value == o.$1 ? VelaColors.bg : VelaColors.muted,
+                    fontWeight: value == o.$1
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tagChip(
+    String label,
+    bool active,
+    VoidCallback onTap, {
+    bool accent = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.fg : null,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active
+                ? VelaColors.fg
+                : accent
+                ? VelaColors.accent.withValues(alpha: 0.45)
+                : VelaColors.line,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: active
+                ? VelaColors.bg
+                : accent
+                ? VelaColors.accent
+                : VelaColors.muted,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
     );
   }
 
@@ -730,7 +1315,7 @@ class _FolderFileCard extends StatelessWidget {
     return InkWell(
       onTap: () {
         Navigator.of(context).push(
-          MaterialPageRoute<void>(
+          velaPageRoute<void>(
             builder: (_) => WorkDetailPage(
               api: api,
               workId: file.workId,
@@ -1173,31 +1758,13 @@ class _FolderCoverDialogState extends State<_FolderCoverDialog> {
   }
 }
 
-/// 内容 · 影片模式：平铺所选媒体库的影片，支持排序（含带种子的随机：刷新换
-/// 一批）与标签筛选（无码破解固定在最左第一个）。
-
-/// 标签多选区：默认最多两行，超出时显示展开/收起箭头。
-class _ContentWorks extends StatefulWidget {
-  const _ContentWorks({
-    super.key,
-    required this.api,
-    required this.libId,
-    required this.libKind,
-    this.singleLibrary = false,
-    this.initialCategory = '',
-  });
+/// 内容 · 影片模式状态控制器：挂在 _FoldersPageState 上，跨「影片/文件夹」
+/// 模式切换常驻，保留排序、随机种子、筛选、查询与已加载分页。
+class _ContentWorksController extends ChangeNotifier {
+  _ContentWorksController(this.api);
 
   final ApiClient api;
-  final int libId;
-  final String libKind;
-  final bool singleLibrary;
-  final String initialCategory;
 
-  @override
-  State<_ContentWorks> createState() => _ContentWorksState();
-}
-
-class _ContentWorksState extends State<_ContentWorks> {
   static const _allSorts = <(String, String)>[
     ('recent', '最近更新'),
     ('added', '入库时间'),
@@ -1211,451 +1778,262 @@ class _ContentWorksState extends State<_ContentWorks> {
     ('random', '随机'),
   ];
 
-  String _sort = 'random';
-  String _order = 'desc';
-  int _seed = Random().nextInt(99999) + 1;
-  final Set<int> _tagIds = <int>{};
-  String _category = '';
-  // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（同 /api/works 的 favorite/watched）
-  String _favorite = '';
-  String _watched = '';
-  List<LibraryCategory> _categories = const [];
-  final List<WorkCard> _items = [];
-  List<Tag> _tags = const [];
-  int _total = 0;
-  int _page = 1;
-  bool _loading = true;
-  bool _loadingMore = false;
-  bool _hasMore = false;
-  String? _error;
+  int libId = 0;
+  String libKind = '';
+  bool singleLibrary = false;
+  String initialCategory = '';
 
-  List<(String, String)> get _sorts => _allSorts
-      .where((s) => !(s.$1 == 'climax' && widget.libKind == 'mixed'))
+  String sort = 'random';
+  String order = 'desc';
+  int seed = Random().nextInt(99999) + 1;
+  final Set<int> tagIds = <int>{};
+  String category = '';
+  // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（同 /api/works 的 favorite/watched）
+  String favorite = '';
+  String watched = '';
+  List<LibraryCategory> categories = const [];
+  final List<WorkCard> items = <WorkCard>[];
+  List<Tag> tags = const [];
+  int total = 0;
+  int page = 1;
+  bool loading = true;
+  bool loadingMore = false;
+  bool hasMore = false;
+  String? error;
+  String query = '';
+
+  bool started = false;
+  bool _needsReload = false;
+  bool _disposed = false;
+
+  List<(String, String)> get sorts => _allSorts
+      .where((s) => !(s.$1 == 'climax' && libKind == 'mixed'))
       .toList();
 
-  bool get _showCategories =>
-      widget.libKind == 'mixed' &&
-      (widget.singleLibrary || widget.initialCategory.isNotEmpty);
+  bool get showCategories =>
+      libKind == 'mixed' && (singleLibrary || initialCategory.isNotEmpty);
 
   @override
-  void initState() {
-    super.initState();
-    _category = widget.initialCategory;
-    _loadTags();
-    _loadCategories();
-    _load(reset: true);
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
-  Future<void> _loadCategories() async {
-    if (!_showCategories) {
-      if (_categories.isNotEmpty && mounted)
-        setState(() => _categories = const []);
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void ensureConfigured({
+    required int libId,
+    required String libKind,
+    required bool singleLibrary,
+    required String initialCategory,
+    required bool loadNow,
+  }) {
+    if (_disposed || libId == 0) return;
+    if (!started) {
+      this.libId = libId;
+      this.libKind = libKind;
+      this.singleLibrary = singleLibrary;
+      this.initialCategory = initialCategory;
+      category = initialCategory;
+      started = true;
+      if (loadNow) {
+        loadTags();
+        loadCategories();
+        load(reset: true);
+      } else {
+        _needsReload = true;
+      }
+      return;
+    }
+    final changed = this.libId != libId ||
+        this.libKind != libKind ||
+        this.singleLibrary != singleLibrary;
+    if (changed) {
+      this.libId = libId;
+      this.libKind = libKind;
+      this.singleLibrary = singleLibrary;
+      this.initialCategory = initialCategory;
+      tagIds.clear();
+      category = '';
+      favorite = '';
+      watched = '';
+      query = '';
+      categories = const [];
+      items.clear();
+      total = 0;
+      loading = true;
+      hasMore = false;
+      error = null;
+      _notify();
+      if (loadNow) {
+        _needsReload = false;
+        loadTags();
+        loadCategories();
+        load(reset: true);
+      } else {
+        _needsReload = true;
+      }
+      return;
+    }
+    if (this.initialCategory != initialCategory) {
+      this.initialCategory = initialCategory;
+      _needsReload = true;
+    }
+    if (loadNow && _needsReload) {
+      _needsReload = false;
+      loadTags();
+      loadCategories();
+      load(reset: true);
+    }
+  }
+
+  Future<void> loadCategories() async {
+    if (!showCategories || libId == 0) {
+      if (categories.isNotEmpty) {
+        categories = const [];
+        _notify();
+      }
       return;
     }
     try {
-      final list = await widget.api.categories(widget.libId);
-      if (!mounted) return;
-      setState(() => _categories = list);
+      final list = await api.categories(libId);
+      if (_disposed) return;
+      categories = list;
+      _notify();
     } catch (_) {
       // 分类取不到不影响影片列表
     }
   }
 
-  @override
-  void didUpdateWidget(covariant _ContentWorks oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.libId != widget.libId ||
-        oldWidget.libKind != widget.libKind ||
-        oldWidget.singleLibrary != widget.singleLibrary) {
-      _tagIds.clear();
-      _category = '';
-      _favorite = '';
-      _watched = '';
-      _categories = const [];
-      _items.clear();
-      _total = 0;
-      _loadTags();
-      _loadCategories();
-      _load(reset: true);
-    }
-  }
-
-  /// 父页面滚动到底部时调用：自动加载下一页。
-  void loadMore() {
-    if (_loading || _loadingMore || !_hasMore) return;
-    _load();
-  }
-
-  Future<void> _loadTags() async {
+  Future<void> loadTags() async {
+    if (libId == 0) return;
     try {
       // 标签数字跟随当前筛选（分类/收藏/已看），与 Web 端一致
-      final list = await widget.api.tags(
-        libraryIds: {widget.libId},
-        category: _category,
-        favorite: _favorite,
-        watched: _watched,
+      final list = await api.tags(
+        libraryIds: {libId},
+        category: category,
+        favorite: favorite,
+        watched: watched,
       );
-      if (!mounted) return;
-      setState(() => _tags = list);
+      if (_disposed) return;
+      tags = list;
+      _notify();
     } catch (_) {
       // 标签列表取不到不影响影片列表
     }
   }
 
-  Future<void> _load({bool reset = false}) async {
-    if (widget.libId == 0) return;
+  Future<void> load({bool reset = false}) async {
+    if (libId == 0 || _disposed) return;
     if (reset) {
-      setState(() {
-        _loading = true;
-        _error = null;
-        _page = 1;
-      });
+      loading = true;
+      error = null;
+      page = 1;
+      _notify();
     } else {
-      if (_loadingMore || !_hasMore) return;
-      setState(() => _loadingMore = true);
+      if (loading || loadingMore || !hasMore) return;
+      loadingMore = true;
+      _notify();
     }
+    _needsReload = false;
     try {
-      final page = reset ? 1 : _page + 1;
-      final data = await widget.api.works(
-        libraryIds: {widget.libId},
-        sort: _sort,
-        seed: _sort == 'random' ? _seed : null,
-        tagIds: _tagIds,
-        category: _category.isEmpty ? null : _category,
-        favorite: _favorite,
-        watched: _watched,
+      final page = reset ? 1 : this.page + 1;
+      final data = await api.works(
+        libraryIds: {libId},
+        sort: sort,
+        seed: sort == 'random' ? seed : null,
+        tagIds: tagIds,
+        q: query,
+        category: category.isEmpty ? null : category,
+        favorite: favorite,
+        watched: watched,
         page: page,
         limit: 120,
-        order: _sort == 'random' ? '' : _order,
+        order: sort == 'random' ? '' : order,
       );
-      if (!mounted) return;
-      setState(() {
-        if (reset) {
-          _items
-            ..clear()
-            ..addAll(data.items);
-        } else {
-          _items.addAll(data.items);
-        }
-        _page = page;
-        _total = data.total;
-        _hasMore = _items.length < data.total;
-        _loading = false;
-        _loadingMore = false;
-      });
+      if (_disposed) return;
+      if (reset) {
+        items
+          ..clear()
+          ..addAll(data.items);
+      } else {
+        items.addAll(data.items);
+      }
+      this.page = page;
+      total = data.total;
+      hasMore = items.length < data.total;
+      loading = false;
+      loadingMore = false;
+      _notify();
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '$e';
-        _loading = false;
-        _loadingMore = false;
-      });
+      if (_disposed) return;
+      error = '$e';
+      loading = false;
+      loadingMore = false;
+      _notify();
     }
   }
 
-  void _refresh() {
-    if (_sort == 'random') {
-      _seed = Random().nextInt(99999) + 1;
+  /// 父页面滚动到底部时调用：自动加载下一页。
+  void loadMore() {
+    if (loading || loadingMore || !hasMore) return;
+    load();
+  }
+
+  void setSort(String v) {
+    sort = v;
+    load(reset: true);
+  }
+
+  void toggleOrder() {
+    order = order == 'asc' ? 'desc' : 'asc';
+    load(reset: true);
+  }
+
+  void refresh() {
+    if (sort == 'random') {
+      seed = Random().nextInt(99999) + 1;
     }
-    _load(reset: true);
+    load(reset: true);
   }
 
-  void _pickFavorite(String v) {
-    if (_favorite == v) return;
-    setState(() => _favorite = v);
-    _load(reset: true);
-    _loadTags();
+  void pickCategory(String c) {
+    if (category == c) return;
+    category = c;
+    load(reset: true);
+    loadTags();
   }
 
-  void _pickWatched(String v) {
-    if (_watched == v) return;
-    setState(() => _watched = v);
-    _load(reset: true);
-    _loadTags();
+  void toggleTag(int id) {
+    if (!tagIds.remove(id)) tagIds.add(id);
+    load(reset: true);
   }
 
-  Widget _filterTabs(
-    String label,
-    String value,
-    List<(String, String)> options,
-    ValueChanged<String> onPick,
-  ) {
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: VelaColors.surface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: VelaColors.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 11, color: VelaColors.dim),
-          ),
-          for (final o in options) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              onTap: () => onPick(o.$1),
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: value == o.$1 ? VelaColors.fg : null,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  o.$2,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: value == o.$1 ? VelaColors.bg : VelaColors.muted,
-                    fontWeight: value == o.$1
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+  void clearTags() {
+    if (tagIds.isEmpty) return;
+    tagIds.clear();
+    load(reset: true);
   }
 
-  void _openWork(WorkCard w) {
-    // 返回时不刷新列表：随机种子已固定，重拉会换一批影片、也丢滚动位置。
-    // 剧集卡进剧集详情页：剧集作品本身没有媒体源。
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => w.isSeries
-            ? SeriesPage(api: widget.api, seriesId: w.id, title: w.title)
-            : WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
-      ),
-    );
+  void pickFavorite(String v) {
+    if (favorite == v) return;
+    favorite = v;
+    load(reset: true);
+    loadTags();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Container(
-                    height: 34,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: VelaColors.surface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: VelaColors.line),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _sort,
-                        isDense: true,
-                        dropdownColor: VelaColors.surface,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: VelaColors.muted,
-                        ),
-                        iconSize: 16,
-                        items: [
-                          for (final s in _sorts)
-                            DropdownMenuItem(value: s.$1, child: Text(s.$2)),
-                        ],
-                        onChanged: (v) {
-                          if (v == null) return;
-                          setState(() => _sort = v);
-                          _load(reset: true);
-                        },
-                      ),
-                    ),
-                  ),
-                  if (_sort != 'random')
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        setState(
-                          () => _order = _order == 'asc' ? 'desc' : 'asc',
-                        );
-                        _load(reset: true);
-                      },
-                      icon: Icon(
-                        _order == 'asc'
-                            ? Icons.arrow_upward
-                            : Icons.arrow_downward,
-                        size: 14,
-                      ),
-                      label: Text(_order == 'asc' ? '升序' : '降序'),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh, size: 15),
-                    label: const Text('刷新'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                  _filterTabs('收藏', _favorite, const [
-                    ('', '全部'),
-                    ('1', '已收藏'),
-                    ('0', '未收藏'),
-                  ], _pickFavorite),
-                  _filterTabs('已看', _watched, const [
-                    ('', '全部'),
-                    ('1', '已看'),
-                    ('0', '未看'),
-                  ], _pickWatched),
-                  Text(
-                    '共 $_total 部',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: VelaColors.muted,
-                    ),
-                  ),
-                ],
-              ),
-              if (_showCategories && _categories.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _tagChip('全部', _category.isEmpty, () {
-                      if (_category.isEmpty) return;
-                      setState(() => _category = '');
-                      _load(reset: true);
-                      _loadTags();
-                    }),
-                    for (final c in _categories)
-                      _tagChip(
-                        c.workCount > 0 ? '${c.label} ${c.workCount}' : c.label,
-                        _category == c.path,
-                        () {
-                          if (_category == c.path) return;
-                          setState(() => _category = c.path);
-                          _load(reset: true);
-                          _loadTags();
-                        },
-                      ),
-                  ],
-                ),
-              ],
-              if (_tags.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ContentTagBar(
-                  tags: _tags,
-                  selectedIds: _tagIds,
-                  onClear: () {
-                    if (_tagIds.isEmpty) return;
-                    setState(() => _tagIds.clear());
-                    _load(reset: true);
-                  },
-                  onToggle: (id) {
-                    setState(() {
-                      if (!_tagIds.remove(id)) _tagIds.add(id);
-                    });
-                    _load(reset: true);
-                  },
-                ),
-              ],
-              const SizedBox(height: 12),
-            ],
-          ),
-        ),
-        if (_loading)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          )
-        else if (_error != null)
-          SliverToBoxAdapter(
-            child: ErrorRetry(
-              message: _error!,
-              onRetry: () => _load(reset: true),
-            ),
-          )
-        else if (_items.isEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(
-                child: Text(
-                  '这里还没有内容',
-                  style: TextStyle(color: VelaColors.muted),
-                ),
-              ),
-            ),
-          )
-        else ...[
-          PosterGridSliver(api: widget.api, items: _items, onTap: _openWork),
-          if (_hasMore)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4, bottom: 12),
-                child: Center(
-                  child: OutlinedButton(
-                    onPressed: _loadingMore ? null : () => _load(),
-                    child: Text(_loadingMore ? '加载中…' : '加载更多'),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ],
-    );
+  void pickWatched(String v) {
+    if (watched == v) return;
+    watched = v;
+    load(reset: true);
+    loadTags();
   }
 
-  Widget _tagChip(
-    String label,
-    bool active,
-    VoidCallback onTap, {
-    bool accent = false,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: active ? VelaColors.fg : null,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active
-                ? VelaColors.fg
-                : accent
-                ? VelaColors.accent.withValues(alpha: 0.45)
-                : VelaColors.line,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: active
-                ? VelaColors.bg
-                : accent
-                ? VelaColors.accent
-                : VelaColors.muted,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-      ),
-    );
+  void setQuery(String q) {
+    if (query == q) return;
+    query = q;
+    load(reset: true);
   }
 }

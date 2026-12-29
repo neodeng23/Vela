@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'api.dart';
 import 'app_paths.dart';
@@ -31,10 +32,13 @@ const standalone115LoginApp = 'tv';
 /// (Flutter's Windows Release output folder). All data lives in
 /// `<exe dir>\vela-data` (never under %APPDATA%/C:); the server log is
 /// `<exe dir>\vela-data\vela-server.log`.
+/// Shutdown prefers `/api/shutdown` graceful drain and only falls back to
+/// `kill` on timeout.
 class StandaloneServer {
   static Process? _process;
   static bool _spawnedByUs = false;
   static IOSink? _logSink;
+  static String? _shutdownToken;
 
   static bool get running => _spawnedByUs;
 
@@ -84,6 +88,14 @@ class StandaloneServer {
     );
     env[pathKey] = '$exeDir;$exeDir${sep}bin;${env[pathKey] ?? ''}';
 
+    final r = Random.secure();
+    final token = List.generate(
+      32,
+      (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    _shutdownToken = token;
+    env['VELA_SHUTDOWN_TOKEN'] = token;
+
     onStatus?.call('正在启动本地服务…');
     Process proc;
     try {
@@ -92,6 +104,8 @@ class StandaloneServer {
         [
           '--port',
           '7788',
+          '--host',
+          '127.0.0.1',
           '--data',
           dataDir,
           '--115-login-app',
@@ -103,6 +117,7 @@ class StandaloneServer {
     } catch (e) {
       await logSink.close();
       _logSink = null;
+      _shutdownToken = null;
       throw StandaloneError('启动 vela-server.exe 失败：$e');
     }
     _process = proc;
@@ -124,6 +139,7 @@ class StandaloneServer {
       if (identical(_process, proc)) {
         _process = null;
         _spawnedByUs = false;
+        _shutdownToken = null;
       }
       if (identical(_logSink, logSink)) {
         _logSink = null;
@@ -168,23 +184,57 @@ class StandaloneServer {
     throw StandaloneError('本地服务启动超时。日志：${logPath ?? 'vela-server.log'}');
   }
 
-  /// Stops the server only if this app spawned it.
+  /// Stops the server only if this app spawned it: tries `/api/shutdown`
+  /// graceful shutdown first and falls back to `kill` on timeout.
   static Future<void> stop() async {
     final proc = _process;
+    final token = _shutdownToken;
     _process = null;
     _spawnedByUs = false;
+    _shutdownToken = null;
     if (proc != null) {
-      try {
-        proc.kill();
-      } catch (_) {}
-      try {
-        await proc.exitCode.timeout(const Duration(seconds: 5));
-      } catch (_) {
-        // The helper will clean up an unresponsive server by image path.
+      var exited = false;
+      final exitFuture = proc.exitCode.then((_) {
+        exited = true;
+      });
+      if (!exited) {
+        await _requestGracefulShutdown(token);
+      }
+      if (!exited) {
+        try {
+          await exitFuture.timeout(const Duration(seconds: 6));
+        } on TimeoutException {
+          // Only kill when the server did not exit gracefully in time.
+          try {
+            proc.kill();
+          } catch (_) {}
+          try {
+            await proc.exitCode.timeout(const Duration(seconds: 5));
+          } catch (_) {}
+        } catch (_) {}
       }
     }
     try {
       await _logSink?.flush();
     } catch (_) {}
+  }
+
+  static Future<void> _requestGracefulShutdown(String? token) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 1200);
+    try {
+      final req = await client
+          .postUrl(Uri.parse('${AppConfig.standaloneBase}/api/shutdown'))
+          .timeout(const Duration(milliseconds: 1500));
+      if (token != null) {
+        req.headers.set('X-Vela-Shutdown-Token', token);
+      }
+      final resp = await req.close().timeout(const Duration(milliseconds: 1500));
+      await resp.drain<void>().timeout(const Duration(milliseconds: 1500));
+    } catch (_) {
+      // Best-effort: stop() handles a server that does not exit afterwards.
+    } finally {
+      client.close(force: true);
+    }
   }
 }

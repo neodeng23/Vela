@@ -84,7 +84,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      velaPageRoute<void>(
                         builder: (_) => const SettingsPlaybackPage(),
                       ),
                     ),
@@ -128,7 +128,7 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: SelectableText(
+          child: Text(
             value,
             style: const TextStyle(fontSize: 13, color: VelaColors.fg),
           ),

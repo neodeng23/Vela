@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'app_paths.dart';
+import 'json_file_store.dart';
 
 enum AppMode { connect, standalone }
 
@@ -35,13 +36,10 @@ class AppConfig {
 /// Persists the mode + backend URL in `<exe dir>\vela-data\desktop.json` (never in
 /// AppData / C:).
 class ConfigStore {
-  static File _file() => File(desktopConfigPath());
-
   static Future<AppConfig?> load() async {
     try {
-      final file = _file();
-      if (!await file.exists()) return null;
-      final doc = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final doc = await JsonFileStore(desktopConfigPath()).read();
+      if (doc.isEmpty) return null;
       final rawMode = doc['mode'];
       if (rawMode == AppMode.standalone.name) {
         return const AppConfig(
@@ -59,18 +57,16 @@ class ConfigStore {
   }
 
   static Future<void> save(AppConfig config) async {
-    final file = _file();
-    await file.parent.create(recursive: true);
-    await file.writeAsString(
-      jsonEncode({'mode': config.mode.name, 'base_url': config.baseUrl}),
-      flush: true,
-    );
+    try {
+      await JsonFileStore(
+        desktopConfigPath(),
+      ).replace({'mode': config.mode.name, 'base_url': config.baseUrl});
+    } catch (_) {}
   }
 
   static Future<void> clear() async {
     try {
-      final file = _file();
-      if (await file.exists()) await file.delete();
+      await JsonFileStore(desktopConfigPath()).clear();
     } catch (_) {}
     // Resetting the connection also forgets the pinned certificates so a
     // reinstalled server (new self-signed CA) can be pinned again.

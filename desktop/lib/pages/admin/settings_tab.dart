@@ -84,6 +84,7 @@ class _SettingsTabState extends State<_SettingsTab> {
                 item: it,
                 api: widget.api,
                 onMsg: (m) {
+                  if (!mounted) return;
                   setState(() => _msg = m);
                   _load();
                 },
@@ -435,9 +436,11 @@ class _SettingRowState extends State<_SettingRow> {
   }
 
   Future<void> _save(String v) async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await widget.api.putSetting(asStr(widget.item['key']), v);
+      if (!mounted) return;
       widget.onMsg(
         v.isEmpty
             ? '已清空「${asStr(widget.item['label'])}」'
@@ -445,7 +448,7 @@ class _SettingRowState extends State<_SettingRow> {
       );
       if (_secret) _ctrl.clear();
     } catch (e) {
-      widget.onMsg('保存失败：${friendlyError(e)}');
+      if (mounted) widget.onMsg('保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

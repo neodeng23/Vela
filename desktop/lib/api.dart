@@ -60,6 +60,9 @@ class ApiClient {
   final String baseUrl;
   final HttpClient _http = HttpClient();
 
+  /// 供图片 provider 复用同一 HttpClient（TOFU pin 回调与连接池）。
+  HttpClient get imageHttpClient => _http;
+
   Uri resolveUri(String path, [Map<String, String>? query]) {
     final uri = Uri.parse(
       path.startsWith('http://') || path.startsWith('https://')

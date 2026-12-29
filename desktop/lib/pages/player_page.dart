@@ -8,10 +8,12 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../api.dart';
+import '../app_shutdown.dart';
 import '../models.dart';
 import '../player_prefs.dart';
 import '../resume.dart';
 import '../route_observer.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../track_selection.dart';
 import '../widgets.dart';
@@ -96,6 +98,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   @override
   void initState() {
     super.initState();
+    AppShutdown.registerProgressFlusher(_progressFlusher);
     _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _pollSpeed();
     });
@@ -243,16 +246,29 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   PageRoute<dynamic>? _hostRoute;
+  RouteObserver<PageRoute<dynamic>>? _hostObserver;
+  bool _tabVisible = true;
+  late final Future<void> Function() _progressFlusher = _saveProgress;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final route = ModalRoute.of(context);
-    if (route is PageRoute<dynamic> && !identical(route, _hostRoute)) {
-      if (_hostRoute != null) velaRouteObserver.unsubscribe(this);
+    final modal = ModalRoute.of(context);
+    final route = modal is PageRoute<dynamic> ? modal : null;
+    final obs = pageRouteObserverOf(context);
+    if (!identical(route, _hostRoute) || !identical(obs, _hostObserver)) {
+      final oldRoute = _hostRoute;
+      final oldObs = _hostObserver;
+      if (oldObs != null && oldRoute != null) oldObs.unsubscribe(this);
       _hostRoute = route;
-      velaRouteObserver.subscribe(this, route);
+      _hostObserver = obs;
+      if (obs != null && route != null) obs.subscribe(this, route);
     }
+    final tabVisible = TabVisibilityScope.isVisibleOf(context);
+    if (_tabVisible && !tabVisible) {
+      unawaited(_player.pause());
+    }
+    _tabVisible = tabVisible;
   }
 
   // 从详情页跳到演员/标签等新页面时，当前页被盖住：立即暂停，别在底下继续出声。
@@ -264,9 +280,14 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
 
   @override
   void dispose() {
+    AppShutdown.unregisterProgressFlusher(_progressFlusher);
     _disposed = true;
     widget.trackSelection.removeListener(_onTrackSelectionChanged);
-    if (_hostRoute != null) velaRouteObserver.unsubscribe(this);
+    final obs = _hostObserver;
+    final route = _hostRoute;
+    if (obs != null && route != null) obs.unsubscribe(this);
+    _hostObserver = null;
+    _hostRoute = null;
     _speedTimer?.cancel();
     _retryTimer?.cancel();
     _progressTimer?.cancel();
@@ -1185,7 +1206,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: Focus(
           autofocus: true,
           onKeyEvent: _onKeyEvent,
-          child: _videoStack(),
+          child: velaSelectionArea(_videoStack()),
         ),
       ),
     );
@@ -1204,43 +1225,45 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: Focus(
           autofocus: true,
           onKeyEvent: _onKeyEvent,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _videoStack(),
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Material(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
+          child: velaSelectionArea(
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                _videoStack(),
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: Material(
+                    color: Colors.black.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(999),
-                    onTap: _toggleWindowFullscreen,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.close, size: 16, color: Colors.white70),
-                          SizedBox(width: 4),
-                          Text(
-                            '退出窗口全屏 (Esc)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.white70,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: _toggleWindowFullscreen,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.close, size: 16, color: Colors.white70),
+                            SizedBox(width: 4),
+                            Text(
+                              '退出窗口全屏 (Esc)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white70,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1260,7 +1283,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
           controller: _fsController,
           overlayLocation: OverlayChildLocation.rootOverlay,
           overlayChildBuilder: _buildFullscreen,
-          child: _buildPanel(context),
+          child: velaSelectionArea(_buildPanel(context)),
         ),
       ),
     );

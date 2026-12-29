@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../models.dart';
 import '../resume.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
@@ -59,7 +60,7 @@ class _SeriesPageState extends State<SeriesPage> {
 
   Future<void> _openEpisode(SeriesDetail d, SeriesEpisode ep) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      velaPageRoute<void>(
         builder: (_) =>
             WorkDetailPage(api: widget.api, workId: ep.id, title: ep.title),
       ),
@@ -98,7 +99,14 @@ class _SeriesPageState extends State<SeriesPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton(
-              onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
+              onPressed: () {
+                final nav = ShellNavigationScope.maybeOf(context);
+                if (nav != null) {
+                  nav.goHome();
+                } else {
+                  Navigator.of(context).popUntil((r) => r.isFirst);
+                }
+              },
               child: const Text('首页'),
             ),
             if (d.libraryName.isNotEmpty) ...[
@@ -112,7 +120,7 @@ class _SeriesPageState extends State<SeriesPage> {
               const Icon(Icons.chevron_right, size: 14, color: VelaColors.dim),
               InkWell(
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  velaPageRoute<void>(
                     builder: (_) => FoldersPage(
                       api: widget.api,
                       initialLibraryId: d.libraryId,

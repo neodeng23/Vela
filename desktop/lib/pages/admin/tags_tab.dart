@@ -100,7 +100,7 @@ class _TagsTabState extends State<_TagsTab> {
                       width: width,
                       child: InkWell(
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          velaPageRoute<void>(
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'tag',

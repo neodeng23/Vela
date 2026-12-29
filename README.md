@@ -32,6 +32,7 @@ Vela 是一套**个人自托管的影音资料库管理与播放系统**：Go �
 Vela/
 ├── core/      Go 核心：扫描、识别、刮削、媒体计划/转码、115 存储、数据库模型
 ├── server/    Go HTTP 服务：REST API + 内嵌 Web 前端静态资源 + /vr 页面
+├── updater/   Go 更新器（vela-updater.exe）：更新包校验、程序替换、回滚与恢复
 ├── web/       React + Vite 浏览端与管理控制台
 ├── desktop/   Flutter Windows 桌面客户端（media_kit / libmpv）
 ├── deploy/    部署辅助文件
@@ -91,11 +92,16 @@ cd desktop && flutter test
 ```
 vela.exe                 客户端主程序
 data\                    Flutter 资源（app.so / 图标等）
-*.dll                    运行库
+*.dll                    运行库（含完整版 libmpv-2.dll）
 vela-server.exe          内置后端（独立模式需要；与 vela.exe 同目录）
+vela-updater.exe         更新器（v0.0.2 起；退出后替换程序文件并重启，独立/连接模式都需要）
+package-manifest.json    包清单（v0.0.2 起；记录随包文件的大小与 SHA-256，供自动更新校验与托管）
 ffmpeg.exe               （可选，独立模式转码/探测时使用，与 vela.exe 同目录）
-vela-data\               首次运行后生成：客户端配置与本地数据（见下）
+ffprobe.exe              （可选，独立模式媒体探测时使用；发布 zip 不含，需自备）
+vela-data\               首次运行后生成：客户端配置与本地数据（见下；发布 zip 不含）
 ```
+
+发布 zip 不包含 `vela-data\`、`ffmpeg.exe`、`ffprobe.exe`、`bin\` 以及用户自建文件；这些由用户自备或在自动更新时原地保留。
 
 ### 首次启动：两种模式
 
@@ -117,32 +123,76 @@ vela-data\               首次运行后生成：客户端配置与本地数据�
 
 ### 升级方法
 
-客户端为免安装绿色版，升级时**只替换程序文件、保留 `vela-data\` 文件夹**即可：
+从 v0.0.2 起，Windows 客户端可以在「设置 → 更新」里在线更新。**v0.0.1 没有更新器，必须先手动升级一次到 v0.0.2**，之后才能使用自动更新。
 
-1. 完全退出客户端（独立模式下客户端会同时结束后台 `vela-server.exe`）。
-2. 备份（可选）：把 `vela-data\` 整个复制一份。
-3. 将新版本的程序文件（`vela.exe`、`data\`、`*.dll` 等）覆盖到原目录。
-   - **独立模式**：同时替换新版的 `vela-server.exe`（需要转码能力时一并更新 `ffmpeg.exe`）。
-   - **连接后端模式**：只替换客户端文件；服务端另行替换 `vela-server` 并重启即可。
-4. 启动客户端，在「设置」页可确认当前版本与连接方式。
+#### v0.0.1 → v0.0.2：手动升级一次（新目录 + 迁移数据）
+
+v0.0.1 目录里没有包清单 `package-manifest.json` 和 `vela-updater.exe`，**不要原地覆盖**，请按下面步骤操作：
+
+1. 完全退出客户端。若独立模式提示 7788 端口被占用，先在任务管理器结束残留的 `vela-server.exe`，或重启电脑后再操作。
+2. 下载 `Vela-0.0.2-windows-x64.zip`，解压到一个**全新的目录**（例如 `D:\Vela\Vela-0.0.2-windows-x64\`）；不要解压到 v0.0.1 目录上。
+3. 把旧目录里的 `vela-data\` 整个移动到新目录（独立模式的 `vela.db`、`images/`、`cache/`、`logs/` 等，以及连接模式的 `desktop.json`、`tls_pins.json` 等客户端配置都在其中）。
+4. 旧目录里自备的 `ffmpeg.exe`、`ffprobe.exe`、`bin\` 以及其他用户文件/文件夹，也一并复制到新目录。发布 zip 不含 `vela-data\`、`ffmpeg.exe`、`ffprobe.exe`、`bin\` 与用户文件，不会替你带过去；从 v0.0.2 起自动更新才会原地保护这些文件。
+5. 运行新目录的 `vela.exe`，在「设置 → 更新」确认当前版本为 `v0.0.2 (build 2)`，并确认媒体库、播放与设置正常。
+6. 旧目录只作为程序回退保留；新版运行后不要再启动旧版（旧目录里仍是升级前的 `vela-data` 旧副本）。确认新版正常后即可删除旧目录。
 
 注意：
 
-- 不要删除或覆盖 `vela-data\`——独立模式下你的媒体库数据库、图片、缓存、日志以及客户端配置都在其中；连接模式下它保存了连接地址与界面偏好。
-- 若后端更换了服务器或重装了数据（自签证书变化），到「设置」里重新设置连接以重新信任新证书。
-- 如果提示端口被占用，确认没有残留的 `vela-server.exe` 进程；独立模式固定使用本机 `127.0.0.1:7788`。
+- **不要原地覆盖 v0.0.1 目录**：`dartjni.dll` 等旧文件不会被清理，也不会生成 v0.0.2 的包清单，后续自动更新无法正确托管旧文件。解压到新目录后 v0.0.2 自带 `package-manifest.json`，以后首次自动更新才有旧清单可用。
+- 浏览器下载/解压的 zip 可能带 Mark-of-the-Web（MOTW），首次启动新 `vela.exe` 可能弹 SmartScreen，点「更多信息」→「仍要运行」即可，属预期现象。
+- 下载后可核对 SHA-256：`Get-FileHash .\Vela-0.0.2-windows-x64.zip -Algorithm SHA256`，与 Release 附件 `SHA256SUMS.txt` 或 `latest.json` 的 `sha256` 比对。
+
+#### v0.0.2 起：设置页在线更新
+
+入口：`设置 → 更新`（显示当前版本与「检查更新」按钮；v0.0.2 只在手动点击时访问 GitHub，不会自动检查，也不调用 GitHub API）。
+
+1. 点「检查更新」→ 发现新版本后查看更新说明与打包时间 →「下载更新」。下载可取消，中断后再次下载会尝试续传；完成后校验 zip 大小与 SHA-256。下载完成后若更新包被删除或校验失效，可点「重新下载」再次获取。
+2. 校验通过后点「立即更新并重启」并确认。客户端会退出，由随包的 `vela-updater.exe` 替换程序文件并重启到新版本；独立模式会停止本地 `vela-server.exe`，正在进行的播放/扫描会中断。**同步进行中不会允许更新**（会提示「正在同步，完成后再更新」），不会强制中断同步，请等同步结束再试。
+3. 更新保留 `vela-data\`、`ffmpeg.exe`、`ffprobe.exe`、`bin\` 以及不在包清单里的用户文件，只替换 `package-manifest.json` 列出的程序文件。连接后端模式只升级本机客户端，远程服务端仍需按部署方式另行更新。
+4. 更新成功后，`vela-data\updates\backup\previous\` 会保留约 190–200 MB 的旧程序备份以及 `db\` 下的数据库快照，直到下一次更新开始才清空，**不会自动删除**；确认新版本正常、不再需要回退时可手动删除该备份目录（删除后无法回滚到上一版）。
+5. 检查/下载直连 GitHub（`https://github.com/neodeng23/Vela/releases`）。失败时更新区显示错误与日志路径，可点「打开发布页」手动下载 zip。
+
+#### 更新失败、回滚与数据
+
+- 日志与状态：`vela-data\updates\updater.log` 是更新器日志；`result.json` 是上次更新结果（设置页更新区会显示）；`transaction.json` 是事务记录；`pending.json` 是待执行计划；`staging\`、`downloads\` 是解压与下载缓存。新版本启动成功并写出 `ready.json` 后才算更新成功；启动失败（写出 `startup-failed.json` 或在就绪前退出）会自动回滚程序文件并重启旧版。
+- **回滚只回滚程序，不回滚数据**：自动回滚与手动 `--rollback` 都只恢复旧程序文件与旧 `package-manifest.json`，保留新版本的 `vela-data\vela.db`、图片与同步结果，**不会**自动恢复 `backup\previous\db\` 的 DB 快照。回滚后请**尽快重新升级到新版**：旧程序通常能打开追加式迁移的新库，但在下一次自动同步拉取 schema 更高的快照前必须升回新版。
+- 手动回滚（新版本能启动但不可用，或更新成功后发现严重问题）：关闭客户端，在安装目录运行下面的命令。更新器会结束本安装的 `vela.exe`、`vela-server.exe` 与 ffmpeg/ffprobe 子进程，按 `backup\previous\` 恢复旧程序与旧清单并重启旧版（`--app-dir` 建议显式传入安装目录；也可用 `vela-data\updates\run\vela-updater.exe`，是同一个程序）：
+
+  ```powershell
+  .\vela-updater.exe --rollback --app-dir "<安装目录>"
+  ```
+
+  仅当 `backup\previous\` 还在时才能回滚。更新成功（`ok`）后不会自动回滚；`timeout`（新版本已启动但未确认）也不会自动回滚，需人工确认是否用 `--rollback`。
+- 更新卡住/中断（更新器被杀、断电、长时间停在替换中途，或启动提示「上次更新未完成」）：关闭客户端，在安装目录运行：
+
+  ```powershell
+  .\vela-updater.exe --recover --app-dir "<安装目录>"
+  ```
+
+  `--recover` 按 `transaction.json` 的阶段处理：`prepared`（备份尚未完成）只把本次已备份的旧条目复制回安装目录，**不删除未备份的旧文件**，然后重启旧版；`backed_up`/`swapped` 按完整备份恢复旧程序并重启旧版；已启动/已提交（`launched`/`ready`/`committed`）时保留新程序与数据，只清理临时文件与旧握手文件，不结束正在运行的新版本——要回退请用 `--rollback`。`--recover` / `--rollback` 都不会自动恢复 DB，也不会自动执行。
+- 回滚失败（`result.json` 为 `failed`）：`backup\previous\` 会保留，按更新区显示的日志路径查看 `updater.log`。手动恢复程序：关闭客户端，把 `backup\previous\program\` 里的旧程序文件/目录拷回安装目录覆盖（`vela-data\` 不要动）；随后按需处理 DB。
+- 手动恢复 DB（一般不需要）：`backup\previous\db\` 只是手动恢复材料。**新版本已应用同步或写过数据时不要只拷回旧 `vela.db`**（会与 `images/`、`folder-covers/` 不一致）；优先保留新库、升回新程序。只有确认新版本没有应用同步、且旧程序确实无法打开新库时，才先手动备份当前整个 `vela-data\`，再把 `backup\previous\db\` 里的 `vela.db`（以及存在的 `vela.db-wal`、`vela.db-shm`）拷回 `vela-data\`。若 schema 不兼容，可能还要接受图片/同步数据不一致，或重新同步。v0.0.2 不提供 `--restore-db` 自动命令。
+- 其他注意：若后端更换了服务器或重装了数据（自签证书变化），到「设置」里重新设置连接以重新信任新证书；如果提示 7788 端口被占用，确认没有残留的 `vela-server.exe` 进程（独立模式固定使用本机 `127.0.0.1:7788`，更新器也会清理本安装目录的残留 server）。
 
 ### 自行构建 Windows 客户端
 
-前置：Flutter 3.50.4+、Visual Studio 2022（Desktop development with C++）。详见 `desktop/README.md`。
+前置：Flutter 3.50.4+、Visual Studio 2022（Desktop development with C++）、Go 1.26+（构建后端与更新器，见 `go.work`）。详见 `desktop/README.md`。
 
 ```powershell
+# 在仓库根目录：构建内置后端与更新器（发布包需要 bin\vela-server.exe 与 bin\vela-updater.exe）
+go build -ldflags "-X main.version=0.0.2" -o bin\vela-server.exe .\server
+go build -ldflags "-s -w -H=windowsgui" -o bin\vela-updater.exe .\updater
+
 cd desktop
 flutter pub get
 flutter build windows --release
 # 产物：desktop\build\windows\x64\runner\Release\
 # 首次构建或 flutter clean 后会自动下载并校验完整版 libmpv（约 31MB，需要访问 GitHub；见 desktop/windows/LIBMPV.md）
-# 如需独立模式，把 vela-server.exe（make build-win 生成）与可选 ffmpeg.exe 放进该目录
+# 本地运行独立模式时，把 bin\vela-server.exe、bin\vela-updater.exe 与可选的 ffmpeg.exe/ffprobe.exe 放进该目录
+
+cd ..
+# 打包发布（在仓库根目录；生成 dist\Vela-0.0.2-windows-x64\、zip、latest.json、SHA256SUMS.txt，不上传；打印发布命令前会校验本地 tag v0.0.2 指向 HEAD，不满足时只给出安全步骤）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package_release.ps1
 ```
 
 ## 许可与使用说明

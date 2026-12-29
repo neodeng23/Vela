@@ -242,18 +242,27 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := im.Path
 	wv, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	// A recorded derivative path is only trusted while the file is still
+	// there and not older than the original (see ensureImageDerivative).
+	recordedFresh := func(relPath string) bool {
+		return derivativeFresh(filepath.Join(root, filepath.FromSlash(relPath)), origFull)
+	}
 	switch {
 	case wv > 0 && wv <= 480:
-		if im.ThumbPath.Valid && im.ThumbPath.String != "" {
+		if im.ThumbPath.Valid && im.ThumbPath.String != "" && recordedFresh(im.ThumbPath.String) {
 			rel = im.ThumbPath.String
 		} else if got, ok := s.ensureImageDerivative(r.Context(), im, id, "thumbs", wv); ok {
 			rel = got
+		} else if im.ThumbPath.Valid && im.ThumbPath.String != "" {
+			rel = im.ThumbPath.String
 		}
 	case wv > 480 && wv <= 1280:
-		if im.MidPath.Valid && im.MidPath.String != "" {
+		if im.MidPath.Valid && im.MidPath.String != "" && recordedFresh(im.MidPath.String) {
 			rel = im.MidPath.String
 		} else if got, ok := s.ensureImageDerivative(r.Context(), im, id, "mid", 800); ok {
 			rel = got
+		} else if im.MidPath.Valid && im.MidPath.String != "" {
+			rel = im.MidPath.String
 		}
 	}
 	full := filepath.Join(root, filepath.FromSlash(rel))
@@ -284,6 +293,11 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 // is serialized per image+size so one target never runs two ffmpeg processes,
 // and holds imageMu.RLock so image cleanup (imageMu.Lock) waits for it while
 // different images generate in parallel.
+//
+// A derivative older than its original is regenerated: the original may have
+// been replaced in place (a re-scrape keeps images/work_<id>/poster.jpg; a
+// sync pull overwrites it), and the derivative name carries only the image
+// id, so without the mtime check the stale copy would be served forever.
 func (s *server) ensureImageDerivative(ctx context.Context, im model.Image, id int64, dir string, width int) (string, bool) {
 	rel := "images/" + dir + "/" + strconv.FormatInt(id, 10) + ".jpg"
 	release, err := s.imageGen.acquire(ctx, dir+":"+strconv.FormatInt(id, 10))
@@ -294,13 +308,13 @@ func (s *server) ensureImageDerivative(ctx context.Context, im model.Image, id i
 	s.imageMu.RLock()
 	defer s.imageMu.RUnlock()
 	full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
-	if _, err := os.Stat(full); err == nil {
+	origFull := filepath.Join(s.dataDir, filepath.FromSlash(im.Path))
+	if derivativeFresh(full, origFull) {
 		return rel, true
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "", false
 	}
-	origFull := filepath.Join(s.dataDir, filepath.FromSlash(im.Path))
 	if err := s.generateImageThumb(ctx, origFull, full, width); err != nil {
 		return "", false
 	}
@@ -315,6 +329,21 @@ func (s *server) ensureImageDerivative(ctx context.Context, im model.Image, id i
 		})
 	}
 	return rel, true
+}
+
+// derivativeFresh reports whether the derivative file exists and is not
+// older than the original it was made from. A missing original counts as
+// fresh (nothing better can be produced; the caller falls back to it).
+func derivativeFresh(derivFull, origFull string) bool {
+	d, err := os.Stat(derivFull)
+	if err != nil || !d.Mode().IsRegular() {
+		return false
+	}
+	o, err := os.Stat(origFull)
+	if err != nil {
+		return true
+	}
+	return !d.ModTime().Before(o.ModTime())
 }
 
 // generateImageThumb lazily scales a poster down to width px via ffmpeg.

@@ -148,7 +148,10 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     if (last.isEmpty) return '尚未同步';
     final err = asStr(_status['last_error']);
     final tail = result == 'ok' ? '成功' : (err.isNotEmpty ? '失败：$err' : result);
-    return '上次同步：$last · $tail';
+    final mb = (asInt(_status['last_bytes']) / (1024 * 1024)).toStringAsFixed(0);
+    final imgs = asInt(_status['last_images']);
+    final detail = result == 'ok' ? '（$mb MB，图片 $imgs 张）' : '';
+    return '上次同步：$last · $tail$detail';
   }
 
   Future<void> _sync() async {
@@ -162,7 +165,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
       title: '与主后端同步',
       message:
           '双向同步：先把本机独立期间新增/修改的观看进度、收藏/评分/标记补回主后端合并，'
-          '再拉取主后端最新数据（115 媒体库与扫描结果、作品/演员/标签、图片、观看进度）。'
+          '再拉取主后端最新数据（115 媒体库与扫描结果、作品/演员/标签、新增或变更的图片、观看进度）。'
           '本机 115 登录态保留，现有数据库会先自动备份。继续？',
       confirmLabel: '开始同步',
       destructive: false,
@@ -170,15 +173,16 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     if (!ok || !mounted) return;
     setState(() {
       _busy = true;
-      _msg = '正在同步：推送本机用户数据 → 下载后端最新整包（约 3GB，视网速可能要几分钟）…';
+      _msg = '正在同步：推送本机用户数据 → 下载后端最新数据库 → 补拉新增/变更的图片…';
     });
     try {
       await widget.api.syncConfig(base);
       final r = await widget.api.syncRun();
       final mb = (asInt(r['bytes']) / (1024 * 1024)).toStringAsFixed(0);
+      final imgs = asInt(r['images_fetched']);
       if (!mounted) return;
       setState(() {
-        _msg = '已同步 $mb MB，正在重启本地服务应用数据…';
+        _msg = '已同步 $mb MB（图片 $imgs 张），正在重启本地服务应用数据…';
       });
       await widget.onRestartLocalServer();
     } catch (e) {

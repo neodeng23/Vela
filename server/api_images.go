@@ -123,8 +123,8 @@ func (s *server) handleImageCleanup(w http.ResponseWriter, r *http.Request) {
 		if keep[relSlash] {
 			return nil
 		}
-		if strings.HasSuffix(relSlash, ".tmp") || os.Remove(p) == nil {
-			if !strings.HasSuffix(relSlash, ".tmp") {
+		if strings.HasSuffix(relSlash, ".tmp") || strings.HasSuffix(relSlash, ".part") || os.Remove(p) == nil {
+			if !strings.HasSuffix(relSlash, ".tmp") && !strings.HasSuffix(relSlash, ".part") {
 				res.RemovedFiles++
 			}
 		}

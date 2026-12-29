@@ -4,16 +4,20 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,19 +28,25 @@ import (
 //
 // The standalone (Windows) instance can pull the whole Vela dataset from the
 // primary (Mac) backend once: every 115 library + its scanned files, works /
-// persons / tags / images (files included), watch progress, folder covers and
-// scrape cache. Machine-local things stay behind: the 115 cookie (setting
-// table is emptied in the export; the target keeps its own), jobs (history is
-// per machine), cache / logs / TLS / desktop.json (not in the archive).
+// persons / tags / image originals (fetched incrementally by sha1, see
+// below), watch progress, folder covers and scrape cache. Machine-local
+// things stay behind: the 115 cookie (setting table is emptied in the
+// export; the target keeps its own), jobs (history is per machine), cache /
+// logs / TLS / desktop.json (not in the archive).
 // Local-storage libraries (source != 115) are dropped together with the works
 // that only existed there — their paths are meaningless on the other machine.
 //
-// Export streams a plain tar (≈3 GB; LAN is fast enough, no compression):
+// Export streams a small tar (database + custom folder covers only):
 //
-//	manifest.json   syncManifest
+//	manifest.json   syncManifest (lists every original image with size + sha1)
 //	vela.db         cleaned VACUUM INTO snapshot
-//	images/...      image files referenced by the data
 //	folder-covers/... custom folder cover files
+//
+// Original images are NOT in the archive. The puller diffs the manifest
+// against the previous one it kept and fetches only new/changed originals via
+// POST /api/sync/images (a tar of just those files). Derived images (thumbs /
+// mid) are machine-local: the snapshot clears thumb_path/mid_path and the
+// target regenerates them lazily on first view.
 //
 // Pull downloads that tar to <dataDir>/tmp/sync-incoming.tar; the next server
 // start applies it (see applyPendingSync) before opening the database, so the
@@ -47,16 +57,43 @@ const (
 	syncArchiveDB       = "vela.db"
 	syncIncomingName    = "sync-incoming.tar"
 	syncStageDirName    = "sync-stage"
+	syncImagesDir       = "images"
+	syncManifestPrev    = "sync-manifest.json"
+	syncHashCacheName   = "sync-hash-cache.json"
+	syncImagesBatchMax  = 2000
 )
 
 type syncManifest struct {
-	Version       string         `json:"version"`
-	SchemaVersion int            `json:"schema_version"`
-	CreatedAt     string         `json:"created_at"`
-	Counts        map[string]int `json:"counts,omitempty"`
+	Version       string           `json:"version"`
+	SchemaVersion int              `json:"schema_version"`
+	CreatedAt     string           `json:"created_at"`
+	Counts        map[string]int   `json:"counts,omitempty"`
+	Images        []syncImageEntry `json:"images"`
+}
+
+// syncImageEntry identifies one original image file on the primary backend.
+type syncImageEntry struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	SHA1 string `json:"sha1"`
+}
+
+// syncHashCache remembers the sha1 of already-hashed originals keyed by
+// path; an entry is reused only while size and mtime are unchanged.
+type syncHashCache struct {
+	Files map[string]syncHashCacheEntry `json:"files"`
+}
+
+type syncHashCacheEntry struct {
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mtime"`
+	SHA1    string `json:"sha1"`
 }
 
 // syncCleanupSQL removes machine-local data from an export snapshot.
+// thumb_path/mid_path point at lazily generated derivatives that are not part
+// of the archive; leaving them set would make the target serve 404s until
+// the image rows are touched.
 const syncCleanupSQL = `
 DELETE FROM media_file WHERE library_id IN (SELECT id FROM library WHERE source <> '115');
 DELETE FROM library WHERE source <> '115';
@@ -69,6 +106,7 @@ DELETE FROM work WHERE kind <> 'series' AND NOT EXISTS (
   SELECT 1 FROM media_file m WHERE m.work_id = work.id AND m.valid = 1);
 DELETE FROM work WHERE kind = 'series' AND NOT EXISTS (
   SELECT 1 FROM work e WHERE e.series_id = work.id);
+UPDATE image SET thumb_path = NULL, mid_path = NULL;
 `
 
 func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
@@ -94,11 +132,19 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "snapshot cleanup: "+err.Error())
 		return
 	}
+	// Only originals still referenced by the cleaned snapshot are listed;
+	// images of dropped local-only works stay behind on this machine.
+	images, err := s.syncImageManifest(snap)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "image manifest: "+err.Error())
+		return
+	}
 	manJSON, _ := json.Marshal(syncManifest{
 		Version:       version,
 		SchemaVersion: model.LatestSchemaVersion(),
 		CreatedAt:     model.Now(),
 		Counts:        counts,
+		Images:        images,
 	})
 
 	w.Header().Set("Content-Type", "application/x-tar")
@@ -112,15 +158,215 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("sync export stopped", "err", err)
 		return
 	}
-	for _, dir := range []string{"images", "folder-covers"} {
-		if err := writeTarTree(tw, filepath.Join(s.dataDir, dir), dir); err != nil {
-			slog.Warn("sync export stopped", "dir", dir, "err", err)
-			return
-		}
+	if err := writeTarTree(tw, filepath.Join(s.dataDir, "folder-covers"), "folder-covers"); err != nil {
+		slog.Warn("sync export stopped", "dir", "folder-covers", "err", err)
+		return
 	}
 	if err := tw.Close(); err != nil {
 		slog.Warn("sync export close", "err", err)
 	}
+}
+
+// syncImageManifest lists every original referenced by the cleaned snapshot
+// (image.path only; thumbs/mid are derivatives) with size + sha1, reusing
+// cached hashes while size and mtime are unchanged.
+func (s *server) syncImageManifest(snap string) ([]syncImageEntry, error) {
+	sdb, err := sql.Open("sqlite", "file:"+snap+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		return nil, err
+	}
+	defer sdb.Close()
+	sdb.SetMaxOpenConns(1)
+	// DISTINCT: the image table may hold two rows pointing at one file
+	// (same poster twice for a work); the manifest is keyed by path.
+	rows, err := sdb.Query(`SELECT DISTINCT path FROM image ORDER BY path`)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	cache := s.readSyncHashCache()
+	changed := false
+	// Non-nil even when empty: the puller treats a null images list as an
+	// old primary backend.
+	out := make([]syncImageEntry, 0, len(paths))
+	for _, p := range paths {
+		// Same containment rule as handleImage: a dirty path must not make
+		// us stat/hash a file outside dataDir.
+		full := filepath.Join(s.dataDir, filepath.FromSlash(p))
+		if !pathWithin(s.dataDir, full) {
+			slog.Warn("sync image manifest: path outside data dir skipped", "path", p)
+			continue
+		}
+		st, err := os.Stat(full)
+		if err != nil || !st.Mode().IsRegular() {
+			// Listed anyway (size 0, no hash) so the puller never treats a
+			// broken reference as "already present".
+			out = append(out, syncImageEntry{Path: p})
+			continue
+		}
+		// Nanosecond mtime: a re-scrape within the same second with the
+		// same size would otherwise keep the stale hash.
+		mt := st.ModTime().UnixNano()
+		if c, ok := cache.Files[p]; ok && c.Size == st.Size() && c.ModTime == mt && c.SHA1 != "" {
+			out = append(out, syncImageEntry{Path: p, Size: st.Size(), SHA1: c.SHA1})
+			continue
+		}
+		h, err := hashFileSHA1(full)
+		if err != nil {
+			return nil, fmt.Errorf("hash %s: %w", p, err)
+		}
+		if cache.Files == nil {
+			cache.Files = map[string]syncHashCacheEntry{}
+		}
+		cache.Files[p] = syncHashCacheEntry{Size: st.Size(), ModTime: mt, SHA1: h}
+		changed = true
+		out = append(out, syncImageEntry{Path: p, Size: st.Size(), SHA1: h})
+	}
+	if changed {
+		if err := s.writeSyncHashCache(cache); err != nil {
+			slog.Warn("sync hash cache write", "err", err)
+		}
+	}
+	// Drop cache entries for files that no longer exist.
+	if len(cache.Files) > len(paths)+1000 {
+		live := make(map[string]syncHashCacheEntry, len(paths))
+		for _, e := range out {
+			if c, ok := cache.Files[e.Path]; ok {
+				live[e.Path] = c
+			}
+		}
+		_ = s.writeSyncHashCache(syncHashCache{Files: live})
+	}
+	return out, nil
+}
+
+func (s *server) syncHashCachePath() string {
+	return filepath.Join(s.dataDir, "tmp", syncHashCacheName)
+}
+
+func (s *server) readSyncHashCache() syncHashCache {
+	var c syncHashCache
+	b, err := os.ReadFile(s.syncHashCachePath())
+	if err != nil {
+		return c
+	}
+	_ = json.Unmarshal(b, &c)
+	return c
+}
+
+func (s *server) writeSyncHashCache(c syncHashCache) error {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.syncHashCachePath(), b)
+}
+
+// writeFileAtomic writes via a temp file + rename so a concurrent reader
+// never sees a half-written JSON (a torn cache would be parsed as empty and
+// cost a full re-hash). The temp name is unique per call, so two writers do
+// not clobber each other's temp file.
+func writeFileAtomic(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmpName)
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+// hashFileSHA1 streams a file through sha1 (posters are a few hundred KB;
+// nothing is held in memory).
+func hashFileSHA1(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha1.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// handleSyncImages streams a tar of the requested original images. Body:
+// {"paths":["images/work_1/poster.jpg", ...]} (at most syncImagesBatchMax).
+// Unknown paths are skipped silently — the puller works off the manifest it
+// was just given, so a missing file means it vanished between export and
+// fetch and will show up again on the next sync.
+func (s *server) handleSyncImages(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if len(req.Paths) == 0 {
+		writeError(w, http.StatusBadRequest, "paths is empty")
+		return
+	}
+	if len(req.Paths) > syncImagesBatchMax {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("too many paths (max %d)", syncImagesBatchMax))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	tw := tar.NewWriter(w)
+	for _, p := range req.Paths {
+		rel, ok := syncSafeImageRel(p)
+		if !ok {
+			continue
+		}
+		full := filepath.Join(s.dataDir, rel)
+		if root := s.dataDir; root == "" || !strings.HasPrefix(filepath.Clean(full), filepath.Clean(root)+string(os.PathSeparator)) {
+			continue
+		}
+		if err := writeTarFile(tw, full, filepath.ToSlash(rel)); err != nil {
+			slog.Warn("sync images stopped", "path", p, "err", err)
+			return
+		}
+	}
+	if err := tw.Close(); err != nil {
+		slog.Warn("sync images close", "err", err)
+	}
+}
+
+// syncSafeImageRel accepts only slash-separated file paths under images/.
+func syncSafeImageRel(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+		return "", false
+	}
+	clean := filepath.Clean(filepath.FromSlash(p))
+	if !strings.HasPrefix(filepath.ToSlash(clean)+"/", syncImagesDir+"/") || path.Ext(clean) == "" {
+		return "", false
+	}
+	return clean, true
 }
 
 // syncState is machine-local sync configuration/status (dataDir/sync.json);
@@ -132,6 +378,7 @@ type syncState struct {
 	LastResult  string `json:"last_result,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
 	LastBytes   int64  `json:"last_bytes,omitempty"`
+	LastImages  int    `json:"last_images,omitempty"`
 	LastMergedP int    `json:"last_merged_progress,omitempty"`
 	LastMergedW int    `json:"last_merged_work_state,omitempty"`
 }
@@ -215,6 +462,7 @@ func (s *server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 		"last_result":            st.LastResult,
 		"last_error":             st.LastError,
 		"last_bytes":             st.LastBytes,
+		"last_images":            st.LastImages,
 		"last_merged_progress":   st.LastMergedP,
 		"last_merged_work_state": st.LastMergedW,
 		"running":                s.syncRunning.Load(),
@@ -544,19 +792,220 @@ func (s *server) runSync(ctx context.Context, base string) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	// Validate the snapshot now, before any image is written: a broken
+	// archive must not leave "old DB + new images" behind.
+	manifest, err := readSyncManifestFromArchive(dst)
+	if err != nil {
+		_ = os.Remove(dst)
+		return nil, err
+	}
+	if err := validateSyncArchive(dst); err != nil {
+		_ = os.Remove(dst)
+		return nil, err
+	}
+	imgCount, imgBytes, err := s.pullSyncImages(ctx, base, manifest)
+	if err != nil {
+		_ = os.Remove(dst)
+		return nil, err
+	}
+	if err := s.writePrevSyncManifest(manifest); err != nil {
+		_ = os.Remove(dst)
+		return nil, fmt.Errorf("保存同步清单失败：%w", err)
+	}
 	state.BaseURL = base
 	state.LastSyncAt = startBookmark
 	state.LastResult = "ok"
 	state.LastError = ""
-	state.LastBytes = n
+	state.LastBytes = n + imgBytes
+	state.LastImages = imgCount
 	if err := s.writeSyncState(state); err != nil {
+		_ = os.Remove(dst)
 		return nil, fmt.Errorf("保存同步状态失败：%w", err)
 	}
-	slog.Info("sync snapshot downloaded", "bytes", n)
+	slog.Info("sync snapshot downloaded", "bytes", n, "images", imgCount, "image_bytes", imgBytes)
 	return map[string]any{
-		"ok": true, "bytes": n, "restart_required": true,
+		"ok": true, "bytes": n + imgBytes, "restart_required": true,
 		"pushed_progress": len(req.Progress), "pushed_work_state": len(req.WorkState),
+		"images_fetched": imgCount,
 	}, nil
+}
+
+// readSyncManifestFromArchive pulls manifest.json out of the downloaded
+// archive (first entry) without extracting anything to disk. A manifest
+// without the images list comes from a primary backend older than this
+// build; applying it would swap in a DB whose image files were never
+// fetched, so the pull is refused instead.
+func readSyncManifestFromArchive(tarPath string) (syncManifest, error) {
+	var man syncManifest
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return man, err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return man, errors.New("归档里没有 manifest.json")
+		}
+		if err != nil {
+			return man, err
+		}
+		if path.Clean(strings.TrimPrefix(hdr.Name, "./")) != syncArchiveManifest || hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, err := io.ReadAll(io.LimitReader(tr, 64<<20))
+		if err != nil {
+			return man, err
+		}
+		if err := json.Unmarshal(b, &man); err != nil {
+			return man, err
+		}
+		if man.Images == nil {
+			return man, errors.New("主后端版本太旧（清单里没有图片列表），请先升级主后端再同步")
+		}
+		return man, nil
+	}
+}
+
+// pullSyncImages diffs the new manifest against the previous one kept from
+// the last successful sync and downloads only new/changed originals, merging
+// them into images/. Files are fetched in batches through POST
+// /api/sync/images. Nothing on disk or in the running DB is deleted: a
+// poster that vanished on the primary is simply not referenced by the new
+// DB, and derivatives of an overwritten original are invalidated by the
+// mtime check in derivativeFresh (the new original is always newer than any
+// derivative made from the old one).
+func (s *server) pullSyncImages(ctx context.Context, base string, man syncManifest) (int, int64, error) {
+	prev := s.readPrevSyncManifest()
+	have := make(map[string]syncImageEntry, len(prev.Images))
+	for _, e := range prev.Images {
+		have[e.Path] = e
+	}
+	want := make(map[string]syncImageEntry)
+	for _, e := range man.Images {
+		if e.SHA1 == "" {
+			continue
+		}
+		if pe, ok := have[e.Path]; ok && pe.SHA1 == e.SHA1 {
+			if st, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(e.Path))); err == nil && st.Size() == e.Size {
+				continue
+			}
+		}
+		want[e.Path] = e
+	}
+	if len(want) == 0 {
+		return 0, 0, nil
+	}
+	paths := slices.Sorted(maps.Keys(want))
+	total := 0
+	var totalBytes int64
+	for start := 0; start < len(paths); start += syncImagesBatchMax {
+		end := min(start+syncImagesBatchMax, len(paths))
+		n, b, err := s.downloadSyncImageBatch(ctx, base, paths[start:end], want)
+		if err != nil {
+			return total, totalBytes, err
+		}
+		total += n
+		totalBytes += b
+	}
+	return total, totalBytes, nil
+}
+
+func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths []string, want map[string]syncImageEntry) (int, int64, error) {
+	body, err := json.Marshal(map[string][]string{"paths": paths})
+	if err != nil {
+		return 0, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/sync/images", bytes.NewReader(body))
+	if err != nil {
+		return 0, 0, fmt.Errorf("base_url 无效：%w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, 0, fmt.Errorf("拉取图片失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, fmt.Errorf("后端返回 HTTP %d（图片）", resp.StatusCode)
+	}
+	if err := os.MkdirAll(filepath.Join(s.dataDir, syncImagesDir), 0o755); err != nil {
+		return 0, 0, err
+	}
+	count := 0
+	var bytesWritten int64
+	tr := tar.NewReader(resp.Body)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return count, bytesWritten, nil
+		}
+		if err != nil {
+			return count, bytesWritten, fmt.Errorf("图片流中断：%w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		rel, ok := syncSafeImageRel(hdr.Name)
+		if !ok {
+			continue
+		}
+		// Only files this batch asked for, and only bytes that match the
+		// manifest: a corrupted or substituted image must never land.
+		entry, ok := want[filepath.ToSlash(rel)]
+		if !ok {
+			continue
+		}
+		full := filepath.Join(s.dataDir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return count, bytesWritten, err
+		}
+		tmp := full + ".part"
+		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return count, bytesWritten, err
+		}
+		h := sha1.New()
+		n, copyErr := io.Copy(io.MultiWriter(out, h), tr)
+		closeErr := out.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(tmp)
+			return count, bytesWritten, errors.Join(copyErr, closeErr)
+		}
+		if n != entry.Size || hex.EncodeToString(h.Sum(nil)) != entry.SHA1 {
+			_ = os.Remove(tmp)
+			return count, bytesWritten, fmt.Errorf("图片 %s 校验失败（收到 %d 字节，清单 %d）", rel, n, entry.Size)
+		}
+		if err := os.Rename(tmp, full); err != nil {
+			_ = os.Remove(tmp)
+			return count, bytesWritten, err
+		}
+		count++
+		bytesWritten += n
+	}
+}
+
+func (s *server) prevSyncManifestPath() string {
+	return filepath.Join(s.dataDir, syncManifestPrev)
+}
+
+func (s *server) readPrevSyncManifest() syncManifest {
+	var man syncManifest
+	b, err := os.ReadFile(s.prevSyncManifestPath())
+	if err != nil {
+		return man
+	}
+	_ = json.Unmarshal(b, &man)
+	return man
+}
+
+func (s *server) writePrevSyncManifest(man syncManifest) error {
+	b, err := json.Marshal(man)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.prevSyncManifestPath(), b)
 }
 
 func (s *server) handleSyncRun(w http.ResponseWriter, r *http.Request) {
@@ -795,9 +1244,51 @@ func extractTar(tarPath, dest string) error {
 	}
 }
 
+// validateSyncArchive checks the vela.db inside a pulled archive without
+// extracting the whole tar: the DB entry is streamed to a temp file and
+// run through validateSyncSnapshot. Called during the pull (before any image
+// is written) and again by importSyncArchive at the next start.
+func validateSyncArchive(tarPath string) error {
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return errors.New("归档里没有 vela.db")
+		}
+		if err != nil {
+			return err
+		}
+		if path.Clean(strings.TrimPrefix(hdr.Name, "./")) != syncArchiveDB || hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(tarPath), "sync-validate-*.db")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		_, copyErr := io.Copy(tmp, tr)
+		closeErr := tmp.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(tmpName)
+			return errors.Join(copyErr, closeErr)
+		}
+		defer os.Remove(tmpName)
+		return validateSyncSnapshot(tmpName)
+	}
+}
+
 // importSyncArchive applies a pulled snapshot to dataDir: backup the current
-// database, replace vela.db / images / folder-covers, keep this machine's
-// 115 cookie (setting) — everything else comes from the snapshot.
+// database, replace vela.db / folder-covers, keep this machine's 115 cookie
+// (setting) — everything else comes from the snapshot. images/ is NOT touched
+// here: originals were merged in place by pullSyncImages during the pull, and
+// derivative files are left as they are — the snapshot carries no
+// thumb_path/mid_path, and derivativeFresh regenerates any derivative older
+// than its original on first view.
 func importSyncArchive(dataDir, tarPath string) error {
 	stage := filepath.Join(dataDir, "tmp", syncStageDirName)
 	_ = os.RemoveAll(stage)
@@ -851,7 +1342,7 @@ func importSyncArchive(dataDir, tarPath string) error {
 		return err
 	}
 
-	for _, dir := range []string{"images", "folder-covers"} {
+	for _, dir := range []string{"folder-covers"} {
 		st := filepath.Join(stage, dir)
 		if _, err := os.Stat(st); err != nil {
 			continue

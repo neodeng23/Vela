@@ -60,13 +60,13 @@ export default function AdminPage() {
   const [unmatchedLib, setUnmatchedLib] = useState(() => initialSearch.get('library') || '')
   const setTab = (key: Tab) => {
     setTabState(key)
-    syncUrlQuery({ tab: key }, { expectedPath: '/admin', resetScroll: false })
+    syncUrlQuery({ tab: key }, { expectedPath: '/admin', resetScroll: true })
   }
   const openUnmatched = (libId?: number) => {
     setTabState('unmatched')
     const lib = libId ? String(libId) : ''
     setUnmatchedLib(lib)
-    syncUrlQuery({ tab: 'unmatched', library: lib || null }, { expectedPath: '/admin', resetScroll: false })
+    syncUrlQuery({ tab: 'unmatched', library: lib || null }, { expectedPath: '/admin', resetScroll: true })
   }
   return (
     <div className="flex flex-col gap-5 md:flex-row md:gap-7">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
@@ -380,7 +380,21 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   const qc = useQueryClient()
   const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}`
 
-  // 切换媒体库：重置标签筛选 / 收藏已看筛选 / 随机种子 / 分页，回到顶部
+  // 视图重置统一入口：清页数/滚动恢复标记/sessionStorage 并显式回顶。
+  // URL 同步走 resetScroll:false，回顶由这里显式执行，不被后续 URL 导航覆盖。
+  const resetViewForFilter = useCallback(() => {
+    targetPages.current = 1
+    scrollRestored.current = false
+    try {
+      sessionStorage.removeItem(CONTENT_SCROLL_KEY)
+    } catch {
+      /* ignore storage failures */
+    }
+    window.scrollTo(0, 0)
+  }, [])
+
+  // 切换媒体库（库胶囊、侧栏切换或侧栏改动导致的自动换库都会改 libId）：
+  // 重置标签/收藏已看筛选/随机种子/分页并回到顶部。
   useEffect(() => {
     if (firstLib.current === libId) return
     firstLib.current = libId
@@ -389,14 +403,8 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     setFavorite('')
     setWatched('')
     setSeed(Math.floor(Math.random() * 99999) + 1)
-    targetPages.current = 1
-    scrollRestored.current = false
-    try {
-      sessionStorage.removeItem(CONTENT_SCROLL_KEY)
-    } catch {
-      /* ignore storage failures */
-    }
-  }, [libId])
+    resetViewForFilter()
+  }, [libId, resetViewForFilter])
 
   // 影视库（mixed）在只选这一个库时显示分类 tab；多库同选时自动隐藏
   const showCategories = libKind === 'mixed' && !!singleLibrary
@@ -511,16 +519,6 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   // 滑到底自动加载下一页（IntersectionObserver + scroll 位置兜底）
   const setSentinel = useAutoLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage })
 
-  const resetViewForFilter = () => {
-    targetPages.current = 1
-    scrollRestored.current = false
-    try {
-      sessionStorage.removeItem(CONTENT_SCROLL_KEY)
-    } catch {
-      /* ignore storage failures */
-    }
-    window.scrollTo(0, 0)
-  }
   const changeSort = (v: ContentSort) => {
     resetViewForFilter()
     setSort(v)

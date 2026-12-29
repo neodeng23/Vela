@@ -3,8 +3,13 @@ part of '../admin_page.dart';
 // ─────────────────────────── System settings ───────────────────────────
 
 class _SettingsTab extends StatefulWidget {
-  const _SettingsTab({required this.api, this.onRestartLocalServer});
+  const _SettingsTab({
+    required this.api,
+    required this.syncController,
+    this.onRestartLocalServer,
+  });
   final ApiClient api;
+  final SyncController syncController;
   final Future<void> Function()? onRestartLocalServer;
 
   @override
@@ -86,10 +91,7 @@ class _SettingsTabState extends State<_SettingsTab> {
             ),
         if (widget.onRestartLocalServer != null) ...[
           const SizedBox(height: 4),
-          _SyncPullCard(
-            api: widget.api,
-            onRestartLocalServer: widget.onRestartLocalServer!,
-          ),
+          _SyncPullCard(api: widget.api, controller: widget.syncController),
         ],
       ],
     );
@@ -101,9 +103,9 @@ class _SettingsTabState extends State<_SettingsTab> {
 /// climax) back to the primary, then pull its merged snapshot (115 libraries,
 /// works, persons, tags, images) and restart the local server to apply it.
 class _SyncPullCard extends StatefulWidget {
-  const _SyncPullCard({required this.api, required this.onRestartLocalServer});
+  const _SyncPullCard({required this.api, required this.controller});
   final ApiClient api;
-  final Future<void> Function() onRestartLocalServer;
+  final SyncController controller;
 
   @override
   State<_SyncPullCard> createState() => _SyncPullCardState();
@@ -113,91 +115,132 @@ class _SyncPullCardState extends State<_SyncPullCard> {
   final _ctrl = TextEditingController();
   bool _busy = false;
   bool _loading = true;
-  String _msg = '';
-  Map<String, dynamic> _status = const {};
+  String _error = '';
 
   @override
   void initState() {
     super.initState();
-    _loadStatus();
+    _loading = widget.controller.status.isEmpty;
+    widget.controller.addListener(_onSyncChanged);
+    _load();
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onSyncChanged);
     _ctrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadStatus() async {
-    try {
-      final st = await widget.api.syncStatus();
-      if (!mounted) return;
-      setState(() {
-        _status = st;
-        if (_ctrl.text.isEmpty) _ctrl.text = asStr(st['base_url']);
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
+  void _onSyncChanged() {
+    if (!mounted) return;
+    final base = asStr(widget.controller.status['base_url']);
+    if (_ctrl.text.isEmpty && base.isNotEmpty) _ctrl.text = base;
+    setState(() {});
+  }
+
+  Future<void> _load() async {
+    await widget.controller.refresh();
+    if (!mounted) return;
+    final base = asStr(widget.controller.status['base_url']);
+    if (_ctrl.text.isEmpty && base.isNotEmpty) _ctrl.text = base;
+    setState(() => _loading = false);
+  }
+
+  static String _mb(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+  static String _localTime(String raw) {
+    final t = DateTime.tryParse(raw)?.toLocal();
+    if (t == null) return raw;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
   }
 
   String _statusLine() {
-    final last = asStr(_status['last_sync_at']);
-    final result = asStr(_status['last_result']);
+    final c = widget.controller;
+    final last = asStr(c.status['last_sync_at']);
+    final result = asStr(c.status['last_result']);
     if (last.isEmpty) return '尚未同步';
-    final err = asStr(_status['last_error']);
-    final tail = result == 'ok' ? '成功' : (err.isNotEmpty ? '失败：$err' : result);
-    final mb = (asInt(_status['last_bytes']) / (1024 * 1024)).toStringAsFixed(0);
-    final imgs = asInt(_status['last_images']);
-    final detail = result == 'ok' ? '（$mb MB，图片 $imgs 张）' : '';
-    return '上次同步：$last · $tail$detail';
+    final when = _localTime(last);
+    if (result == 'ok') {
+      final mb = _mb(asInt(c.status['last_bytes']));
+      final imgs = asInt(c.status['last_images']);
+      return '上次同步：$when · 成功（$mb MB，图片 $imgs 张）';
+    }
+    final err = asStr(c.status['last_error']);
+    if (err.isNotEmpty) return '上次同步：$when · 失败：$err';
+    return '上次同步：$when · ${result.isEmpty ? '失败' : result}';
+  }
+
+  String _progressText() {
+    final c = widget.controller;
+    switch (c.phase) {
+      case 'pushing':
+        return '同步中 · 推送本机数据';
+      case 'preparing':
+        return '同步中 · 主端准备数据';
+      case 'downloading_db':
+        if (c.total > 0) {
+          return '同步中 · 下载数据库 ${_mb(c.done)} / ${_mb(c.total)} MB';
+        }
+        return '同步中 · 下载数据库 ${_mb(c.done)} MB';
+      case 'downloading_images':
+        final count = c.imagesTotal > 0
+            ? '${c.imagesDone}/${c.imagesTotal} 张'
+            : '${c.imagesDone} 张';
+        if (c.total > 0) {
+          return '同步中 · 拉取图片 $count（${_mb(c.done)} / ${_mb(c.total)} MB）';
+        }
+        return '同步中 · 拉取图片 $count';
+      case 'saving':
+        return '同步中 · 保存数据';
+      case 'applying':
+        return '同步中 · 应用数据';
+      default:
+        return '同步中…';
+    }
   }
 
   Future<void> _sync() async {
+    if (widget.controller.busy) return;
     final base = _ctrl.text.trim();
     if (base.isEmpty) {
-      setState(() => _msg = '请填写后端地址，例如 http://192.168.1.100:7788');
+      setState(() => _error = '请填写后端地址，例如 http://192.168.1.100:7788');
       return;
     }
     final ok = await confirmAction(
       context,
       title: '与主后端同步',
-      message:
-          '双向同步：先把本机独立期间新增/修改的观看进度、收藏/评分/标记补回主后端合并，'
-          '再拉取主后端最新数据（115 媒体库与扫描结果、作品/演员/标签、新增或变更的图片、观看进度）。'
-          '本机 115 登录态保留，现有数据库会先自动备份。继续？',
+      message: '推送本机观看进度/收藏等，再拉取主端最新数据；完成后自动重启本地服务。继续？',
       confirmLabel: '开始同步',
       destructive: false,
     );
     if (!ok || !mounted) return;
+    final api = widget.api;
+    final controller = widget.controller;
     setState(() {
       _busy = true;
-      _msg = '正在同步：推送本机用户数据 → 下载后端最新数据库 → 补拉新增/变更的图片…';
+      _error = '';
     });
     try {
-      await widget.api.syncConfig(base);
-      final r = await widget.api.syncRun();
-      final mb = (asInt(r['bytes']) / (1024 * 1024)).toStringAsFixed(0);
-      final imgs = asInt(r['images_fetched']);
-      if (!mounted) return;
-      setState(() {
-        _msg = '已同步 $mb MB（图片 $imgs 张），正在重启本地服务应用数据…';
-      });
-      await widget.onRestartLocalServer();
+      await api.syncConfig(base);
+      await controller.runSync();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _msg = '同步失败：${friendlyError(e)}';
-        });
-        _loadStatus();
-      }
+      if (mounted) setState(() => _error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = widget.controller;
+    final syncing = c.busy || _busy;
+    final statusFailed = asStr(c.status['last_result']) == 'error';
+    final localErr = _error.isNotEmpty ? _error : (c.localError ?? '');
+    final showErr =
+        localErr.isNotEmpty &&
+        !(statusFailed && asStr(c.status['last_error']) == localErr);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -214,21 +257,59 @@ class _SyncPullCardState extends State<_SyncPullCard> {
           ),
           const SizedBox(height: 4),
           const Text(
-            '双向同步：先把本机独立期间新增/修改的观看进度、收藏/评分/标记补回主后端合并，再拉取主后端最新数据。'
-            '填好后保存地址，之后每次启动独立模式且能连上主后端时会自动同步；本机 115 登录态与本地库不动，现有数据库先备份。',
+            '推送本机观看进度/收藏等，再拉取主端最新数据；完成后自动重启本地服务。',
             style: TextStyle(fontSize: 12, color: VelaColors.muted),
           ),
           const SizedBox(height: 6),
-          Text(
-            _loading ? '读取同步状态…' : _statusLine(),
-            style: const TextStyle(fontSize: 12, color: VelaColors.dim),
-          ),
+          if (syncing) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: c.progress,
+                minHeight: 6,
+                backgroundColor: VelaColors.surface2,
+                color: VelaColors.accent,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _progressText(),
+                    style: const TextStyle(fontSize: 12, color: VelaColors.fg),
+                  ),
+                ),
+                if (c.percent != null)
+                  Text(
+                    '${c.percent}%',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+              ],
+            ),
+          ] else
+            Text(
+              _loading ? '读取同步状态…' : _statusLine(),
+              style: const TextStyle(fontSize: 12, color: VelaColors.dim),
+            ),
+          if (showErr)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '同步失败：$localErr',
+                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _ctrl,
+                  enabled: !syncing,
                   style: const TextStyle(fontSize: 13),
                   decoration: const InputDecoration(
                     isDense: true,
@@ -238,20 +319,12 @@ class _SyncPullCardState extends State<_SyncPullCard> {
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: _busy ? null : _sync,
+                onPressed: syncing ? null : _sync,
                 icon: const Icon(Icons.sync, size: 15),
-                label: Text(_busy ? '同步中…' : '立即同步'),
+                label: Text(syncing ? '同步中…' : '立即同步'),
               ),
             ],
           ),
-          if (_msg.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _msg,
-                style: const TextStyle(fontSize: 12, color: VelaColors.muted),
-              ),
-            ),
         ],
       ),
     );

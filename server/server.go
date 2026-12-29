@@ -100,6 +100,8 @@ type server struct {
 
 	syncMu      sync.Mutex
 	syncRunning atomic.Bool
+	syncProgMu  sync.Mutex
+	syncProg    syncProgressState
 }
 
 func newServer(q *model.Queries, db *sql.DB) *server {

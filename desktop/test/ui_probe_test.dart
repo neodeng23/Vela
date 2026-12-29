@@ -14,6 +14,7 @@ import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/pages/home_page.dart';
 import 'package:vela_desktop/pages/series_page.dart';
 import 'package:vela_desktop/pages/work_page.dart';
+import 'package:vela_desktop/sync_controller.dart';
 import 'package:vela_desktop/theme.dart';
 
 Future<bool> _serverUp() async {
@@ -50,6 +51,8 @@ void main() {
       addTearDown(tester.view.reset);
 
       final api = ApiClient('http://127.0.0.1:7788');
+      final sync = SyncController();
+      addTearDown(sync.dispose);
       final libs = await api.libraries();
       final lib = libs.firstWhere(
         (l) => l.name == 'J',
@@ -130,6 +133,7 @@ void main() {
         'admin-unmatched-lib8',
         AdminPage(
           api: api,
+          syncController: sync,
           initialTab: 'unmatched',
           initialUnmatchedLibrary: 8,
         ),
@@ -162,7 +166,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       }
-      await probe('admin', AdminPage(api: api));
+      await probe('admin', AdminPage(api: api, syncController: sync));
       if (workId > 0) {
         await probe(
           'work',

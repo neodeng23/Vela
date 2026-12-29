@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../sync_controller.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'entity_page.dart';
@@ -30,12 +31,14 @@ class AdminPage extends StatefulWidget {
   const AdminPage({
     super.key,
     required this.api,
+    required this.syncController,
     this.onRestartLocalServer,
     this.active = true,
     this.initialTab = 'overview',
     this.initialUnmatchedLibrary = 0,
   });
   final ApiClient api;
+  final SyncController syncController;
 
   /// 直接落到某个管理页（如媒体库页的「未匹配」点进来 → unmatched + 库过滤）。
   final String initialTab;
@@ -123,6 +126,7 @@ class _AdminPageState extends State<AdminPage> {
       'account' => _AccountTab(api: widget.api),
       'settings' => _SettingsTab(
         api: widget.api,
+        syncController: widget.syncController,
         onRestartLocalServer: widget.onRestartLocalServer,
       ),
       'logs' => _LogsTab(api: widget.api, active: widget.active),

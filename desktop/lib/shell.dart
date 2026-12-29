@@ -16,6 +16,7 @@ import 'pages/home_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
 import 'standalone.dart';
+import 'sync_controller.dart';
 import 'theme.dart';
 import 'updater/update_controller.dart';
 import 'updater/update_installer.dart';
@@ -89,8 +90,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   bool _canPop = false;
   Timer? _boundsSaveTimer;
   Timer? _autoSyncTimer;
-  bool _autoSyncRunning = false;
   bool _autoSyncSuspended = false;
+  late final SyncController _syncController;
   bool _updateStartupHandled = false;
 
   @override
@@ -98,6 +99,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     super.initState();
     _closeGuard = _CloseGuard(onError: _onCloseError);
     _updateController = UpdateController();
+    _syncController = SyncController();
     unawaited(_updateController.initialize());
     windowManager.addListener(_closeGuard);
     windowManager.addListener(this);
@@ -110,6 +112,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   void dispose() {
     _boundsSaveTimer?.cancel();
     _autoSyncTimer?.cancel();
+    _syncController.dispose();
     _tabNotifier.dispose();
     _updateController.dispose();
     windowManager.removeListener(this);
@@ -221,7 +224,10 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         _starting = false;
         _canPop = false;
       });
-      if (widget.config.isStandalone) _scheduleAutoSync();
+      if (widget.config.isStandalone) {
+        _syncController.attach(api, restartLocalServer: _restartLocalServer);
+        _scheduleAutoSync();
+      }
       unawaited(_processUpdateStartup());
     } catch (e) {
       if (launch.isNewVersion) {
@@ -239,6 +245,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   /// Standalone only: stop the bundled server, wait for the port to close,
   /// respawn it (which applies a freshly pulled snapshot) and reload the app.
   Future<void> _restartLocalServer() async {
+    _syncController.detach();
     await StandaloneServer.stop();
     final probe = ApiClient(AppConfig.standaloneBase);
     try {
@@ -279,38 +286,31 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   /// 就自动双向同步一次（完成后重启本地服务应用新数据）；不通则每分钟重试。
   Future<void> _tryAutoSync() async {
     final api = _api;
-    if (api == null || _autoSyncRunning || _autoSyncSuspended || !mounted) {
+    if (api == null || _autoSyncSuspended || !mounted || _syncController.busy) {
       return;
     }
-    _autoSyncRunning = true;
     ApiClient? probe;
     try {
       final st = await api.syncStatus();
-      if (_autoSyncSuspended || !mounted) return;
+      if (_autoSyncSuspended || !mounted || _syncController.busy) return;
       final base = asStr(st['base_url']);
       if (base.isEmpty || st['running'] == true) return;
       if (_syncedRecently(asStr(st['last_sync_at']))) return;
       probe = ApiClient(base);
       if (!await probe.ping()) return;
-      if (_autoSyncSuspended || !mounted) return;
-      final r = await api.syncRun();
-      if (!mounted) return;
-      // syncRun 已在服务端完成，必须重启本地服务才能应用新快照；挂起只阻止
-      // 新的同步启动，不跳过已开始同步的收尾（_prepareForUpdate 在
-      // _autoSyncRunning 为 true 时不会让挂起生效）。
-      if (r['restart_required'] == true) await _restartLocalServer();
+      if (_autoSyncSuspended || !mounted || _syncController.busy) return;
+      await _syncController.runSync();
     } catch (_) {
       // 连不上/同步失败：保持静默，下一分钟再试；设置页可手动同步看错误。
     } finally {
       probe?.close();
-      _autoSyncRunning = false;
     }
   }
 
   // ---- 在线更新：同步互斥、关窗与启动结果 ----
 
   Future<bool> _isSyncRunning() async {
-    if (_autoSyncRunning) return true;
+    if (_syncController.busy) return true;
     final api = _api;
     if (api == null) return false;
     try {
@@ -330,7 +330,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     _autoSyncTimer?.cancel();
     _autoSyncTimer = null;
     _autoSyncSuspended = true;
-    if (_autoSyncRunning) {
+    if (_syncController.busy) {
       _restoreAutoSync();
       return false;
     }
@@ -341,7 +341,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     }
     try {
       final st = await api.syncStatus();
-      if (st['running'] == true || _autoSyncRunning) {
+      if (st['running'] == true || _syncController.busy) {
         _restoreAutoSync();
         return false;
       }
@@ -505,6 +505,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       scope: scope,
       tab: _tabNotifier,
       config: widget.config,
+      syncController: _syncController,
       onResetConfig: widget.onResetConfig,
       onRestartLocalServer: widget.config.isStandalone
           ? _restartLocalServer
@@ -588,6 +589,7 @@ class _ShellTabs extends StatelessWidget {
     required this.scope,
     required this.tab,
     required this.config,
+    required this.syncController,
     required this.onResetConfig,
     required this.onRestartLocalServer,
     required this.updateController,
@@ -598,6 +600,7 @@ class _ShellTabs extends StatelessWidget {
   final LibraryScope scope;
   final ValueListenable<int> tab;
   final AppConfig config;
+  final SyncController syncController;
   final Future<void> Function() onResetConfig;
   final Future<void> Function()? onRestartLocalServer;
   final UpdateController updateController;
@@ -616,6 +619,7 @@ class _ShellTabs extends StatelessWidget {
           AdminPage(
             api: api,
             active: index == 3,
+            syncController: syncController,
             onRestartLocalServer: onRestartLocalServer,
           ),
           SettingsPage(

@@ -908,8 +908,8 @@ class ApiClient {
     await _request('PUT', '/api/sync/config', body: {'base_url': baseUrl});
   }
 
-  /// 双向同步：先把本机用户数据（观看进度/收藏/评分等）推回主后端合并，
-  /// 再下载后端最新整包快照（≈3GB，局域网约数分钟）；返回后需重启本地服务应用。
+  /// 双向同步：先推送本机用户数据（观看进度/收藏/评分等）到主后端合并，
+  /// 再拉取数据库快照与新增/变更的图片；返回后需重启本地服务应用。
   Future<Map<String, dynamic>> syncRun() async {
     final j = await _request(
       'POST',

@@ -147,23 +147,58 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		Images:        images,
 	})
 
-	w.Header().Set("Content-Type", "application/x-tar")
-	w.Header().Set("Content-Disposition", `attachment; filename="vela-sync.tar"`)
-	tw := tar.NewWriter(w)
+	// Build the archive in tmp first so the response has an exact
+	// Content-Length: the puller uses it to show download progress. Errors
+	// while building can still be reported as a normal HTTP error.
+	archive := filepath.Join(tmpDir, fmt.Sprintf("sync-export-%d.tar", time.Now().UnixNano()))
+	_ = os.Remove(archive)
+	defer os.Remove(archive)
+	af, err := os.Create(archive)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tw := tar.NewWriter(af)
 	if err := writeTarBytes(tw, syncArchiveManifest, manJSON); err != nil {
-		slog.Warn("sync export stopped", "err", err)
+		_ = af.Close()
+		writeError(w, http.StatusInternalServerError, "export manifest: "+err.Error())
 		return
 	}
 	if err := writeTarFile(tw, snap, syncArchiveDB); err != nil {
-		slog.Warn("sync export stopped", "err", err)
+		_ = af.Close()
+		writeError(w, http.StatusInternalServerError, "export database: "+err.Error())
 		return
 	}
 	if err := writeTarTree(tw, filepath.Join(s.dataDir, "folder-covers"), "folder-covers"); err != nil {
-		slog.Warn("sync export stopped", "dir", "folder-covers", "err", err)
+		_ = af.Close()
+		writeError(w, http.StatusInternalServerError, "export folder covers: "+err.Error())
 		return
 	}
 	if err := tw.Close(); err != nil {
-		slog.Warn("sync export close", "err", err)
+		_ = af.Close()
+		writeError(w, http.StatusInternalServerError, "export close: "+err.Error())
+		return
+	}
+	if err := af.Close(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", `attachment; filename="vela-sync.tar"`)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", st.Size()))
+	if _, err := io.Copy(w, f); err != nil {
+		slog.Warn("sync export stopped", "err", err)
 	}
 }
 
@@ -383,6 +418,31 @@ type syncState struct {
 	LastMergedW int    `json:"last_merged_work_state,omitempty"`
 }
 
+// syncProgressState is the in-memory progress of the sync running on this
+// machine, exposed by GET /api/sync/status for the desktop progress bar.
+// Phase is one of pushing, preparing, downloading_db, downloading_images or
+// saving; done/total are bytes for the current phase (total 0 means unknown),
+// and images_done/images_total count originals fetched.
+type syncProgressState struct {
+	Phase       string `json:"phase,omitempty"`
+	Done        int64  `json:"done,omitempty"`
+	Total       int64  `json:"total,omitempty"`
+	ImagesDone  int    `json:"images_done,omitempty"`
+	ImagesTotal int    `json:"images_total,omitempty"`
+}
+
+func (s *server) setSyncProgress(p syncProgressState) {
+	s.syncProgMu.Lock()
+	s.syncProg = p
+	s.syncProgMu.Unlock()
+}
+
+func (s *server) getSyncProgress() syncProgressState {
+	s.syncProgMu.Lock()
+	defer s.syncProgMu.Unlock()
+	return s.syncProg
+}
+
 const syncStateFile = "sync.json"
 
 type syncWorkKey struct {
@@ -455,6 +515,7 @@ func validateSyncBase(base string) (string, error) {
 
 func (s *server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.readSyncState()
+	prog := s.getSyncProgress()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured":             st.BaseURL != "",
 		"base_url":               st.BaseURL,
@@ -466,6 +527,11 @@ func (s *server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 		"last_merged_progress":   st.LastMergedP,
 		"last_merged_work_state": st.LastMergedW,
 		"running":                s.syncRunning.Load(),
+		"phase":                  prog.Phase,
+		"done":                   prog.Done,
+		"total":                  prog.Total,
+		"images_done":            prog.ImagesDone,
+		"images_total":           prog.ImagesTotal,
 	})
 }
 
@@ -721,12 +787,13 @@ FROM work`
 	return req, wrows.Err()
 }
 
-func downloadSyncArchive(ctx context.Context, base, dst string) (int64, error) {
+func (s *server) downloadSyncArchive(ctx context.Context, base, dst string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
 	part := dst + ".part"
 	_ = os.Remove(part)
+	s.setSyncProgress(syncProgressState{Phase: "preparing"})
 	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/sync/export", nil)
 	if err != nil {
 		return 0, fmt.Errorf("base_url 无效：%w", err)
@@ -743,7 +810,32 @@ func downloadSyncArchive(ctx context.Context, base, dst string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, copyErr := io.Copy(f, resp.Body)
+	total := resp.ContentLength
+	if total < 0 {
+		total = 0
+	}
+	s.setSyncProgress(syncProgressState{Phase: "downloading_db", Total: total})
+	buf := make([]byte, 256*1024)
+	var n int64
+	var copyErr error
+	for {
+		nr, rerr := resp.Body.Read(buf)
+		if nr > 0 {
+			if _, werr := f.Write(buf[:nr]); werr != nil {
+				copyErr = werr
+				break
+			}
+			n += int64(nr)
+			s.setSyncProgress(syncProgressState{Phase: "downloading_db", Done: n, Total: total})
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			copyErr = rerr
+			break
+		}
+	}
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(part)
@@ -788,7 +880,7 @@ func (s *server) runSync(ctx context.Context, base string) (map[string]any, erro
 	}
 
 	dst := filepath.Join(s.dataDir, "tmp", syncIncomingName)
-	n, err := downloadSyncArchive(ctx, base, dst)
+	n, err := s.downloadSyncArchive(ctx, base, dst)
 	if err != nil {
 		return nil, err
 	}
@@ -808,6 +900,7 @@ func (s *server) runSync(ctx context.Context, base string) (map[string]any, erro
 		_ = os.Remove(dst)
 		return nil, err
 	}
+	s.setSyncProgress(syncProgressState{Phase: "saving"})
 	if err := s.writePrevSyncManifest(manifest); err != nil {
 		_ = os.Remove(dst)
 		return nil, fmt.Errorf("保存同步清单失败：%w", err)
@@ -898,11 +991,31 @@ func (s *server) pullSyncImages(ctx context.Context, base string, man syncManife
 		return 0, 0, nil
 	}
 	paths := slices.Sorted(maps.Keys(want))
+	totalImages := len(want)
+	var wantBytes int64
+	for _, e := range want {
+		wantBytes += e.Size
+	}
+	s.setSyncProgress(syncProgressState{
+		Phase:       "downloading_images",
+		Total:       wantBytes,
+		ImagesTotal: totalImages,
+	})
 	total := 0
 	var totalBytes int64
 	for start := 0; start < len(paths); start += syncImagesBatchMax {
 		end := min(start+syncImagesBatchMax, len(paths))
-		n, b, err := s.downloadSyncImageBatch(ctx, base, paths[start:end], want)
+		baseImages := total
+		baseBytes := totalBytes
+		n, b, err := s.downloadSyncImageBatch(ctx, base, paths[start:end], want, func(count int, bytes int64) {
+			s.setSyncProgress(syncProgressState{
+				Phase:       "downloading_images",
+				Done:        baseBytes + bytes,
+				Total:       wantBytes,
+				ImagesDone:  baseImages + count,
+				ImagesTotal: totalImages,
+			})
+		})
 		if err != nil {
 			return total, totalBytes, err
 		}
@@ -912,7 +1025,7 @@ func (s *server) pullSyncImages(ctx context.Context, base string, man syncManife
 	return total, totalBytes, nil
 }
 
-func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths []string, want map[string]syncImageEntry) (int, int64, error) {
+func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths []string, want map[string]syncImageEntry, onFile func(count int, bytes int64)) (int, int64, error) {
 	body, err := json.Marshal(map[string][]string{"paths": paths})
 	if err != nil {
 		return 0, 0, err
@@ -983,6 +1096,9 @@ func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths 
 		}
 		count++
 		bytesWritten += n
+		if onFile != nil {
+			onFile(count, bytesWritten)
+		}
 	}
 }
 
@@ -1015,7 +1131,11 @@ func (s *server) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.syncMu.Unlock()
 	s.syncRunning.Store(true)
-	defer s.syncRunning.Store(false)
+	s.setSyncProgress(syncProgressState{Phase: "pushing"})
+	defer func() {
+		s.syncRunning.Store(false)
+		s.setSyncProgress(syncProgressState{})
+	}()
 	st := s.readSyncState()
 	if st.BaseURL == "" {
 		writeError(w, http.StatusBadRequest, "请先填写后端地址")

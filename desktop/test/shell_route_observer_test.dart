@@ -473,7 +473,10 @@ void main() {
                 await _pumpReal(tester, 600);
                 expect(tester.takeException(), isNull);
                 expect(find.byType(FoldersPage), findsOneWidget);
-                expect(find.byType(HomePage, skipOffstage: false), findsOneWidget);
+                expect(
+                  find.byType(HomePage, skipOffstage: false),
+                  findsOneWidget,
+                );
                 // 可见子树只有当前 tab 的 Navigator；未销毁的全部挂载 Navigator 为 2 个。
                 expect(innerNavFinder, findsOneWidget);
                 expect(mountedNavFinder, findsNWidgets(2));

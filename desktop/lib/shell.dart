@@ -309,20 +309,34 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   /// 就自动双向同步一次（完成后重启本地服务应用新数据）；不通则每分钟重试。
   Future<void> _tryAutoSync() async {
     final api = _api;
-    if (api == null || _autoSyncSuspended || !mounted || _syncController.busy) {
+    if (api == null ||
+        _autoSyncSuspended ||
+        !mounted ||
+        _syncController.busy ||
+        _syncController.suppressAutoSync) {
       return;
     }
     ApiClient? probe;
     try {
       final st = await api.syncStatus();
-      if (_autoSyncSuspended || !mounted || _syncController.busy) return;
+      if (_autoSyncSuspended ||
+          !mounted ||
+          _syncController.busy ||
+          _syncController.suppressAutoSync) {
+        return;
+      }
       final base = asStr(st['base_url']);
       if (base.isEmpty || st['running'] == true) return;
       if (_syncedRecently(asStr(st['last_sync_at']))) return;
       probe = ApiClient(base);
       if (!await probe.ping()) return;
-      if (_autoSyncSuspended || !mounted || _syncController.busy) return;
-      await _syncController.runSync();
+      if (_autoSyncSuspended ||
+          !mounted ||
+          _syncController.busy ||
+          _syncController.suppressAutoSync) {
+        return;
+      }
+      await _syncController.runSync(manual: false);
     } catch (_) {
       // 连不上/同步失败：保持静默，下一分钟再试；设置页可手动同步看错误。
     } finally {
@@ -567,8 +581,21 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
                   _TopBar(
                     tab: _shellNav.currentTab,
                     canPop: _shellNav.canPopCurrent,
-                    onBack: _shellNav.popCurrent,
-                    onTab: _shellNav.selectTab,
+                    onBack: () {
+                      if (hasOpenAppDialog) {
+                        dismissOpenAppDialogs();
+                      } else {
+                        _shellNav.popCurrent();
+                      }
+                    },
+                    onTab: (i) {
+                      if (hasOpenAppDialog) {
+                        dismissOpenAppDialogs();
+                        // 弹窗开着时点当前 tab 只关弹窗，不触发 selectTab 的「回根」。
+                        if (i == _shellNav.currentTab) return;
+                      }
+                      _shellNav.selectTab(i);
+                    },
                     subtitle: widget.config.isStandalone ? '独立模式' : null,
                   ),
                 ),
@@ -674,20 +701,20 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       1 => FoldersPage(api: api, scope: scope),
       2 => SearchPage(api: api, scope: scope),
       3 => AdminPage(
-          api: api,
-          active: _shellNav.currentTab == ShellNavigation.adminTabIndex,
-          syncController: _syncController,
-          onRestartLocalServer: widget.config.isStandalone
-              ? _restartLocalServer
-              : null,
-        ),
+        api: api,
+        active: _shellNav.currentTab == ShellNavigation.adminTabIndex,
+        syncController: _syncController,
+        onRestartLocalServer: widget.config.isStandalone
+            ? _restartLocalServer
+            : null,
+      ),
       4 => SettingsPage(
-          api: api,
-          config: widget.config,
-          onResetConfig: widget.onResetConfig,
-          updateController: _updateController,
-          updateHost: updateHost,
-        ),
+        api: api,
+        config: widget.config,
+        onResetConfig: widget.onResetConfig,
+        updateController: _updateController,
+        updateHost: updateHost,
+      ),
       _ => const SizedBox.shrink(),
     };
   }
@@ -705,19 +732,11 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         enabled: visible,
         child: Navigator(
           key: _shellNav.tabNavKey(i),
-          observers: [
-            _shellNav.routeObserver(i),
-            _shellNav.stackObserver(i),
-          ],
+          observers: [_shellNav.routeObserver(i), _shellNav.stackObserver(i)],
           onGenerateRoute: (settings) => MaterialPageRoute<void>(
             settings: settings,
             builder: (_) => velaSelectionArea(
-              _buildTabRoot(
-                i,
-                _api ?? api,
-                _scope ?? scope,
-                updateHost,
-              ),
+              _buildTabRoot(i, _api ?? api, _scope ?? scope, updateHost),
             ),
           ),
         ),
@@ -1402,7 +1421,13 @@ class _SideAdminRail extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 2),
                   child: InkWell(
                     key: adminNavItemKey(item.$1),
-                    onTap: () => ctrl.openTab(item.$1),
+                    onTap: () {
+                      ctrl.openTab(item.$1);
+                      // 管理 tab 内可能已 push 库浏览/演员详情盖在 AdminPage 上：
+                      // 点左栏菜单同时把管理栈退回根，菜单切换才看得见。
+                      ShellNavigationScope.maybeOf(context)
+                          ?.popToRoot(ShellNavigation.adminTabIndex);
+                    },
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       height: 36,
@@ -1418,7 +1443,9 @@ class _SideAdminRail extends StatelessWidget {
                           Icon(
                             item.$3,
                             size: 17,
-                            color: active ? VelaColors.accent : VelaColors.muted,
+                            color: active
+                                ? VelaColors.accent
+                                : VelaColors.muted,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1431,7 +1458,9 @@ class _SideAdminRail extends StatelessWidget {
                                 fontWeight: active
                                     ? FontWeight.w600
                                     : FontWeight.w400,
-                                color: active ? VelaColors.fg : VelaColors.muted,
+                                color: active
+                                    ? VelaColors.fg
+                                    : VelaColors.muted,
                               ),
                             ),
                           ),
@@ -1477,7 +1506,11 @@ class _TopAdminRail extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 6),
                     child: InkWell(
                       key: adminNavItemKey(t.$1),
-                      onTap: () => ctrl.openTab(t.$1),
+                      onTap: () {
+                        ctrl.openTab(t.$1);
+                        ShellNavigationScope.maybeOf(context)
+                            ?.popToRoot(ShellNavigation.adminTabIndex);
+                      },
                       borderRadius: BorderRadius.circular(999),
                       child: Container(
                         padding: const EdgeInsets.symmetric(

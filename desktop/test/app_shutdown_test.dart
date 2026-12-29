@@ -87,28 +87,25 @@ void main() {
     },
   );
 
-  test(
-    'concurrent stopLocalServer calls deduplicate in flight and run again later',
-    () async {
-      var stopCount = 0;
-      Future<void> bgStopper() async {
-        stopCount++;
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
+  test('concurrent stopLocalServer calls deduplicate in flight and run again later', () async {
+    var stopCount = 0;
+    Future<void> bgStopper() async {
+      stopCount++;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
 
-      AppShutdown.registerBackgroundStopper(bgStopper);
-      try {
-        await Future.wait<void>([
-          AppShutdown.stopLocalServer(),
-          AppShutdown.stopLocalServer(),
-        ]);
-        expect(stopCount, 1, reason: '进行中的停机事务必须并发去重');
+    AppShutdown.registerBackgroundStopper(bgStopper);
+    try {
+      await Future.wait<void>([
+        AppShutdown.stopLocalServer(),
+        AppShutdown.stopLocalServer(),
+      ]);
+      expect(stopCount, 1, reason: '进行中的停机事务必须并发去重');
 
-        await AppShutdown.stopLocalServer();
-        expect(stopCount, 2, reason: '上一轮完成后必须允许新一轮停机');
-      } finally {
-        AppShutdown.unregisterBackgroundStopper(bgStopper);
-      }
-    },
-  );
+      await AppShutdown.stopLocalServer();
+      expect(stopCount, 2, reason: '上一轮完成后必须允许新一轮停机');
+    } finally {
+      AppShutdown.unregisterBackgroundStopper(bgStopper);
+    }
+  });
 }

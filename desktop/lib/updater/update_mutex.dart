@@ -31,10 +31,18 @@ typedef _OpenMutexWNative = IntPtr Function(Uint32, Int32, Pointer<Utf16>);
 typedef _OpenMutexWDart = int Function(int, int, Pointer<Utf16>);
 typedef _CloseHandleNative = Int32 Function(IntPtr);
 typedef _CloseHandleDart = int Function(int);
-typedef _MessageBoxWNative =
-    Int32 Function(IntPtr, Pointer<Utf16>, Pointer<Utf16>, Uint32);
-typedef _MessageBoxWDart =
-    int Function(int, Pointer<Utf16>, Pointer<Utf16>, int);
+typedef _MessageBoxWNative = Int32 Function(
+  IntPtr,
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Uint32,
+);
+typedef _MessageBoxWDart = int Function(
+  int,
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  int,
+);
 
 const int _synchronize = 0x00100000;
 

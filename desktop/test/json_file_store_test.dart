@@ -233,9 +233,8 @@ void main() {
     () async {
       final dir = await makeTempDir();
       final path = joinPath(dir, 'prefs_slow.json');
-      await File(
-        path,
-      ).writeAsString('{"subtitleSize": 28, "rate": 1.75, "muted": true}');
+      await File(path)
+          .writeAsString('{"subtitleSize": 28, "rate": 1.75, "muted": true}');
 
       PlayerPrefs.debugPathOverride = path;
       PlayerPrefs.resetForTesting();

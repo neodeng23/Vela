@@ -248,7 +248,8 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   PageRoute<dynamic>? _hostRoute;
   RouteObserver<PageRoute<dynamic>>? _hostObserver;
   bool _tabVisible = true;
-  late final Future<void> Function() _progressFlusher = _saveProgress;
+  late final Future<void> Function() _progressFlusher = () =>
+      _saveProgress(force: true);
 
   @override
   void didChangeDependencies() {
@@ -266,16 +267,30 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     }
     final tabVisible = TabVisibilityScope.isVisibleOf(context);
     if (_tabVisible && !tabVisible) {
-      unawaited(_player.pause());
+      _suspendPlayback();
     }
     _tabVisible = tabVisible;
   }
+
+  // 切 tab 或 push 新页把播放器盖住/隐藏时：暂停并收起挂在根 Overlay 上的
+  // 窗口全屏黑层（否则新 tab 会被旧播放器的黑层整片盖住）。转封装轮询继续跑，
+  // 完成后 _isPlaybackForeground 为 false 会以 play:false 静默加载、不抢焦点。
+  void _suspendPlayback() {
+    unawaited(_player.pause());
+    if (_windowFullscreen) {
+      _winFsController.hide();
+      if (mounted) setState(() => _windowFullscreen = false);
+    }
+  }
+
+  bool get _isPlaybackForeground =>
+      !_disposed && mounted && _tabVisible && (_hostRoute?.isCurrent ?? true);
 
   // 从详情页跳到演员/标签等新页面时，当前页被盖住：立即暂停，别在底下继续出声。
   @override
   void didPushNext() {
     if (_disposed) return;
-    unawaited(_player.pause());
+    _suspendPlayback();
   }
 
   @override
@@ -415,7 +430,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       if (_disposed) return;
       _nativeTracks = null;
       _appliedExternalSubUrl = null;
-      await _player.open(Media(url), play: true);
+      // 若用户在 plan 请求/转封装等待期间切走了 tab 或 push 了新页，不要
+      // 在隐藏 tab 里自动开播出声，也不要把焦点抢回隐藏页面。
+      final playNow = _isPlaybackForeground;
+      await _player.open(Media(url), play: playNow);
       if (resumeAt != null && resumeAt.inSeconds > 2) {
         _programmaticSeek = true;
         await _player.seek(resumeAt);
@@ -428,8 +446,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         _maybeShowResumePrompt(0);
       }
       await _applyTracksToPlayer();
-      _focusNode.requestFocus();
-      _bumpControls();
+      if (playNow) {
+        _focusNode.requestFocus();
+        _bumpControls();
+      }
       if (mounted) setState(() {});
     } catch (e) {
       if (!_disposed) {
@@ -477,7 +497,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     }
   }
 
-  Future<void> _saveProgress() async {
+  Future<void> _saveProgress({bool force = false}) async {
+    // 后台不可见 tab 里的定时进度保存由 AppShutdown 的 flusher 在关机时兜底，
+    // 不在隐藏页每 5s 反复 POST 同一个暂停位置；关机落盘（force）照常执行。
+    if (!force && !_tabVisible) return;
     if (!_opened || !_resumeResolved) return;
     final pos = _player.state.position.inSeconds;
     final dur = _player.state.duration.inSeconds;

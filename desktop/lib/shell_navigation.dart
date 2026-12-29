@@ -139,9 +139,8 @@ class ShellNavigationScope extends InheritedNotifier<ShellNavigation> {
   }) : super(notifier: navigation);
 
   /// Lookup without registering a build dependency (for tap handlers).
-  static ShellNavigation? maybeOf(BuildContext context) => context
-      .findAncestorWidgetOfExactType<ShellNavigationScope>()
-      ?.notifier;
+  static ShellNavigation? maybeOf(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<ShellNavigationScope>()?.notifier;
 }
 
 /// Tells a tab subtree whether its top-level tab is currently visible.

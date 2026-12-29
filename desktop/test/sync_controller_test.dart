@@ -263,9 +263,7 @@ class _FakeSyncApi extends ApiClient {
   void close() {}
 }
 
-Future<_Harness> _attach({
-  Future<void> Function(_Harness h)? restart,
-}) async {
+Future<_Harness> _attach({Future<void> Function(_Harness h)? restart}) async {
   final server = await _FakeSyncServer.start();
   final api = ApiClient(server.baseUrl);
   final controller = SyncController();
@@ -677,10 +675,7 @@ void main() {
     api.state['images_total'] = 20;
     await _pumpUntil(
       tester,
-      () => find
-          .text('同步中 · 检查本机图片 5/20 张')
-          .evaluate()
-          .isNotEmpty,
+      () => find.text('同步中 · 检查本机图片 5/20 张').evaluate().isNotEmpty,
     );
     expect(find.text('25%'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '暂停'), findsOneWidget);
@@ -690,10 +685,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '暂停'));
     await _pumpUntil(
       tester,
-      () => find
-          .text('已暂停 · 检查本机图片 5/20 张')
-          .evaluate()
-          .isNotEmpty,
+      () => find.text('已暂停 · 检查本机图片 5/20 张').evaluate().isNotEmpty,
     );
     expect(find.widgetWithText(FilledButton, '继续'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '暂停'), findsNothing);
@@ -704,10 +696,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '继续'));
     await _pumpUntil(
       tester,
-      () => find
-          .text('同步中 · 检查本机图片 5/20 张')
-          .evaluate()
-          .isNotEmpty,
+      () => find.text('同步中 · 检查本机图片 5/20 张').evaluate().isNotEmpty,
     );
     expect(find.widgetWithText(OutlinedButton, '暂停'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '继续'), findsNothing);
@@ -718,7 +707,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(
-      find.text('已下载并校验的图片会保留，不会应用半成品数据库，下次同步会继续。确定取消本次同步？'),
+      find.text('已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库，本次运行内也不会自动重新同步。确定取消？'),
       findsOneWidget,
     );
     final confirmBtn = tester.widget<FilledButton>(
@@ -733,7 +722,7 @@ void main() {
     await _pumpUntil(
       tester,
       () => find
-          .text('已取消同步，已下载并校验的图片会保留，下次同步会继续')
+          .textContaining('已取消同步（已下载图片已保留，下次只补剩余；本次运行不再自动重跑）')
           .evaluate()
           .isNotEmpty,
     );

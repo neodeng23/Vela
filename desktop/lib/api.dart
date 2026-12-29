@@ -214,9 +214,9 @@ class ApiClient {
 
   Future<List<Library>> libraries() async {
     final j = await _request('GET', '/api/libraries');
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(Library.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(Library.fromJson)
+        .toList();
   }
 
   Future<WorkPage> works({
@@ -272,9 +272,9 @@ class ApiClient {
           ? {'library': '0'}
           : (libraryIds.isEmpty ? null : {'library': libraryIds.join(',')}),
     );
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(ContinueItem.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(ContinueItem.fromJson)
+        .toList();
   }
 
   Future<void> saveProgress(
@@ -335,9 +335,9 @@ class ApiClient {
 
   Future<List<LibraryCategory>> categories(int libraryId) async {
     final j = await _request('GET', '/api/libraries/$libraryId/categories');
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(LibraryCategory.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(LibraryCategory.fromJson)
+        .toList();
   }
 
   Future<SeriesDetail> series(int id) async {
@@ -363,9 +363,9 @@ class ApiClient {
       '/api/libraries/$libraryId/folders/media',
       query: {'path': path},
     );
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(FolderCoverCandidate.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(FolderCoverCandidate.fromJson)
+        .toList();
   }
 
   Future<void> setFolderCoverWork(
@@ -433,9 +433,9 @@ class ApiClient {
 
   Future<List<MergeCandidate>> mergeCandidates(int id) async {
     final j = await _request('GET', '/api/persons/$id/merge-candidates');
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(MergeCandidate.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(MergeCandidate.fromJson)
+        .toList();
   }
 
   Future<void> dismissMergeCandidate({
@@ -462,9 +462,9 @@ class ApiClient {
 
   Future<List<GfriendsItem>> gfriends(int id) async {
     final j = await _request('GET', '/api/persons/$id/gfriends');
-    return asMapList(
-      j is Map ? j['items'] : null,
-    ).map(GfriendsItem.fromJson).toList();
+    return asMapList(j is Map ? j['items'] : null)
+        .map(GfriendsItem.fromJson)
+        .toList();
   }
 
   Future<void> setAvatarUrl(
@@ -918,11 +918,7 @@ class ApiClient {
   /// 运行期间可能因暂停长时间挂起，故不设总超时；取消时返回
   /// `{"ok":false,"canceled":true}`。
   Future<Map<String, dynamic>> syncRun() async {
-    final j = await _request(
-      'POST',
-      '/api/sync/run',
-      timeout: Duration.zero,
-    );
+    final j = await _request('POST', '/api/sync/run', timeout: Duration.zero);
     return asMap(j);
   }
 

@@ -139,6 +139,9 @@ class PlayerPrefs {
   }
 
   static Future<void> save() async {
+    // 先把磁盘已有值读进静态字段（_dirty 里本次会话已改过的字段保持内存值），
+    // 避免关窗/同步重启在未打开播放器时把偏好全写成默认值。
+    await ensureLoaded();
     final snapshot = <String, dynamic>{
       'volume': _volume,
       'muted': _muted,

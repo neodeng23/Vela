@@ -607,9 +607,7 @@ void main() {
           expect(find.byKey(adminNavItemKey(t.$1)), findsNothing);
         }
         expect(
-          find.byWidgetPredicate(
-            (w) => w is SizedBox && w.width == 208,
-          ),
+          find.byWidgetPredicate((w) => w is SizedBox && w.width == 208),
           findsNothing,
         );
 
@@ -627,9 +625,7 @@ void main() {
         await _pumpReal(tester, 600);
 
         expect(find.byType(FoldersPage), findsOneWidget);
-        final folders = tester.widget<FoldersPage>(
-          find.byType(FoldersPage),
-        );
+        final folders = tester.widget<FoldersPage>(find.byType(FoldersPage));
         expect(folders.initialLibraryId, 1);
         expect(tester.takeException(), isNull);
 

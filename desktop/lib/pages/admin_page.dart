@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../library_scope.dart';
 import '../models.dart';
 import '../shell_navigation.dart';
 import '../sync_controller.dart';
@@ -94,7 +95,9 @@ class _AdminPageState extends State<AdminPage> {
   Widget _body() {
     final nav = _nav!;
     final effectiveActive =
-        widget.active && TabVisibilityScope.isVisibleOf(context);
+        widget.active &&
+        TabVisibilityScope.isVisibleOf(context) &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
     return switch (nav.currentTab) {
       'overview' => _OverviewTab(
         api: widget.api,

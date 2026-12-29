@@ -271,7 +271,8 @@ Future<void> _waitFor(WidgetTester tester, bool Function() cond) async {
   await tester.pump();
 }
 
-Future<({HttpServer server, String base, ApiClient api})> _startMockEnv() async {
+Future<({HttpServer server, String base, ApiClient api})>
+_startMockEnv() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((req) {
     _serveMockApi(req);
@@ -297,10 +298,7 @@ Future<({HttpServer server, String base, ApiClient api})> _startMockEnv() async 
   return (server: server, base: base, api: api);
 }
 
-Future<void> _pumpShell(
-  WidgetTester tester,
-  String base,
-) async {
+Future<void> _pumpShell(WidgetTester tester, String base) async {
   await tester.pumpWidget(
     MaterialApp(
       title: 'Vela',
@@ -315,10 +313,7 @@ Future<void> _pumpShell(
   await _pumpReal(tester, 800);
 }
 
-Future<void> _cleanUpShell(
-  WidgetTester tester,
-  HttpServer server,
-) async {
+Future<void> _cleanUpShell(WidgetTester tester, HttpServer server) async {
   try {
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpReal(tester, 400);
@@ -338,343 +333,320 @@ void main() {
     } catch (_) {}
   });
 
-  testWidgets(
-    '进详情切顶栏再切回详情保留 + 返回只 pop 当前 tab',
-    (tester) async {
-      final env = await _startMockEnv();
-      final server = env.server;
-      final api = env.api;
-      addTearDown(tester.view.reset);
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
+  testWidgets('进详情切顶栏再切回详情保留 + 返回只 pop 当前 tab', (tester) async {
+    final env = await _startMockEnv();
+    final server = env.server;
+    final api = env.api;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
 
-      Object? bodyError;
-      StackTrace? bodyStack;
-      try {
-        await tester
-            .runAsync(() async {
-              try {
-                await _pumpShell(tester, env.base);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(HomePage), findsOneWidget);
+    Object? bodyError;
+    StackTrace? bodyStack;
+    try {
+      await tester
+          .runAsync(() async {
+            try {
+              await _pumpShell(tester, env.base);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(HomePage), findsOneWidget);
 
-                final shellNav = ShellNavigationScope.maybeOf(
-                  tester.element(find.byKey(shellTabButtonKey(0))),
-                )!;
-                expect(shellNav.currentTab, ShellNavigation.homeTabIndex);
-                expect(shellNav.canPopCurrent, isFalse);
+              final shellNav = ShellNavigationScope.maybeOf(
+                tester.element(find.byKey(shellTabButtonKey(0))),
+              )!;
+              expect(shellNav.currentTab, ShellNavigation.homeTabIndex);
+              expect(shellNav.canPopCurrent, isFalse);
 
-                // 切到内容 tab：懒挂载内容栈并显示 FoldersPage。
-                await tester.tap(find.byKey(shellTabButtonKey(1)));
-                await _waitFor(
-                  tester,
-                  () => find.byType(FoldersPage).evaluate().isNotEmpty,
-                );
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(FoldersPage), findsOneWidget);
+              // 切到内容 tab：懒挂载内容栈并显示 FoldersPage。
+              await tester.tap(find.byKey(shellTabButtonKey(1)));
+              await _waitFor(
+                tester,
+                () => find.byType(FoldersPage).evaluate().isNotEmpty,
+              );
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(FoldersPage), findsOneWidget);
 
-                // 在内容 tab 自己的 Navigator 上 push 真实作品详情页。
-                unawaited(
-                  Navigator.of(tester.element(find.byType(FoldersPage))).push(
-                    velaPageRoute<void>(
-                      builder: (_) => WorkDetailPage(
-                        api: api,
-                        workId: 101,
-                        title: '测试影片',
-                      ),
-                    ),
+              // 在内容 tab 自己的 Navigator 上 push 真实作品详情页。
+              unawaited(
+                Navigator.of(tester.element(find.byType(FoldersPage))).push(
+                  velaPageRoute<void>(
+                    builder: (_) =>
+                        WorkDetailPage(api: api, workId: 101, title: '测试影片'),
                   ),
-                );
-                await _waitFor(
-                  tester,
-                  () => find
-                      .widgetWithText(TextButton, '首页')
+                ),
+              );
+              await _waitFor(
+                tester,
+                () =>
+                    find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
+              );
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(WorkDetailPage), findsOneWidget);
+              expect(find.widgetWithText(TextButton, '首页'), findsOneWidget);
+              expect(shellNav.canPopCurrent, isTrue);
+
+              // 切到顶栏首页：首页显示，详情页保留在内容 tab 栈内（不销毁、不可见）。
+              await tester.tap(find.byKey(shellTabButtonKey(0)));
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(HomePage), findsOneWidget);
+              expect(
+                find.byType(WorkDetailPage, skipOffstage: false),
+                findsOneWidget,
+              );
+              expect(find.byType(WorkDetailPage), findsNothing);
+
+              // 切回内容 tab：详情页原样回来，且本 tab 栈仍可 pop。
+              await tester.tap(find.byKey(shellTabButtonKey(1)));
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(WorkDetailPage), findsOneWidget);
+              expect(
+                Navigator.of(tester.element(find.byType(WorkDetailPage)))
+                    .canPop(),
+                isTrue,
+              );
+              expect(shellNav.canPopCurrent, isTrue);
+
+              // 详情页面包屑「首页」→ goHome()：切回首页 tab 并回首页根路由。
+              await tester.tap(find.widgetWithText(TextButton, '首页'));
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(HomePage), findsOneWidget);
+              expect(shellNav.currentTab, ShellNavigation.homeTabIndex);
+
+              // 顶栏返回按钮只 pop 当前 tab 的栈。
+              await tester.tap(find.byKey(shellTabButtonKey(1)));
+              await _pumpReal(tester, 600);
+              shellNav.popToRoot(1);
+              await _pumpReal(tester, 600);
+              expect(shellNav.currentTab, 1);
+              expect(shellNav.canPopCurrent, isFalse);
+              expect(find.byType(VelaBackButton), findsNothing);
+
+              unawaited(
+                Navigator.of(tester.element(find.byType(FoldersPage))).push(
+                  velaPageRoute<void>(
+                    builder: (_) =>
+                        const Scaffold(body: Center(child: Text('占位详情'))),
+                  ),
+                ),
+              );
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.text('占位详情'), findsOneWidget);
+              expect(shellNav.canPopCurrent, isTrue);
+              expect(find.byType(VelaBackButton), findsOneWidget);
+
+              await tester.tap(find.byType(VelaBackButton));
+              // 退场动画约 450ms 且首帧只记录起始时间：循环推进直到路由真正移出 Overlay。
+              final backDeadline = DateTime.now().add(
+                const Duration(seconds: 5),
+              );
+              while (DateTime.now().isBefore(backDeadline) &&
+                  find
+                      .text('占位详情', skipOffstage: false)
                       .evaluate()
-                      .isNotEmpty,
-                );
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(WorkDetailPage), findsOneWidget);
-                expect(
-                  find.widgetWithText(TextButton, '首页'),
-                  findsOneWidget,
-                );
-                expect(shellNav.canPopCurrent, isTrue);
-
-                // 切到顶栏首页：首页显示，详情页保留在内容 tab 栈内（不销毁、不可见）。
-                await tester.tap(find.byKey(shellTabButtonKey(0)));
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(HomePage), findsOneWidget);
-                expect(
-                  find.byType(WorkDetailPage, skipOffstage: false),
-                  findsOneWidget,
-                );
-                expect(find.byType(WorkDetailPage), findsNothing);
-
-                // 切回内容 tab：详情页原样回来，且本 tab 栈仍可 pop。
-                await tester.tap(find.byKey(shellTabButtonKey(1)));
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(WorkDetailPage), findsOneWidget);
-                expect(
-                  Navigator.of(
-                    tester.element(find.byType(WorkDetailPage)),
-                  ).canPop(),
-                  isTrue,
-                );
-                expect(shellNav.canPopCurrent, isTrue);
-
-                // 详情页面包屑「首页」→ goHome()：切回首页 tab 并回首页根路由。
-                await tester.tap(find.widgetWithText(TextButton, '首页'));
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(HomePage), findsOneWidget);
-                expect(shellNav.currentTab, ShellNavigation.homeTabIndex);
-
-                // 顶栏返回按钮只 pop 当前 tab 的栈。
-                await tester.tap(find.byKey(shellTabButtonKey(1)));
-                await _pumpReal(tester, 600);
-                shellNav.popToRoot(1);
-                await _pumpReal(tester, 600);
-                expect(shellNav.currentTab, 1);
-                expect(shellNav.canPopCurrent, isFalse);
-                expect(find.byType(VelaBackButton), findsNothing);
-
-                unawaited(
-                  Navigator.of(tester.element(find.byType(FoldersPage))).push(
-                    velaPageRoute<void>(
-                      builder: (_) => const Scaffold(
-                        body: Center(child: Text('占位详情')),
-                      ),
-                    ),
-                  ),
-                );
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.text('占位详情'), findsOneWidget);
-                expect(shellNav.canPopCurrent, isTrue);
-                expect(find.byType(VelaBackButton), findsOneWidget);
-
-                await tester.tap(find.byType(VelaBackButton));
-                // 退场动画约 450ms 且首帧只记录起始时间：循环推进直到路由真正移出 Overlay。
-                final backDeadline = DateTime.now().add(
-                  const Duration(seconds: 5),
-                );
-                while (DateTime.now().isBefore(backDeadline) &&
-                    find
-                        .text('占位详情', skipOffstage: false)
-                        .evaluate()
-                        .isNotEmpty) {
-                  await Future<void>.delayed(const Duration(milliseconds: 20));
-                  await tester.pump(const Duration(milliseconds: 50));
-                }
-                expect(tester.takeException(), isNull);
-                expect(
-                  find.text('占位详情', skipOffstage: false),
-                  findsNothing,
-                );
-                expect(shellNav.canPopCurrent, isFalse);
-                expect(find.byType(VelaBackButton), findsNothing);
-                expect(
-                  Navigator.of(
-                    tester.element(find.byType(FoldersPage)),
-                  ).canPop(),
-                  isFalse,
-                );
-              } catch (e, st) {
-                bodyError = e;
-                bodyStack = st;
-              } finally {
-                await _cleanUpShell(tester, server);
+                      .isNotEmpty) {
+                await Future<void>.delayed(const Duration(milliseconds: 20));
+                await tester.pump(const Duration(milliseconds: 50));
               }
-            })
-            .timeout(const Duration(seconds: 60));
-      } finally {
-        await server.close(force: true);
-      }
+              expect(tester.takeException(), isNull);
+              expect(find.text('占位详情', skipOffstage: false), findsNothing);
+              expect(shellNav.canPopCurrent, isFalse);
+              expect(find.byType(VelaBackButton), findsNothing);
+              expect(
+                Navigator.of(tester.element(find.byType(FoldersPage))).canPop(),
+                isFalse,
+              );
+            } catch (e, st) {
+              bodyError = e;
+              bodyStack = st;
+            } finally {
+              await _cleanUpShell(tester, server);
+            }
+          })
+          .timeout(const Duration(seconds: 60));
+    } finally {
+      await server.close(force: true);
+    }
 
-      expect(tester.takeException(), isNull);
-      if (bodyError != null) {
-        Error.throwWithStackTrace(bodyError!, bodyStack!);
-      }
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+    expect(tester.takeException(), isNull);
+    if (bodyError != null) {
+      Error.throwWithStackTrace(bodyError!, bodyStack!);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets(
-    '壳左栏与管理导航槽位互斥（无双左栏）',
-    (tester) async {
-      final env = await _startMockEnv();
-      final server = env.server;
-      addTearDown(tester.view.reset);
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
+  testWidgets('壳左栏与管理导航槽位互斥（无双左栏）', (tester) async {
+    final env = await _startMockEnv();
+    final server = env.server;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
 
-      Object? bodyError;
-      StackTrace? bodyStack;
-      try {
-        await tester
-            .runAsync(() async {
-              try {
-                await _pumpShell(tester, env.base);
-                expect(tester.takeException(), isNull);
+    Object? bodyError;
+    StackTrace? bodyStack;
+    try {
+      await tester
+          .runAsync(() async {
+            try {
+              await _pumpShell(tester, env.base);
+              expect(tester.takeException(), isNull);
 
-                const sideLibraryKey = ValueKey('library-side-rail');
-                const sideAdminKey = ValueKey('admin-side-rail');
-                const topLibraryKey = ValueKey('library-top-rail');
-                const topAdminKey = ValueKey('admin-top-rail');
+              const sideLibraryKey = ValueKey('library-side-rail');
+              const sideAdminKey = ValueKey('admin-side-rail');
+              const topLibraryKey = ValueKey('library-top-rail');
+              const topAdminKey = ValueKey('admin-top-rail');
 
-                // 宽屏首页：只显示媒体库侧栏，不显示壳管理侧栏。
-                expect(find.byKey(sideLibraryKey), findsOneWidget);
-                expect(find.byKey(sideAdminKey), findsNothing);
+              // 宽屏首页：只显示媒体库侧栏，不显示壳管理侧栏。
+              expect(find.byKey(sideLibraryKey), findsOneWidget);
+              expect(find.byKey(sideAdminKey), findsNothing);
 
-                // 切到管理 tab：只显示壳管理侧栏，媒体库侧栏完全卸载。
-                await tester.tap(find.byKey(shellTabButtonKey(3)));
-                await _waitFor(
-                  tester,
-                  () => find.byType(AdminPage).evaluate().isNotEmpty,
-                );
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
-                expect(find.byType(AdminPage), findsOneWidget);
-                expect(find.byKey(sideAdminKey), findsOneWidget);
-                expect(find.byKey(sideLibraryKey), findsNothing);
+              // 切到管理 tab：只显示壳管理侧栏，媒体库侧栏完全卸载。
+              await tester.tap(find.byKey(shellTabButtonKey(3)));
+              await _waitFor(
+                tester,
+                () => find.byType(AdminPage).evaluate().isNotEmpty,
+              );
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
+              expect(find.byType(AdminPage), findsOneWidget);
+              expect(find.byKey(sideAdminKey), findsOneWidget);
+              expect(find.byKey(sideLibraryKey), findsNothing);
 
-                final adminPageElement = tester.element(
-                  find.byType(AdminPage),
-                );
-                final adminCtrl = AdminNavScope.maybeOf(adminPageElement)!;
-                expect(adminCtrl.currentTab, 'overview');
+              final adminPageElement = tester.element(find.byType(AdminPage));
+              final adminCtrl = AdminNavScope.maybeOf(adminPageElement)!;
+              expect(adminCtrl.currentTab, 'overview');
 
-                // 通过壳管理侧栏切换管理子页：控制器与子页同步更新。
-                await tester.tap(find.byKey(adminNavItemKey('libraries')));
-                await _pumpReal(tester, 600);
-                expect(adminCtrl.currentTab, 'libraries');
-                expect(
-                  find.descendant(
-                    of: find.byType(AdminPage),
-                    matching: find.text('新增媒体库'),
-                  ),
-                  findsOneWidget,
-                );
-                expect(tester.takeException(), isNull);
+              // 通过壳管理侧栏切换管理子页：控制器与子页同步更新。
+              await tester.tap(find.byKey(adminNavItemKey('libraries')));
+              await _pumpReal(tester, 600);
+              expect(adminCtrl.currentTab, 'libraries');
+              expect(
+                find.descendant(
+                  of: find.byType(AdminPage),
+                  matching: find.text('新增媒体库'),
+                ),
+                findsOneWidget,
+              );
+              expect(tester.takeException(), isNull);
 
-                await tester.tap(find.byKey(adminNavItemKey('overview')));
-                await _waitFor(
-                  tester,
-                  () => find
-                      .descendant(
-                        of: find.byType(AdminPage),
-                        matching: find.text('仪表盘'),
-                      )
-                      .evaluate()
-                      .isNotEmpty,
-                );
-                expect(adminCtrl.currentTab, 'overview');
-                expect(
-                  find.descendant(
-                    of: find.byType(AdminPage),
-                    matching: find.text('仪表盘'),
-                  ),
-                  findsOneWidget,
-                );
-                expect(tester.takeException(), isNull);
+              await tester.tap(find.byKey(adminNavItemKey('overview')));
+              await _waitFor(
+                tester,
+                () => find
+                    .descendant(
+                      of: find.byType(AdminPage),
+                      matching: find.text('仪表盘'),
+                    )
+                    .evaluate()
+                    .isNotEmpty,
+              );
+              expect(adminCtrl.currentTab, 'overview');
+              expect(
+                find.descendant(
+                  of: find.byType(AdminPage),
+                  matching: find.text('仪表盘'),
+                ),
+                findsOneWidget,
+              );
+              expect(tester.takeException(), isNull);
 
-                await tester.tap(find.byKey(adminNavItemKey('settings')));
-                await _waitFor(
-                  tester,
-                  () => find
-                      .descendant(
-                        of: find.byType(AdminPage),
-                        matching: find.text('服务端设置'),
-                      )
-                      .evaluate()
-                      .isNotEmpty,
-                );
-                expect(adminCtrl.currentTab, 'settings');
-                expect(
-                  find.descendant(
-                    of: find.byType(AdminPage),
-                    matching: find.text('服务端设置'),
-                  ),
-                  findsOneWidget,
-                );
-                expect(tester.takeException(), isNull);
+              await tester.tap(find.byKey(adminNavItemKey('settings')));
+              await _waitFor(
+                tester,
+                () => find
+                    .descendant(
+                      of: find.byType(AdminPage),
+                      matching: find.text('服务端设置'),
+                    )
+                    .evaluate()
+                    .isNotEmpty,
+              );
+              expect(adminCtrl.currentTab, 'settings');
+              expect(
+                find.descendant(
+                  of: find.byType(AdminPage),
+                  matching: find.text('服务端设置'),
+                ),
+                findsOneWidget,
+              );
+              expect(tester.takeException(), isNull);
 
-                // 窄屏（<900）：管理 tab 只显示顶部单行横向滚动管理导航。
-                tester.view.physicalSize = const Size(800, 900);
-                tester.view.devicePixelRatio = 1.0;
-                await _pumpReal(tester, 600);
-                expect(tester.takeException(), isNull);
+              // 窄屏（<900）：管理 tab 只显示顶部单行横向滚动管理导航。
+              tester.view.physicalSize = const Size(800, 900);
+              tester.view.devicePixelRatio = 1.0;
+              await _pumpReal(tester, 600);
+              expect(tester.takeException(), isNull);
 
-                final topAdminFinder = find.byKey(topAdminKey);
-                expect(topAdminFinder, findsOneWidget);
-                expect(find.byKey(topLibraryKey), findsNothing);
-                expect(find.byKey(sideLibraryKey), findsNothing);
-                expect(find.byKey(sideAdminKey), findsNothing);
+              final topAdminFinder = find.byKey(topAdminKey);
+              expect(topAdminFinder, findsOneWidget);
+              expect(find.byKey(topLibraryKey), findsNothing);
+              expect(find.byKey(sideLibraryKey), findsNothing);
+              expect(find.byKey(sideAdminKey), findsNothing);
 
-                final scrollFinder = find.descendant(
+              final scrollFinder = find.descendant(
+                of: topAdminFinder,
+                matching: find.byType(SingleChildScrollView),
+              );
+              expect(scrollFinder, findsOneWidget);
+              expect(
+                tester
+                    .widget<SingleChildScrollView>(scrollFinder)
+                    .scrollDirection,
+                Axis.horizontal,
+              );
+              expect(
+                find.descendant(
                   of: topAdminFinder,
-                  matching: find.byType(SingleChildScrollView),
-                );
-                expect(scrollFinder, findsOneWidget);
+                  matching: find.byType(Wrap),
+                ),
+                findsNothing,
+              );
+
+              final itemInkWells = find.descendant(
+                of: topAdminFinder,
+                matching: find.byType(InkWell),
+              );
+              expect(itemInkWells, findsNWidgets(kAdminFlatTabs.length));
+              final firstDy = tester.getTopLeft(itemInkWells.first).dy;
+              for (var i = 0; i < kAdminFlatTabs.length; i++) {
                 expect(
-                  tester.widget<SingleChildScrollView>(scrollFinder).scrollDirection,
-                  Axis.horizontal,
+                  tester.getTopLeft(itemInkWells.at(i)).dy,
+                  closeTo(firstDy, 0.5),
                 );
-                expect(
-                  find.descendant(
-                    of: topAdminFinder,
-                    matching: find.byType(Wrap),
-                  ),
-                  findsNothing,
-                );
-
-                final itemInkWells = find.descendant(
-                  of: topAdminFinder,
-                  matching: find.byType(InkWell),
-                );
-                expect(itemInkWells, findsNWidgets(kAdminFlatTabs.length));
-                final firstDy = tester.getTopLeft(itemInkWells.first).dy;
-                for (var i = 0; i < kAdminFlatTabs.length; i++) {
-                  expect(
-                    tester.getTopLeft(itemInkWells.at(i)).dy,
-                    closeTo(firstDy, 0.5),
-                  );
-                }
-
-                // 窄屏切回首页 tab：恢复顶部媒体库栏，顶部管理栏消失。
-                await tester.tap(find.byKey(shellTabButtonKey(0)));
-                await _pumpReal(tester, 600);
-                expect(find.byKey(topLibraryKey), findsOneWidget);
-                expect(topAdminFinder, findsNothing);
-                expect(find.byType(HomePage), findsOneWidget);
-                expect(tester.takeException(), isNull);
-
-                // 恢复宽屏尺寸。
-                tester.view.physicalSize = const Size(1440, 900);
-                tester.view.devicePixelRatio = 1.0;
-                await _pumpReal(tester, 300);
-                expect(tester.takeException(), isNull);
-              } catch (e, st) {
-                bodyError = e;
-                bodyStack = st;
-              } finally {
-                await _cleanUpShell(tester, server);
               }
-            })
-            .timeout(const Duration(seconds: 60));
-      } finally {
-        await server.close(force: true);
-      }
 
-      expect(tester.takeException(), isNull);
-      if (bodyError != null) {
-        Error.throwWithStackTrace(bodyError!, bodyStack!);
-      }
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+              // 窄屏切回首页 tab：恢复顶部媒体库栏，顶部管理栏消失。
+              await tester.tap(find.byKey(shellTabButtonKey(0)));
+              await _pumpReal(tester, 600);
+              expect(find.byKey(topLibraryKey), findsOneWidget);
+              expect(topAdminFinder, findsNothing);
+              expect(find.byType(HomePage), findsOneWidget);
+              expect(tester.takeException(), isNull);
+
+              // 恢复宽屏尺寸。
+              tester.view.physicalSize = const Size(1440, 900);
+              tester.view.devicePixelRatio = 1.0;
+              await _pumpReal(tester, 300);
+              expect(tester.takeException(), isNull);
+            } catch (e, st) {
+              bodyError = e;
+              bodyStack = st;
+            } finally {
+              await _cleanUpShell(tester, server);
+            }
+          })
+          .timeout(const Duration(seconds: 60));
+    } finally {
+      await server.close(force: true);
+    }
+
+    expect(tester.takeException(), isNull);
+    if (bodyError != null) {
+      Error.throwWithStackTrace(bodyError!, bodyStack!);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

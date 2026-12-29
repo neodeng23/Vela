@@ -159,21 +159,28 @@ class _SyncPullCardState extends State<_SyncPullCard> {
 
   String _statusLine() {
     final c = widget.controller;
-    if (c.canceled) {
-      return '已取消同步，已下载并校验的图片会保留，下次同步会继续';
-    }
     final last = asStr(c.status['last_sync_at']);
     final result = asStr(c.status['last_result']);
-    if (last.isEmpty) return '尚未同步';
-    final when = _localTime(last);
-    if (result == 'ok') {
-      final mb = _mb(asInt(c.status['last_bytes']));
-      final imgs = asInt(c.status['last_images']);
-      return '上次同步：$when · 成功（$mb MB，图片 $imgs 张）';
+    String lastText;
+    if (last.isEmpty) {
+      lastText = '尚未同步';
+    } else {
+      final when = _localTime(last);
+      if (result == 'ok') {
+        final mb = _mb(asInt(c.status['last_bytes']));
+        final imgs = asInt(c.status['last_images']);
+        lastText = '上次同步：$when · 成功（$mb MB，图片 $imgs 张）';
+      } else {
+        final err = asStr(c.status['last_error']);
+        lastText = err.isNotEmpty
+            ? '上次同步：$when · 失败：$err'
+            : '上次同步：$when · ${result.isEmpty ? '失败' : result}';
+      }
     }
-    final err = asStr(c.status['last_error']);
-    if (err.isNotEmpty) return '上次同步：$when · 失败：$err';
-    return '上次同步：$when · ${result.isEmpty ? '失败' : result}';
+    if (c.canceled) {
+      return '已取消同步（已下载图片已保留，下次只补剩余；本次运行不再自动重跑）· $lastText';
+    }
+    return lastText;
   }
 
   String _progressText() {
@@ -189,21 +196,23 @@ class _SyncPullCardState extends State<_SyncPullCard> {
           return '$head · 下载数据库 ${_mb(c.done)} / ${_mb(c.total)} MB';
         }
         return '$head · 下载数据库 ${_mb(c.done)} MB';
-      case 'checking_images': {
-        final count = c.imagesTotal > 0
-            ? '${c.imagesDone}/${c.imagesTotal} 张'
-            : '${c.imagesDone} 张';
-        return '$head · 检查本机图片 $count';
-      }
-      case 'downloading_images': {
-        final count = c.imagesTotal > 0
-            ? '${c.imagesDone}/${c.imagesTotal} 张'
-            : '${c.imagesDone} 张';
-        if (c.total > 0) {
-          return '$head · 拉取图片 $count（${_mb(c.done)} / ${_mb(c.total)} MB）';
+      case 'checking_images':
+        {
+          final count = c.imagesTotal > 0
+              ? '${c.imagesDone}/${c.imagesTotal} 张'
+              : '${c.imagesDone} 张';
+          return '$head · 检查本机图片 $count';
         }
-        return '$head · 拉取图片 $count';
-      }
+      case 'downloading_images':
+        {
+          final count = c.imagesTotal > 0
+              ? '${c.imagesDone}/${c.imagesTotal} 张'
+              : '${c.imagesDone} 张';
+          if (c.total > 0) {
+            return '$head · 拉取图片 $count（${_mb(c.done)} / ${_mb(c.total)} MB）';
+          }
+          return '$head · 拉取图片 $count';
+        }
       case 'saving':
         return '$head · 保存数据';
       case 'applying':
@@ -258,7 +267,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     final ok = await confirmAction(
       context,
       title: '取消同步',
-      message: '已下载并校验的图片会保留，不会应用半成品数据库，下次同步会继续。确定取消本次同步？',
+      message: '已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库，本次运行内也不会自动重新同步。确定取消？',
       confirmLabel: '取消同步',
       destructive: true,
     );

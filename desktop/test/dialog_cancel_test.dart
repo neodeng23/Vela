@@ -59,18 +59,19 @@ void main() {
           body: Builder(
             builder: (context) => Center(
               child: ElevatedButton(
-                onPressed: () => showAppDialog<({int? workId, bool workChanged})>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('重命名媒体文件'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(ctx).pop(null),
-                        child: const Text('取消'),
+                onPressed: () =>
+                    showAppDialog<({int? workId, bool workChanged})>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('重命名媒体文件'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(null),
+                            child: const Text('取消'),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
                 child: const Text('打开'),
               ),
             ),

@@ -93,6 +93,8 @@ class _OrganizeTabState extends State<_OrganizeTab> {
       setState(() => _jobId = jobId);
       _poll?.cancel();
       _poll = Timer.periodic(const Duration(milliseconds: 1500), (_) async {
+        if (!mounted || !TabVisibilityScope.isVisibleOf(context)) return;
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
         try {
           final j = asMap(await widget.api.job(jobId));
           if (!mounted) return;
@@ -112,9 +114,9 @@ class _OrganizeTabState extends State<_OrganizeTab> {
 
   List<Map<String, dynamic>> get _empties {
     final det = asMap(_job?['detail']);
-    return asMapList(
-      det['empty_folders'],
-    ).where((f) => !_removed.contains(asStr(f['path']))).toList();
+    return asMapList(det['empty_folders'])
+        .where((f) => !_removed.contains(asStr(f['path'])))
+        .toList();
   }
 
   bool get _jobRunning {

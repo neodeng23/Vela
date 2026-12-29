@@ -81,7 +81,6 @@ class AdminNavScope extends InheritedNotifier<AdminNavController> {
   }) : super(notifier: controller);
 
   /// Lookup without registering a build dependency.
-  static AdminNavController? maybeOf(BuildContext context) => context
-      .findAncestorWidgetOfExactType<AdminNavScope>()
-      ?.notifier;
+  static AdminNavController? maybeOf(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<AdminNavScope>()?.notifier;
 }

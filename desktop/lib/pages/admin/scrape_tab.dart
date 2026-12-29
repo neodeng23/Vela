@@ -282,9 +282,8 @@ class _ScrapeTabState extends State<_ScrapeTab> {
               if (!_editing)
                 OutlinedButton(
                   onPressed: () {
-                    _draft.text = const JsonEncoder.withIndent(
-                      '  ',
-                    ).convert(asMap(_routing['overrides']));
+                    _draft.text = const JsonEncoder.withIndent('  ')
+                        .convert(asMap(_routing['overrides']));
                     setState(() => _editing = true);
                   },
                   child: const Text('高级覆盖（JSON）'),

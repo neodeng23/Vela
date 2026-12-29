@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, immutable, protected;
 import 'package:flutter/material.dart';
@@ -223,10 +224,7 @@ class PosterCard extends StatelessWidget {
                   if (item.posterId > 0) ...[
                     if (contain)
                       ImageFiltered(
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: 18,
-                          sigmaY: 18,
-                        ),
+                        imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                         child: Opacity(
                           opacity: 0.55,
                           child: Image(
@@ -236,8 +234,7 @@ class PosterCard extends StatelessWidget {
                             ),
                             fit: BoxFit.cover,
                             filterQuality: FilterQuality.low,
-                            errorBuilder: (_, _, _) =>
-                                const SizedBox.shrink(),
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
                           ),
                         ),
                       ),
@@ -634,6 +631,27 @@ class VelaImage extends StatelessWidget {
   }
 }
 
+final Set<Route<dynamic>> _openInsetDialogRoutes = <Route<dynamic>>{};
+
+/// 当前根 Navigator 上是否有通过 [showAppDialog] 打开的应用内弹窗。
+bool get hasOpenAppDialog => _openInsetDialogRoutes.isNotEmpty;
+
+/// 关闭所有应用内弹窗（不传结果 = 取消语义），供 Shell 顶栏返回/切 tab 调用，
+/// 避免弹窗遮罩只盖顶栏以下时，顶栏点击把弹窗下层页面 pop 掉而让弹窗悬在别的页上。
+void dismissOpenAppDialogs() {
+  final routes = _openInsetDialogRoutes.toList().reversed.toList();
+  for (final r in routes) {
+    if (!r.isActive) continue;
+    final nav = r.navigator;
+    if (nav == null || !nav.mounted) continue;
+    if (r.isCurrent) {
+      nav.pop();
+    } else {
+      nav.removeRoute(r);
+    }
+  }
+}
+
 /// 应用内对话框：遮罩与内容只覆盖顶栏（VelaHeader.height）以下区域。
 /// 系统 showDialog 的根遮罩会盖住整窗，弹窗打开时点不到标题栏的最小化/
 /// 关闭；这里让标题栏保持在弹窗之上、始终可点可拖。
@@ -641,10 +659,18 @@ Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
-}) {
-  return Navigator.of(context, rootNavigator: true).push<T>(
-    _InsetDialogRoute<T>(builder: builder, dismissible: barrierDismissible),
+}) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = _InsetDialogRoute<T>(
+    builder: builder,
+    dismissible: barrierDismissible,
   );
+  _openInsetDialogRoutes.add(route);
+  try {
+    return await navigator.push<T>(route);
+  } finally {
+    _openInsetDialogRoutes.remove(route);
+  }
 }
 
 class _InsetDialogRoute<T> extends PopupRoute<T> {

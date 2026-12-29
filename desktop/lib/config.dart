@@ -58,9 +58,8 @@ class ConfigStore {
 
   static Future<void> save(AppConfig config) async {
     try {
-      await JsonFileStore(
-        desktopConfigPath(),
-      ).replace({'mode': config.mode.name, 'base_url': config.baseUrl});
+      await JsonFileStore(desktopConfigPath())
+          .replace({'mode': config.mode.name, 'base_url': config.baseUrl});
     } catch (_) {}
   }
 

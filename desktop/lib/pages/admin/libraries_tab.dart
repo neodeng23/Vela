@@ -140,6 +140,8 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                   _showCreate = false;
                 });
                 _load();
+                // 同步刷新全局 LibraryScope 缓存，让侧栏和其他页面立即看到新库。
+                unawaited(LibraryScopeScope.maybeOf(context)?.load());
               },
             ),
           ),
@@ -542,10 +544,8 @@ class _LibraryCardState extends State<_LibraryCard> {
               OutlinedButton(
                 onPressed: () => Navigator.of(context).push(
                   velaPageRoute<void>(
-                    builder: (_) => FoldersPage(
-                      api: widget.api,
-                      initialLibraryId: l.id,
-                    ),
+                    builder: (_) =>
+                        FoldersPage(api: widget.api, initialLibraryId: l.id),
                   ),
                 ),
                 style: OutlinedButton.styleFrom(

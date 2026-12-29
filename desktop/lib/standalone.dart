@@ -229,7 +229,9 @@ class StandaloneServer {
       if (token != null) {
         req.headers.set('X-Vela-Shutdown-Token', token);
       }
-      final resp = await req.close().timeout(const Duration(milliseconds: 1500));
+      final resp = await req.close().timeout(
+        const Duration(milliseconds: 1500),
+      );
       await resp.drain<void>().timeout(const Duration(milliseconds: 1500));
     } catch (_) {
       // Best-effort: stop() handles a server that does not exit afterwards.

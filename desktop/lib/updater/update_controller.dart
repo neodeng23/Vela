@@ -369,13 +369,11 @@ class UpdateController extends ChangeNotifier {
     }
 
     if (pending) {
-      _startupWarning =
-          '上次更新未完成：检测到 pending.json，但没有终态 result 且更新器未在运行。当前版本可能不是预期版本；请查看 vela-data\\updates\\updater.log，必要时按 README 使用 --recover。';
+      _startupWarning = '上次更新未完成：检测到 pending.json，但没有终态 result 且更新器未在运行。当前版本可能不是预期版本；请查看 vela-data\\updates\\updater.log，必要时按 README 使用 --recover。';
       _notify();
       return const UpdateStartupNotice(
         title: '上次更新未完成',
-        message:
-            '检测到未完成的更新事务，当前版本可能不是预期版本。请查看 vela-data\\updates\\updater.log，必要时按 README 使用 --recover。',
+        message: '检测到未完成的更新事务，当前版本可能不是预期版本。请查看 vela-data\\updates\\updater.log，必要时按 README 使用 --recover。',
       );
     }
 

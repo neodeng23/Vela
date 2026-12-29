@@ -111,7 +111,9 @@ class _MockServer {
         final ids = (body['work_ids'] as List?) ?? const [];
         payload = {
           'failed': 0,
-          'results': [for (final _ in ids) {'ok': true}],
+          'results': [
+            for (final _ in ids) {'ok': true},
+          ],
         };
       } else if (RegExp(r'^/api/libraries/\d+/folders$').hasMatch(path)) {
         final libId = int.parse(path.split('/')[3]);
@@ -244,189 +246,185 @@ void main() {
     });
   }
 
-  testWidgets(
-    '影片→文件夹→影片 保留排序、随机 seed、列表与滚动位置且不重新请求 works',
-    (tester) async {
-      setupOverrides();
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+  testWidgets('影片→文件夹→影片 保留排序、随机 seed、列表与滚动位置且不重新请求 works', (tester) async {
+    setupOverrides();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
-      final flutterErrors = <FlutterErrorDetails>[];
-      final prevOnError = FlutterError.onError;
+    final flutterErrors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
 
-      await tester
-          .runAsync(() async {
-            final mock = await _MockServer.start(
-              libraries: [
-                _libJson(1, kind: 'mixed'),
-                _libJson(2, kind: 'mixed'),
-                _libJson(3),
-                _libJson(4),
-              ],
-            );
-            final api = ApiClient(mock.baseUrl);
-            final scope = LibraryScope(api);
-            try {
-              FlutterError.onError = (d) => flutterErrors.add(d);
-              await scope.load();
-              await tester.pumpWidget(
-                MaterialApp(
-                  theme: buildVelaTheme(),
-                  home: Scaffold(body: FoldersPage(api: api, scope: scope)),
+    await tester
+        .runAsync(() async {
+          final mock = await _MockServer.start(
+            libraries: [
+              _libJson(1, kind: 'mixed'),
+              _libJson(2, kind: 'mixed'),
+              _libJson(3),
+              _libJson(4),
+            ],
+          );
+          final api = ApiClient(mock.baseUrl);
+          final scope = LibraryScope(api);
+          try {
+            FlutterError.onError = (d) => flutterErrors.add(d);
+            await scope.load();
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildVelaTheme(),
+                home: Scaffold(
+                  body: FoldersPage(api: api, scope: scope),
                 ),
-              );
-              await _waitUntil(
-                tester,
-                () =>
-                    mock.workRequests.isNotEmpty &&
-                    find.byType(PosterCard).evaluate().isNotEmpty,
-              );
-              await _pumpReal(tester, 200);
-              expect(_sortDropdownFinder(), findsOneWidget);
-              expect(
-                tester.widget<DropdownButton<String>>(_sortDropdownFinder()).value,
-                'random',
-              );
-
-              // 切到评分排序（产生多条数据以便滚动）。
+              ),
+            );
+            await _waitUntil(
+              tester,
+              () =>
+                  mock.workRequests.isNotEmpty &&
+                  find.byType(PosterCard).evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 200);
+            expect(_sortDropdownFinder(), findsOneWidget);
+            expect(
               tester
                   .widget<DropdownButton<String>>(_sortDropdownFinder())
-                  .onChanged!('rating');
-              await tester.pump();
-              await _waitUntil(
-                tester,
-                () =>
-                    find.text('共 24 部').evaluate().isNotEmpty &&
-                    find.byType(PosterCard).evaluate().isNotEmpty,
-              );
-              await _pumpReal(tester, 150);
+                  .value,
+              'random',
+            );
 
-              final scrollFinder = find
-                  .descendant(
-                    of: find.byType(FoldersPage),
-                    matching: find.byType(CustomScrollView),
+            // 切到评分排序（产生多条数据以便滚动）。
+            tester
+                .widget<DropdownButton<String>>(_sortDropdownFinder())
+                .onChanged!('rating');
+            await tester.pump();
+            await _waitUntil(
+              tester,
+              () =>
+                  find.text('共 24 部').evaluate().isNotEmpty &&
+                  find.byType(PosterCard).evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 150);
+
+            final scrollFinder = find
+                .descendant(
+                  of: find.byType(FoldersPage),
+                  matching: find.byType(CustomScrollView),
+                )
+                .first;
+            final worksController = tester
+                .widget<CustomScrollView>(scrollFinder)
+                .controller!;
+            worksController.jumpTo(120);
+            await tester.pump();
+            expect(worksController.offset, greaterThan(0));
+            final offsetBefore = worksController.offset;
+
+            final totalBefore = mock.workRequests.length;
+            final ratingBefore = mock.workRequests
+                .where((r) => r['sort'] == 'rating')
+                .length;
+            final idsBefore = tester
+                .widgetList<PosterCard>(find.byType(PosterCard))
+                .map((w) => w.item.id)
+                .toList();
+            expect(idsBefore, isNotEmpty);
+            expect(idsBefore.first, 201);
+
+            // header Sliver 滚出 paint 区域时会被 debugVisitOnstageChildren 过滤；
+            // 这里直接取已构建模式按钮的 InkWell 回调触发切换，保持滚动偏移不动。
+            Future<void> tapModeBtn(String label) async {
+              final textFinder = find.text(label, skipOffstage: false);
+              expect(
+                textFinder.evaluate(),
+                isNotEmpty,
+                reason: '模式按钮「$label」已构建',
+              );
+              final inkFinder = find
+                  .ancestor(
+                    of: textFinder,
+                    matching: find.byType(InkWell, skipOffstage: false),
                   )
                   .first;
-              final worksController =
-                  tester
-                      .widget<CustomScrollView>(scrollFinder)
-                      .controller!;
-              worksController.jumpTo(120);
+              final inkWell = tester.widget<InkWell>(inkFinder);
+              expect(inkWell.onTap, isNotNull);
+              inkWell.onTap!();
               await tester.pump();
-              expect(worksController.offset, greaterThan(0));
-              final offsetBefore = worksController.offset;
+            }
 
-              final totalBefore = mock.workRequests.length;
-              final ratingBefore = mock.workRequests
-                  .where((r) => r['sort'] == 'rating')
-                  .length;
-              final idsBefore = tester
-                  .widgetList<PosterCard>(find.byType(PosterCard))
-                  .map((w) => w.item.id)
-                  .toList();
-              expect(idsBefore, isNotEmpty);
-              expect(idsBefore.first, 201);
+            // 影片 -> 文件夹 -> 影片。
+            await tapModeBtn('文件夹');
+            await _pumpReal(tester, 350);
+            expect(find.text('子文件夹'), findsOneWidget);
+            await tapModeBtn('影片');
+            await _pumpReal(tester, 450);
 
-              // header Sliver 滚出 paint 区域时会被 debugVisitOnstageChildren 过滤；
-              // 这里直接取已构建模式按钮的 InkWell 回调触发切换，保持滚动偏移不动。
-              Future<void> tapModeBtn(String label) async {
-                final textFinder = find.text(label, skipOffstage: false);
-                expect(
-                  textFinder.evaluate(),
-                  isNotEmpty,
-                  reason: '模式按钮「$label」已构建',
-                );
-                final inkFinder = find
-                    .ancestor(
-                      of: textFinder,
-                      matching: find.byType(
-                        InkWell,
-                        skipOffstage: false,
-                      ),
-                    )
-                    .first;
-                final inkWell = tester.widget<InkWell>(inkFinder);
-                expect(inkWell.onTap, isNotNull);
-                inkWell.onTap!();
-                await tester.pump();
-              }
-
-              // 影片 -> 文件夹 -> 影片。
-              await tapModeBtn('文件夹');
-              await _pumpReal(tester, 350);
-              expect(find.text('子文件夹'), findsOneWidget);
-              await tapModeBtn('影片');
-              await _pumpReal(tester, 450);
-
-              expect(
-                tester
-                    .widget<DropdownButton<String>>(_sortDropdownFinder())
-                    .value,
-                'rating',
-              );
-              expect(mock.workRequests.length, totalBefore);
-              expect(
-                mock.workRequests.where((r) => r['sort'] == 'rating').length,
-                ratingBefore,
-              );
-              expect(
-                tester
-                    .widgetList<PosterCard>(find.byType(PosterCard))
-                    .map((w) => w.item.id)
-                    .toList(),
-                idsBefore,
-              );
-              expect(worksController.offset, offsetBefore);
-
-              // 随机排序的 seed 也在往返后原样保留（不重掷 seed、不重拉）。
+            expect(
               tester
                   .widget<DropdownButton<String>>(_sortDropdownFinder())
-                  .onChanged!('random');
-              await tester.pump();
-              await _waitUntil(
-                tester,
-                () =>
-                    mock.workRequests.length > totalBefore &&
-                    mock.workRequests.last['sort'] == 'random' &&
-                    find.text('共 2 部').evaluate().isNotEmpty &&
-                    find.byType(PosterCard).evaluate().isNotEmpty,
-              );
-              await _pumpReal(tester, 200);
-              final randomSeed = mock.workRequests.last['seed'];
-              expect(randomSeed, isNotNull);
-              final randomReqCount = mock.workRequests.length;
+                  .value,
+              'rating',
+            );
+            expect(mock.workRequests.length, totalBefore);
+            expect(
+              mock.workRequests.where((r) => r['sort'] == 'rating').length,
+              ratingBefore,
+            );
+            expect(
+              tester
+                  .widgetList<PosterCard>(find.byType(PosterCard))
+                  .map((w) => w.item.id)
+                  .toList(),
+              idsBefore,
+            );
+            expect(worksController.offset, offsetBefore);
 
-              await tapModeBtn('文件夹');
-              await _pumpReal(tester, 300);
-              await tapModeBtn('影片');
-              await _pumpReal(tester, 400);
+            // 随机排序的 seed 也在往返后原样保留（不重掷 seed、不重拉）。
+            tester
+                .widget<DropdownButton<String>>(_sortDropdownFinder())
+                .onChanged!('random');
+            await tester.pump();
+            await _waitUntil(
+              tester,
+              () =>
+                  mock.workRequests.length > totalBefore &&
+                  mock.workRequests.last['sort'] == 'random' &&
+                  find.text('共 2 部').evaluate().isNotEmpty &&
+                  find.byType(PosterCard).evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 200);
+            final randomSeed = mock.workRequests.last['seed'];
+            expect(randomSeed, isNotNull);
+            final randomReqCount = mock.workRequests.length;
 
-              expect(
-                tester
-                    .widget<DropdownButton<String>>(_sortDropdownFinder())
-                    .value,
-                'random',
-              );
-              expect(mock.workRequests.length, randomReqCount);
-              expect(mock.workRequests.last['seed'], randomSeed);
-              expect(flutterErrors, isEmpty);
-              expect(tester.takeException(), isNull);
-            } finally {
-              FlutterError.onError = prevOnError;
-              await tester.pumpWidget(const SizedBox.shrink());
-              await tester.pump();
-              scope.dispose();
-              api.close();
-              await mock.server.close(force: true);
-            }
-          })
-          .timeout(const Duration(seconds: 60));
+            await tapModeBtn('文件夹');
+            await _pumpReal(tester, 300);
+            await tapModeBtn('影片');
+            await _pumpReal(tester, 400);
 
-      expect(tester.takeException(), isNull);
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+            expect(
+              tester
+                  .widget<DropdownButton<String>>(_sortDropdownFinder())
+                  .value,
+              'random',
+            );
+            expect(mock.workRequests.length, randomReqCount);
+            expect(mock.workRequests.last['seed'], randomSeed);
+            expect(flutterErrors, isEmpty);
+            expect(tester.takeException(), isNull);
+          } finally {
+            FlutterError.onError = prevOnError;
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump();
+            scope.dispose();
+            api.close();
+            await mock.server.close(force: true);
+          }
+        })
+        .timeout(const Duration(seconds: 60));
+
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets(
     'push FoldersPage(initialLibraryId: 2) 不污染全局 scope、不写盘、pop 后不变且无 build 期异常',
@@ -458,9 +456,7 @@ void main() {
               scope.clear();
               await JsonFileStore.flushAll();
               expect(scope.selected.toList()..sort(), [1, 2, 3, 4]);
-              final stateFile = File(
-                DesktopStateStore.debugPathOverride!,
-              );
+              final stateFile = File(DesktopStateStore.debugPathOverride!);
               final baselineContent = await stateFile.readAsString();
               final baselineState = await DesktopStateStore.read();
               expect(baselineContent, contains('libraryDisabled'));
@@ -547,172 +543,145 @@ void main() {
     timeout: const Timeout(Duration(minutes: 2)),
   );
 
-  testWidgets(
-    '库内搜索防抖 q 与批量移动/删除走统一接口，1024 宽度下无溢出',
-    (tester) async {
-      setupOverrides();
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+  testWidgets('库内搜索防抖 q 与批量移动/删除走统一接口，1024 宽度下无溢出', (tester) async {
+    setupOverrides();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
-      final flutterErrors = <FlutterErrorDetails>[];
-      final prevOnError = FlutterError.onError;
+    final flutterErrors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
 
-      await tester
-          .runAsync(() async {
-            final mock = await _MockServer.start(
-              libraries: [
-                _libJson(1),
-                _libJson(2),
-                _libJson(3),
-                _libJson(4),
-              ],
-            );
-            final api = ApiClient(mock.baseUrl);
-            final scope = LibraryScope(api);
-            try {
-              FlutterError.onError = (d) => flutterErrors.add(d);
-              await scope.load();
-              await tester.pumpWidget(
-                MaterialApp(
-                  theme: buildVelaTheme(),
-                  home: Scaffold(
-                    body: FoldersPage(
-                      api: api,
-                      scope: scope,
-                      initialLibraryId: 1,
-                    ),
+    await tester
+        .runAsync(() async {
+          final mock = await _MockServer.start(
+            libraries: [_libJson(1), _libJson(2), _libJson(3), _libJson(4)],
+          );
+          final api = ApiClient(mock.baseUrl);
+          final scope = LibraryScope(api);
+          try {
+            FlutterError.onError = (d) => flutterErrors.add(d);
+            await scope.load();
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildVelaTheme(),
+                home: Scaffold(
+                  body: FoldersPage(
+                    api: api,
+                    scope: scope,
+                    initialLibraryId: 1,
                   ),
                 ),
-              );
-              await _waitUntil(
-                tester,
-                () =>
-                    mock.workRequests.isNotEmpty &&
-                    find.byType(PosterCard).evaluate().isNotEmpty,
-              );
-              await _pumpReal(tester, 150);
+              ),
+            );
+            await _waitUntil(
+              tester,
+              () =>
+                  mock.workRequests.isNotEmpty &&
+                  find.byType(PosterCard).evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 150);
 
-              final searchFinder = find.byKey(
-                const ValueKey('folders-works-search'),
-              );
-              expect(searchFinder, findsOneWidget);
-              final beforeSearchCount = mock.workRequests.length;
-              await tester.enterText(searchFinder, 'ABC123');
-              await _pumpReal(tester, 100);
-              // 防抖窗口内不应立即发请求。
-              expect(mock.workRequests.length, beforeSearchCount);
-              await _pumpReal(tester, 550);
-              expect(mock.workRequests.length, greaterThan(beforeSearchCount));
-              expect(mock.workRequests.last['q'], 'ABC123');
-              await _waitUntil(
-                tester,
-                () =>
-                    tester
-                        .widgetList<PosterCard>(find.byType(PosterCard))
-                        .length ==
-                    3,
-              );
+            final searchFinder = find.byKey(
+              const ValueKey('folders-works-search'),
+            );
+            expect(searchFinder, findsOneWidget);
+            final beforeSearchCount = mock.workRequests.length;
+            await tester.enterText(searchFinder, 'ABC123');
+            await _pumpReal(tester, 100);
+            // 防抖窗口内不应立即发请求。
+            expect(mock.workRequests.length, beforeSearchCount);
+            await _pumpReal(tester, 550);
+            expect(mock.workRequests.length, greaterThan(beforeSearchCount));
+            expect(mock.workRequests.last['q'], 'ABC123');
+            await _waitUntil(
+              tester,
+              () =>
+                  tester
+                      .widgetList<PosterCard>(find.byType(PosterCard))
+                      .length ==
+                  3,
+            );
 
-              // 缩到 1024×768 打开批量条（含搜索清空按钮），验证响应式不溢出。
-              tester.view.physicalSize = const Size(1024, 768);
-              await tester.pump();
-              await tester.tap(
-                find.byKey(const ValueKey('folders-batch-toggle')),
-              );
-              await tester.pump();
-              await _waitUntil(
-                tester,
-                () => find.text('全选当前').evaluate().isNotEmpty,
-              );
-              await tester.tap(find.text('全选当前'));
-              await tester.pump();
-              expect(find.text('已选 3 项'), findsOneWidget);
-              await _pumpReal(tester, 150);
-              expect(tester.takeException(), isNull);
-              expect(flutterErrors, isEmpty);
+            // 缩到 1024×768 打开批量条（含搜索清空按钮），验证响应式不溢出。
+            tester.view.physicalSize = const Size(1024, 768);
+            await tester.pump();
+            await tester.tap(
+              find.byKey(const ValueKey('folders-batch-toggle')),
+            );
+            await tester.pump();
+            await _waitUntil(
+              tester,
+              () => find.text('全选当前').evaluate().isNotEmpty,
+            );
+            await tester.tap(find.text('全选当前'));
+            await tester.pump();
+            expect(find.text('已选 3 项'), findsOneWidget);
+            await _pumpReal(tester, 150);
+            expect(tester.takeException(), isNull);
+            expect(flutterErrors, isEmpty);
 
-              // 批量移动到库 2。
-              final targetDropdown = find.byType(DropdownButton<int>);
-              expect(targetDropdown, findsOneWidget);
-              tester
-                  .widget<DropdownButton<int>>(targetDropdown)
-                  .onChanged!(2);
-              await tester.pump();
+            // 批量移动到库 2。
+            final targetDropdown = find.byType(DropdownButton<int>);
+            expect(targetDropdown, findsOneWidget);
+            tester.widget<DropdownButton<int>>(targetDropdown).onChanged!(2);
+            await tester.pump();
 
-              await tester.tap(
-                find.byKey(const ValueKey('folders-batch-move')),
-              );
-              await _waitUntil(
-                tester,
-                () => find
-                    .widgetWithText(FilledButton, '移动')
-                    .evaluate()
-                    .isNotEmpty,
-              );
-              await _pumpReal(tester, 250);
-              await tester.tap(
-                find.widgetWithText(FilledButton, '移动').last,
-              );
-              await _waitUntil(
-                tester,
-                () => mock.batchRequests.isNotEmpty,
-              );
-              final moveBody = mock.batchRequests.first;
-              expect(moveBody['action'], 'move');
-              expect((moveBody['work_ids'] as List).length, 3);
-              expect(moveBody['target_library_id'], 2);
-              await _pumpReal(tester, 400);
-              expect(find.text('批量选择'), findsOneWidget);
-              expect(tester.takeException(), isNull);
+            await tester.tap(find.byKey(const ValueKey('folders-batch-move')));
+            await _waitUntil(
+              tester,
+              () =>
+                  find.widgetWithText(FilledButton, '移动').evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 250);
+            await tester.tap(find.widgetWithText(FilledButton, '移动').last);
+            await _waitUntil(tester, () => mock.batchRequests.isNotEmpty);
+            final moveBody = mock.batchRequests.first;
+            expect(moveBody['action'], 'move');
+            expect((moveBody['work_ids'] as List).length, 3);
+            expect(moveBody['target_library_id'], 2);
+            await _pumpReal(tester, 400);
+            expect(find.text('批量选择'), findsOneWidget);
+            expect(tester.takeException(), isNull);
 
-              // 再测批量删除。
-              await tester.tap(
-                find.byKey(const ValueKey('folders-batch-toggle')),
-              );
-              await tester.pump();
-              await tester.tap(find.text('全选当前'));
-              await tester.pump();
-              expect(find.text('已选 3 项'), findsOneWidget);
-              await tester.tap(
-                find.byKey(const ValueKey('folders-batch-delete')),
-              );
-              await _waitUntil(
-                tester,
-                () => find
-                    .widgetWithText(FilledButton, '删除')
-                    .evaluate()
-                    .isNotEmpty,
-              );
-              await _pumpReal(tester, 250);
-              await tester.tap(
-                find.widgetWithText(FilledButton, '删除').last,
-              );
-              await _waitUntil(
-                tester,
-                () => mock.batchRequests.length >= 2,
-              );
-              final deleteBody = mock.batchRequests.last;
-              expect(deleteBody['action'], 'delete');
-              expect((deleteBody['work_ids'] as List).length, 3);
-              await _pumpReal(tester, 300);
-              expect(tester.takeException(), isNull);
-              expect(flutterErrors, isEmpty);
-            } finally {
-              FlutterError.onError = prevOnError;
-              await tester.pumpWidget(const SizedBox.shrink());
-              await tester.pump();
-              scope.dispose();
-              api.close();
-              await mock.server.close(force: true);
-            }
-          })
-          .timeout(const Duration(seconds: 60));
+            // 再测批量删除。
+            await tester.tap(
+              find.byKey(const ValueKey('folders-batch-toggle')),
+            );
+            await tester.pump();
+            await tester.tap(find.text('全选当前'));
+            await tester.pump();
+            expect(find.text('已选 3 项'), findsOneWidget);
+            await tester.tap(
+              find.byKey(const ValueKey('folders-batch-delete')),
+            );
+            await _waitUntil(
+              tester,
+              () =>
+                  find.widgetWithText(FilledButton, '删除').evaluate().isNotEmpty,
+            );
+            await _pumpReal(tester, 250);
+            await tester.tap(find.widgetWithText(FilledButton, '删除').last);
+            await _waitUntil(tester, () => mock.batchRequests.length >= 2);
+            final deleteBody = mock.batchRequests.last;
+            expect(deleteBody['action'], 'delete');
+            expect((deleteBody['work_ids'] as List).length, 3);
+            await _pumpReal(tester, 300);
+            expect(tester.takeException(), isNull);
+            expect(flutterErrors, isEmpty);
+          } finally {
+            FlutterError.onError = prevOnError;
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump();
+            scope.dispose();
+            api.close();
+            await mock.server.close(force: true);
+          }
+        })
+        .timeout(const Duration(seconds: 60));
 
-      expect(tester.takeException(), isNull);
-    },
-    timeout: const Timeout(Duration(minutes: 2)),
-  );
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets(
     '面包屑「首页」：有 ShellNavigationScope 调 goHome 切回 tab 0，无则 popUntil 兜底',
@@ -785,10 +754,8 @@ void main() {
               await _pumpReal(tester, 700);
               await _waitUntil(
                 tester,
-                () => find
-                    .widgetWithText(TextButton, '首页')
-                    .evaluate()
-                    .isNotEmpty,
+                () =>
+                    find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
               );
               expect(shellNav.currentTab, 1);
               await tester.tap(find.widgetWithText(TextButton, '首页'));
@@ -804,10 +771,8 @@ void main() {
               await _pumpReal(tester, 700);
               await _waitUntil(
                 tester,
-                () => find
-                    .widgetWithText(TextButton, '首页')
-                    .evaluate()
-                    .isNotEmpty,
+                () =>
+                    find.widgetWithText(TextButton, '首页').evaluate().isNotEmpty,
               );
               await tester.tap(find.widgetWithText(TextButton, '首页'));
               await _pumpReal(tester, 300);

@@ -22,6 +22,7 @@ class SyncController extends ChangeNotifier {
   bool _active = false;
   bool _paused = false;
   bool _canceled = false;
+  bool _suppressAutoSync = false;
   bool _controlBusy = false;
   bool _cancelRequested = false;
 
@@ -52,6 +53,9 @@ class SyncController extends ChangeNotifier {
 
   /// 上一次同步已被取消，直到下一次运行开始前保持为 true。
   bool get canceled => _canceled;
+
+  /// 手动取消后本次会话内抑制自动同步；手动点「立即同步」或重启应用后恢复。
+  bool get suppressAutoSync => _suppressAutoSync;
 
   /// 暂停/继续/取消请求是否正在进行（或取消已受理、正在等 syncRun 收尾）。
   bool get controlBusy => _controlBusy || _cancelRequested;
@@ -172,10 +176,12 @@ class SyncController extends ChangeNotifier {
 
   /// Starts a sync, or joins the one already running. A 409 from the server
   /// means another caller (e.g. an older in-flight request) owns it: wait for
-  /// it to finish instead of surfacing "同步失败".
-  Future<void> runSync() {
+  /// it to finish instead of surfacing "同步失败". [manual] is false for the
+  /// Shell timer auto-sync and does not lift a manual cancel suppression.
+  Future<void> runSync({bool manual = true}) {
     final current = _activeRun;
     if (current != null) return current;
+    if (manual) _suppressAutoSync = false;
     late Future<void> future;
     future = _run().whenComplete(() {
       if (identical(_activeRun, future)) _activeRun = null;
@@ -215,7 +221,8 @@ class SyncController extends ChangeNotifier {
     }
   }
 
-  /// 继续已暂停的同步。同步刚好已经结束（409）时同样只刷新状态。
+  /// 继续已暂停的同步。服务端 /api/sync/resume 幂等返回 200（空闲时也回 200），
+  /// 不返回 409；同步刚好结束时下一轮 refresh 会把状态拉回空闲。
   Future<void> resume() async {
     final api = _api;
     if (api == null || _controlBusy || !canResume) return;
@@ -227,11 +234,7 @@ class SyncController extends ChangeNotifier {
       if (_disposed) return;
       _paused = false;
     } on ApiException catch (e) {
-      if (e.status == 409) {
-        await refresh();
-      } else {
-        _controlError = '继续失败：${e.message}';
-      }
+      _controlError = '继续失败：${e.message}';
     } catch (e) {
       _controlError = '继续失败：${friendlyError(e)}';
     } finally {
@@ -252,6 +255,10 @@ class SyncController extends ChangeNotifier {
     try {
       final canceled = await api.syncCancel();
       if (_disposed) return;
+      if (canceled) {
+        // 用户手动取消被服务端受理：本次会话不再被定时自动同步立刻重拉。
+        _suppressAutoSync = true;
+      }
       if (canceled && run != null && identical(_activeRun, run)) {
         // 已受理：等 _run 收到取消响应并收尾，期间不再提供暂停/继续/取消。
         _cancelRequested = true;

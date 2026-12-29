@@ -413,19 +413,16 @@ void main() {
       await File(handshake.resultPath).writeAsString('{bad');
       expect(await handshake.readResult(), isNull);
 
-      await File(
-        handshake.resultPath,
-      ).writeAsString(jsonEncode({'schema_version': 2, 'status': 'ok'}));
+      await File(handshake.resultPath)
+          .writeAsString(jsonEncode({'schema_version': 2, 'status': 'ok'}));
       expect(await handshake.readResult(), isNull);
 
-      await File(
-        handshake.resultPath,
-      ).writeAsString(jsonEncode({'schema_version': 1, 'status': 'weird'}));
+      await File(handshake.resultPath)
+          .writeAsString(jsonEncode({'schema_version': 1, 'status': 'weird'}));
       expect(await handshake.readResult(), isNull);
 
-      await File(
-        handshake.resultPath,
-      ).writeAsString(jsonEncode({'schema_version': 1, 'status': 7}));
+      await File(handshake.resultPath)
+          .writeAsString(jsonEncode({'schema_version': 1, 'status': 7}));
       expect(await handshake.readResult(), isNull);
     });
 
@@ -1179,33 +1176,30 @@ void main() {
       host = FakeInstallHost();
     });
 
-    test(
-      'install 成功后 phase=starting，isStarting=true，并把 manifest/current/host 交给安装器',
-      () async {
-        final controller = makeController();
+    test('install 成功后 phase=starting，isStarting=true，并把 manifest/current/host 交给安装器', () async {
+      final controller = makeController();
 
-        await controller.install(host.host);
+      await controller.install(host.host);
 
-        expect(controller.error, '请先下载并校验更新包');
-        expect(installer.installCalls, 0);
-        expect(controller.isStarting, isFalse);
+      expect(controller.error, '请先下载并校验更新包');
+      expect(installer.installCalls, 0);
+      expect(controller.isStarting, isFalse);
 
-        await driveToDownloaded(controller);
-        final installHost = host.host;
-        await controller.install(installHost);
+      await driveToDownloaded(controller);
+      final installHost = host.host;
+      await controller.install(installHost);
 
-        expect(installer.installCalls, 1);
-        expect(installer.lastManifest, same(controller.manifest));
-        expect(installer.lastCurrent, const AppVersion(0, 0, 2, build: 2));
-        expect(installer.lastHost, same(installHost));
-        expect(installer.lastLaunchToken, isNull);
-        expect(controller.phase, UpdatePhase.starting);
-        expect(controller.isStarting, isTrue);
-        expect(controller.error, isNull);
-        // 安装器只负责到请求关窗，controller 不自行调用 closeWindow。
-        expect(host.closeCalls, 0);
-      },
-    );
+      expect(installer.installCalls, 1);
+      expect(installer.lastManifest, same(controller.manifest));
+      expect(installer.lastCurrent, const AppVersion(0, 0, 2, build: 2));
+      expect(installer.lastHost, same(installHost));
+      expect(installer.lastLaunchToken, isNull);
+      expect(controller.phase, UpdatePhase.starting);
+      expect(controller.isStarting, isTrue);
+      expect(controller.error, isNull);
+      // 安装器只负责到请求关窗，controller 不自行调用 closeWindow。
+      expect(host.closeCalls, 0);
+    });
 
     test(
       'install 抛非包错误 UpdateException：回到 downloaded 并展示 message，可再次重试',
@@ -1231,34 +1225,31 @@ void main() {
       },
     );
 
-    test(
-      'install 抛 UpdatePackageInvalidException：回到 available、清空 downloadedPath，可立即重新下载',
-      () async {
-        for (final message in <String>['更新包不存在，请重新下载', '更新包大小与清单不一致，请重新下载']) {
-          final controller = makeController();
-          await driveToDownloaded(controller);
-          installer.error = UpdatePackageInvalidException(message);
+    test('install 抛 UpdatePackageInvalidException：回到 available、清空 downloadedPath，可立即重新下载', () async {
+      for (final message in <String>['更新包不存在，请重新下载', '更新包大小与清单不一致，请重新下载']) {
+        final controller = makeController();
+        await driveToDownloaded(controller);
+        installer.error = UpdatePackageInvalidException(message);
 
-          await controller.install(host.host);
+        await controller.install(host.host);
 
-          expect(controller.phase, UpdatePhase.available, reason: message);
-          expect(controller.isStarting, isFalse, reason: message);
-          expect(controller.downloadedPath, isNull, reason: message);
-          expect(controller.error, message, reason: message);
+        expect(controller.phase, UpdatePhase.available, reason: message);
+        expect(controller.isStarting, isFalse, reason: message);
+        expect(controller.downloadedPath, isNull, reason: message);
+        expect(controller.error, message, reason: message);
 
-          final zip = File(p.join(tmp.path, 'Vela-0.0.3-windows-x64.zip'));
-          await zip.writeAsBytes(List<int>.filled(100, 7));
-          service.onDownload = (asset, {onProgress, cancelToken}) async {
-            onProgress?.call(asset.size, asset.size);
-            return zip;
-          };
-          await controller.downloadUpdate();
-          expect(controller.phase, UpdatePhase.downloaded, reason: message);
-          expect(controller.error, isNull, reason: message);
-          expect(controller.downloadedPath, zip.path, reason: message);
-        }
-      },
-    );
+        final zip = File(p.join(tmp.path, 'Vela-0.0.3-windows-x64.zip'));
+        await zip.writeAsBytes(List<int>.filled(100, 7));
+        service.onDownload = (asset, {onProgress, cancelToken}) async {
+          onProgress?.call(asset.size, asset.size);
+          return zip;
+        };
+        await controller.downloadUpdate();
+        expect(controller.phase, UpdatePhase.downloaded, reason: message);
+        expect(controller.error, isNull, reason: message);
+        expect(controller.downloadedPath, zip.path, reason: message);
+      }
+    });
 
     test('install 抛未知异常：回到 downloaded 并包装为启动更新失败', () async {
       final controller = makeController();
@@ -1354,32 +1345,29 @@ void main() {
       },
     );
 
-    test(
-      'newVersion 启动失败：writeStartupFailedForLaunch 写 startup-failed.json，不写 ready.json',
-      () async {
-        final service = FakeUpdateService();
-        final appDir = p.join(tmp.path, 'app');
-        final controller = UpdateController(
-          service: service,
-          handshake: handshake,
-          installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
-          versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
-          launch: const UpdateLaunch.newVersion('tok-fail'),
-          appDir: appDir,
-        );
-        addTearDown(controller.dispose);
+    test('newVersion 启动失败：writeStartupFailedForLaunch 写 startup-failed.json，不写 ready.json', () async {
+      final service = FakeUpdateService();
+      final appDir = p.join(tmp.path, 'app');
+      final controller = UpdateController(
+        service: service,
+        handshake: handshake,
+        installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+        versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
+        launch: const UpdateLaunch.newVersion('tok-fail'),
+        appDir: appDir,
+      );
+      addTearDown(controller.dispose);
 
-        await controller.writeStartupFailedForLaunch('内置服务启动失败：端口被占用');
+      await controller.writeStartupFailedForLaunch('内置服务启动失败：端口被占用');
 
-        final raw = await readJsonMap(handshake.startupFailedPath);
-        expect(raw, isNotNull);
-        expect(raw!['schema_version'], 1);
-        expect(raw['token'], 'tok-fail');
-        expect(raw['message'], '内置服务启动失败：端口被占用');
-        expect((raw['at'] as String).endsWith('Z'), isTrue);
-        expect(await File(handshake.readyPath).exists(), isFalse);
-      },
-    );
+      final raw = await readJsonMap(handshake.startupFailedPath);
+      expect(raw, isNotNull);
+      expect(raw!['schema_version'], 1);
+      expect(raw['token'], 'tok-fail');
+      expect(raw['message'], '内置服务启动失败：端口被占用');
+      expect((raw['at'] as String).endsWith('Z'), isTrue);
+      expect(await File(handshake.readyPath).exists(), isFalse);
+    });
 
     test('writeStartupFailedForLaunch 写入失败时不抛出（helper 会超时回滚）', () async {
       // 让 updates 路径被一个普通文件占住，writeJsonAtomic 必然失败。

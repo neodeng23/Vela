@@ -2,12 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,8 +21,12 @@ func dbPath(dataDir string) string {
 	return filepath.Join(dataDir, "vela.db")
 }
 
-func listenAddr(port int) string {
-	return fmt.Sprintf(":%d", port)
+func listenAddr(host string, port int) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ":" + strconv.Itoa(port)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

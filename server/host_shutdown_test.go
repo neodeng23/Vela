@@ -1,0 +1,283 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestListenAddr(t *testing.T) {
+	cases := []struct {
+		name string
+		host string
+		port int
+		want string
+	}{
+		{name: "empty default", host: "", port: 7788, want: ":7788"},
+		{name: "ipv4 loopback", host: "127.0.0.1", port: 7788, want: "127.0.0.1:7788"},
+		{name: "ipv6 loopback", host: "::1", port: 7789, want: "[::1]:7789"},
+		{name: "trim spaces", host: " 127.0.0.1 ", port: 7788, want: "127.0.0.1:7788"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := listenAddr(tc.host, tc.port); got != tc.want {
+				t.Fatalf("listenAddr(%q, %d) = %q, want %q", tc.host, tc.port, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHandleShutdown(t *testing.T) {
+	newShutdownServer := func() (*server, chan struct{}) {
+		s := newServer(nil, nil)
+		ch := make(chan struct{}, 1)
+		s.shutdown = func() { ch <- struct{}{} }
+		return s, ch
+	}
+
+	doReq := func(handler http.Handler, method, target, remoteAddr string, headers map[string]string) (*httptest.ResponseRecorder, string) {
+		req := httptest.NewRequest(method, target, nil)
+		req.RemoteAddr = remoteAddr
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec, rec.Body.String()
+	}
+
+	assertNoShutdown := func(t *testing.T, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+			t.Fatal("shutdown callback was called unexpectedly")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	assertShutdown := func(t *testing.T, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatal("shutdown callback not called within 2s")
+		}
+	}
+
+	t.Run("non-loopback rejected even with token", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, _ := doReq(s.routes(), http.MethodPost, "/api/shutdown", "192.168.1.102:54321", map[string]string{
+			"X-Vela-Shutdown-Token": "secret-token",
+		})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		assertNoShutdown(t, ch)
+	})
+
+	t.Run("cross-site Origin rejected by guardWrites", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, _ := doReq(s.routes(), http.MethodPost, "http://127.0.0.1:7788/api/shutdown", "127.0.0.1:54321", map[string]string{
+			"Origin":                "http://evil.example",
+			"X-Vela-Shutdown-Token": "secret-token",
+		})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		assertNoShutdown(t, ch)
+	})
+
+	t.Run("cross-site Sec-Fetch-Site rejected by guardWrites", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, _ := doReq(s.routes(), http.MethodPost, "http://127.0.0.1:7788/api/shutdown", "127.0.0.1:54321", map[string]string{
+			"Sec-Fetch-Site":        "cross-site",
+			"X-Vela-Shutdown-Token": "secret-token",
+		})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		assertNoShutdown(t, ch)
+	})
+
+	t.Run("missing token rejected", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, _ := doReq(s.routes(), http.MethodPost, "/api/shutdown", "127.0.0.1:54321", nil)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		assertNoShutdown(t, ch)
+	})
+
+	t.Run("wrong token rejected", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, _ := doReq(s.routes(), http.MethodPost, "/api/shutdown", "127.0.0.1:54321", map[string]string{
+			"X-Vela-Shutdown-Token": "wrong-token",
+		})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		assertNoShutdown(t, ch)
+	})
+
+	t.Run("ipv4 loopback with valid token", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, body := doReq(s.routes(), http.MethodPost, "/api/shutdown", "127.0.0.1:54321", map[string]string{
+			"X-Vela-Shutdown-Token": "secret-token",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if !strings.Contains(body, `"ok":true`) {
+			t.Fatalf("body = %q, want to contain %q", body, `"ok":true`)
+		}
+		assertShutdown(t, ch)
+	})
+
+	t.Run("ipv6 loopback with valid token", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, ch := newShutdownServer()
+		rec, body := doReq(s.routes(), http.MethodPost, "/api/shutdown", "[::1]:1234", map[string]string{
+			"X-Vela-Shutdown-Token": "secret-token",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if !strings.Contains(body, `"ok":true`) {
+			t.Fatalf("body = %q, want to contain %q", body, `"ok":true`)
+		}
+		assertShutdown(t, ch)
+	})
+
+	t.Run("empty env token skips token check", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "")
+		s, ch := newShutdownServer()
+		rec, body := doReq(s.routes(), http.MethodPost, "/api/shutdown", "127.0.0.1:54321", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if !strings.Contains(body, `"ok":true`) {
+			t.Fatalf("body = %q, want to contain %q", body, `"ok":true`)
+		}
+		assertShutdown(t, ch)
+	})
+
+	t.Run("LAN healthz still accessible", func(t *testing.T) {
+		t.Setenv("VELA_SHUTDOWN_TOKEN", "secret-token")
+		s, _ := newTestServer(t)
+		rec, _ := doReq(s.routes(), http.MethodGet, "/api/healthz", "192.168.1.102:54321", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+	})
+}
+
+func TestRunServeGracefulShutdown(t *testing.T) {
+	port := 0
+	for attempt := 0; attempt < 20; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+
+		l2, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p+1)))
+		if err != nil {
+			continue
+		}
+		_ = l2.Close()
+		port = p
+		break
+	}
+	if port == 0 {
+		t.Fatal("could not find a free port pair for HTTP and HTTPS")
+	}
+
+	t.Setenv("VELA_SHUTDOWN_TOKEN", "it-token")
+	// runServe calls prepareRuntimeDirs, which overrides process TMPDIR/TMP/TEMP
+	// via os.Setenv; register restoration before t.TempDir() cleanup removes dataDir.
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, os.Getenv(key))
+	}
+	dataDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe(ctx, port, dataDir, "", "127.0.0.1")
+	}()
+
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
+
+	deadline := time.Now().Add(20 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-errCh:
+			t.Fatalf("runServe exited before becoming ready: %v", err)
+		default:
+		}
+		resp, err := client.Get(baseURL + "/api/healthz")
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		cancel()
+		t.Fatal("server did not become ready on /api/healthz within 20s")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-Vela-Shutdown-Token", "it-token")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read shutdown body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/shutdown status = %d, want 200 (body: %s)", resp.StatusCode, string(bodyBytes))
+	}
+	if !strings.Contains(string(bodyBytes), `"ok":true`) {
+		t.Fatalf("POST /api/shutdown body = %q, want to contain %q", string(bodyBytes), `"ok":true`)
+	}
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe returned error: %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("runServe did not return nil within 8s after /api/shutdown")
+	}
+}

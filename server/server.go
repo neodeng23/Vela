@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +71,7 @@ type server struct {
 	// one active session per channel, so instances sharing an account must
 	// differ (Mac backend: alipaymini default; Windows standalone: wechatmini).
 	loginApp string
+	shutdown func()
 
 	scanMu sync.Mutex
 
@@ -224,6 +228,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/logs/archive", s.handleLogsArchive)
 	mux.HandleFunc("GET /api/settings", s.handleListSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
+	mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("GET /api/sync/export", s.handleSyncExport)
 	mux.HandleFunc("POST /api/sync/images", s.handleSyncImages)
@@ -236,6 +241,29 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/sync/run", s.handleSyncRun)
 	mux.HandleFunc("/", s.handleWeb)
 	return logRequests(withIdentity(guardWrites(mux)))
+}
+
+func (s *server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "shutdown is only allowed from loopback")
+		return
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		writeError(w, http.StatusForbidden, "shutdown is only allowed from loopback")
+		return
+	}
+	if token := os.Getenv("VELA_SHUTDOWN_TOKEN"); token != "" {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Vela-Shutdown-Token")), []byte(token)) != 1 {
+			writeError(w, http.StatusForbidden, "invalid shutdown token")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if s.shutdown != nil {
+		go s.shutdown()
+	}
 }
 
 // load115Cookie loads the persisted cookie (if any) and creates the client.
@@ -304,7 +332,7 @@ func (s *server) current115() client115 {
 }
 
 // runServe starts the HTTP server and blocks until ctx is done.
-func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
+func runServe(ctx context.Context, port int, dataDir, loginApp, host string) error {
 	if err := mkdirAll(dataDir); err != nil {
 		return err
 	}
@@ -321,6 +349,9 @@ func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
 	defer db.Close()
 
 	s := newServer(q, db)
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	s.shutdown = cancelServe
 	s.dataDir = dataDir
 	s.port = port
 	if loginApp = strings.TrimSpace(loginApp); loginApp != "" {
@@ -338,10 +369,10 @@ func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
 	s.backfillImageDimensions(ctx)
 	s.backfillPersonCategories(ctx)
 
-	go s.runScheduler(ctx)
+	go s.runScheduler(serveCtx)
 	handler := s.routes()
 	httpSrv := &http.Server{
-		Addr:              listenAddr(port),
+		Addr:              listenAddr(host, port),
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -350,7 +381,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
 		slog.Warn("tls disabled", "err", terr)
 	} else {
 		httpsSrv = &http.Server{
-			Addr:              listenAddr(port + 1),
+			Addr:              listenAddr(host, port+1),
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
@@ -366,7 +397,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp string) error {
 	slog.Info("vela-server listening", "addr", httpSrv.Addr, "data", dataDir)
 
 	select {
-	case <-ctx.Done():
+	case <-serveCtx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)

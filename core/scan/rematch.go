@@ -84,14 +84,21 @@ func (s *Scanner) confirmVanished115(ctx context.Context, st *scanState, rows []
 		return alive
 	}
 	var gone []model.ListMediaFilesByLibraryRow
-	for _, row := range rows {
+	for i, row := range rows {
+		report := func() {
+			if st.progress != nil {
+				st.progress(Progress{Phase: "confirming", Done: i + 1, Total: len(rows)})
+			}
+		}
 		cid := row.Cid.String
 		if cid == "" {
 			gone = append(gone, row)
+			report()
 			continue
 		}
 		if pid := row.ParentCid.String; pid != "" && !parentAlive(pid) {
 			gone = append(gone, row)
+			report()
 			continue
 		}
 		entry, err := s.C115.GetFileByID(ctx, cid)
@@ -99,9 +106,11 @@ func (s *Scanner) confirmVanished115(ctx context.Context, st *scanState, rows []
 			if c115.IsKind(err, c115.KindNotFound) {
 				gone = append(gone, row)
 			}
+			report()
 			continue
 		}
 		if entry == nil || entry.ParentID == row.ParentCid.String {
+			report()
 			continue
 		}
 		if !libsLoaded {
@@ -119,6 +128,7 @@ func (s *Scanner) confirmVanished115(ctx context.Context, st *scanState, rows []
 		if !moved {
 			gone = append(gone, row)
 		}
+		report()
 	}
 	return gone, nil
 }

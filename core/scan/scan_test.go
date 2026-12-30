@@ -2,11 +2,13 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"database/sql"
@@ -317,7 +319,7 @@ type fakeC115 struct {
 	missing map[string]bool
 }
 
-func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error {
+func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error, onPage func(offset, total int)) error {
 	ids := make([]string, 0, len(f.files))
 	for id := range f.files {
 		ids = append(ids, id)
@@ -327,6 +329,9 @@ func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry
 		if err := fn(f.files[id]); err != nil {
 			return err
 		}
+	}
+	if onPage != nil {
+		onPage(len(ids), len(ids))
 	}
 	return nil
 }
@@ -450,7 +455,7 @@ func TestScan115VanishedNeedsConfirmationAndFollowsMoves(t *testing.T) {
 // hideWalkC115 lists nothing while get_info still answers for the files.
 type hideWalkC115 struct{ inner *fakeC115 }
 
-func (h *hideWalkC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error {
+func (h *hideWalkC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error, onPage func(offset, total int)) error {
 	return nil
 }
 func (h *hideWalkC115) CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error) {
@@ -562,5 +567,92 @@ func TestScanVanishedDeletesOrphanWorkAndRenameRematches(t *testing.T) {
 	left, _ := q.ListMediaFilesByLibrary(ctx, lib.ID)
 	if len(left) != 0 || countWorks(t, q) != 0 {
 		t.Fatalf("after vanish rows=%d works=%d", len(left), countWorks(t, q))
+	}
+}
+
+type pagedFakeC115 struct {
+	*fakeC115
+	pageSize int
+}
+
+func (p *pagedFakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error, onPage func(offset, total int)) error {
+	ids := make([]string, 0, len(p.files))
+	for id := range p.files {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	total := len(ids)
+	if total == 0 {
+		if onPage != nil {
+			onPage(0, 0)
+		}
+		return nil
+	}
+	for i, id := range ids {
+		if err := fn(p.files[id]); err != nil {
+			return err
+		}
+		if onPage != nil && ((i+1)%p.pageSize == 0 || i+1 == total) {
+			onPage(i+1, total)
+		}
+	}
+	return nil
+}
+
+func TestScanProgressPhasesAndTimings(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	lib := make115Library(t, q, "J", "jav", "root")
+	fake := &fakeC115{
+		files: map[string]c115.Entry{
+			"f1": {ID: "f1", ParentID: "d1", Name: "ABC-123.mp4", Pickcode: "pc1", Size: 10},
+			"f2": {ID: "f2", ParentID: "d1", Name: "ABC-124.mp4", Pickcode: "pc2", Size: 10},
+			"f3": {ID: "f3", ParentID: "d1", Name: "ABC-125.mp4", Pickcode: "pc3", Size: 10},
+		},
+		dirs: map[string]fakeDir115{
+			"d1": {name: "演员", anc: []c115.PathNode{{ID: "root", Name: "J"}}},
+		},
+	}
+	var events []Progress
+	sc := &Scanner{Q: q, C115: &pagedFakeC115{fakeC115: fake, pageSize: 1}, SkipProbe: true}
+	st, err := sc.Scan(ctx, lib, func(p Progress) { events = append(events, p) })
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	var listing []string
+	for _, ev := range events {
+		if ev.Phase == "listing" {
+			listing = append(listing, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
+		}
+	}
+	if len(listing) != 3 || listing[0] != "1/3" || listing[1] != "2/3" || listing[2] != "3/3" {
+		t.Fatalf("listing progress = %v, want [1/3 2/3 3/3]", listing)
+	}
+	raw, _ := json.Marshal(st)
+	for _, key := range []string{"ms_listing", "ms_confirm", "ms_process"} {
+		if !strings.Contains(string(raw), `"`+key+`"`) {
+			t.Fatalf("stat JSON missing %s: %s", key, raw)
+		}
+	}
+
+	// Second scan: both rows vanish; confirming progress must step 1/2 → 2/2.
+	fake.missing = map[string]bool{"f1": true, "f2": true, "f3": true}
+	events = nil
+	sc2 := &Scanner{Q: q, C115: &hideWalkC115{inner: fake}}
+	st, err = sc2.Scan(ctx, lib, func(p Progress) { events = append(events, p) })
+	if err != nil {
+		t.Fatalf("Scan vanished: %v", err)
+	}
+	if st.Vanished != 3 {
+		t.Fatalf("vanished = %d, want 3", st.Vanished)
+	}
+	var confirming []string
+	for _, ev := range events {
+		if ev.Phase == "confirming" {
+			confirming = append(confirming, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
+		}
+	}
+	if len(confirming) != 3 || confirming[0] != "1/3" || confirming[1] != "2/3" || confirming[2] != "3/3" {
+		t.Fatalf("confirming progress = %v, want [1/3 2/3 3/3]", confirming)
 	}
 }

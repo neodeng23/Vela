@@ -354,6 +354,13 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 
 	svc := s.scrapeService()
 	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids)}
+	// Publish the 0/N baseline immediately so task center and the floating
+	// task dock show the total before the first (possibly slow) work finishes.
+	if detail, merr := json.Marshal(prog); merr == nil {
+		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{
+			Progress: 0, Detail: nsStr(string(detail)), ID: jobID,
+		})
+	}
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			prog.Phase = "canceled"

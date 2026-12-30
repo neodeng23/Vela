@@ -17,7 +17,7 @@ import (
 
 // C115 is the subset of *c115.Client the scanner needs.
 type C115 interface {
-	WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error) error
+	WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error, onPage func(offset, total int)) error
 	CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error)
 	DirectURLs(ctx context.Context, pickcodes []string) (map[string]c115.DirectURL, error)
 	NewRangeReader(ctx context.Context, pickcode string) (*c115.RangeReader, error)
@@ -57,6 +57,10 @@ type Stat struct {
 	ProbeFailed int   `json:"probe_failed"`
 	ProbeRisk   int   `json:"probe_risk"`
 	NonVideo    int   `json:"non_video"`
+	// Stage durations in milliseconds (listing / confirming vanished / process).
+	MsListing int64 `json:"ms_listing"`
+	MsConfirm int64 `json:"ms_confirm"`
+	MsProcess int64 `json:"ms_process"`
 }
 
 func (s *Scanner) now() time.Time {
@@ -132,12 +136,14 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	if err != nil {
 		return Stat{}, err
 	}
+	listingStart := time.Now()
 	var snaps []snapFile
 	if lib.Source == "115" {
-		snaps, err = s.snapshot115(ctx, lib, existing)
+		snaps, err = s.snapshot115(ctx, lib, existing, progress)
 	} else {
 		snaps, err = s.snapshotLocal(ctx, lib)
 	}
+	msListing := time.Since(listingStart).Milliseconds()
 	if err != nil {
 		return Stat{}, err
 	}
@@ -158,7 +164,7 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	st := &scanState{
 		lib:      lib,
 		videoIdx: map[string]videoRef{},
-		stat:     Stat{LibraryID: lib.ID, Seen: len(snaps)},
+		stat:     Stat{LibraryID: lib.ID, Seen: len(snaps), MsListing: msListing},
 		progress: progress,
 	}
 
@@ -267,6 +273,7 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	// On 115 a missing listing entry is confirmed with the source first (a
 	// listing can miss a file it still serves; a file moved to another Vela
 	// library is relocated, not forgotten).
+	confirmStart := time.Now()
 	var vanished []model.ListMediaFilesByLibraryRow
 	for key, row := range byKey {
 		if !seen[key] && row.Valid == 1 {
@@ -280,6 +287,7 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 		}
 		vanished = confirmed
 	}
+	st.stat.MsConfirm = time.Since(confirmStart).Milliseconds()
 	for _, row := range vanished {
 		if err := s.Q.MarkMediaFileInvalid(ctx, row.ID); err != nil {
 			return st.stat, err
@@ -296,6 +304,7 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 
 	st.total = len(videoTasks) + len(probeRetry) + len(otherTasks)
 	st.setProgress("starting")
+	processStart := time.Now()
 
 	// Videos first, then side files (which may attach to a sibling video).
 	// Direct URLs are fetched in chunks just before probing so one batched
@@ -355,5 +364,6 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 			return st.stat, err
 		}
 	}
+	st.stat.MsProcess = time.Since(processStart).Milliseconds()
 	return st.stat, nil
 }

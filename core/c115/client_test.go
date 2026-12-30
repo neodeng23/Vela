@@ -2,6 +2,7 @@ package c115
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -143,18 +144,24 @@ func TestWalkFiles(t *testing.T) {
 		}})
 	})
 	var got []string
+	var pages []string
 	err := c.WalkFiles(context.Background(), "100", func(e Entry) error {
 		if e.IsDir {
 			t.Errorf("WalkFiles yielded a dir")
 		}
 		got = append(got, e.ID)
 		return nil
+	}, func(offset, total int) {
+		pages = append(pages, fmt.Sprintf("%d/%d", offset, total))
 	})
 	if err != nil {
 		t.Fatalf("WalkFiles: %v", err)
 	}
 	if len(got) != 2 || got[0] != "1" || got[1] != "2" {
 		t.Fatalf("got = %v", got)
+	}
+	if len(pages) != 1 || pages[0] != "3/3" {
+		t.Fatalf("walk pages = %v, want [3/3]", pages)
 	}
 }
 

@@ -148,7 +148,7 @@ func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library) ([]snapF
 	return out, nil
 }
 
-func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing []model.ListMediaFilesByLibraryRow) ([]snapFile, error) {
+func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing []model.ListMediaFilesByLibraryRow, progress func(Progress)) ([]snapFile, error) {
 	if s.C115 == nil {
 		return nil, errors.New("scan: 115 client is not configured")
 	}
@@ -157,6 +157,10 @@ func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing [
 	err := s.C115.WalkFiles(ctx, rootCID, func(e c115.Entry) error {
 		entries = append(entries, e)
 		return nil
+	}, func(offset, total int) {
+		if progress != nil {
+			progress(Progress{Phase: "listing", Done: offset, Total: total})
+		}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scan: list 115 library %s: %w", lib.Name, err)

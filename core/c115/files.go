@@ -104,7 +104,7 @@ func (c *Client) ListAllDir(ctx context.Context, cid string) ([]Entry, error) {
 
 // WalkFiles lists every file below cid using 115's server-side recursive mode.
 // Directories are not yielded. fn is called for each file in listing order.
-func (c *Client) WalkFiles(ctx context.Context, cid string, fn func(Entry) error) error {
+func (c *Client) WalkFiles(ctx context.Context, cid string, fn func(Entry) error, onPage func(offset, total int)) error {
 	if cid == "" {
 		return newError(KindRequest, "115 directory id is required")
 	}
@@ -131,6 +131,9 @@ func (c *Client) WalkFiles(ctx context.Context, cid string, fn func(Entry) error
 		}
 		total = n
 		if len(entries) == 0 {
+			if onPage != nil {
+				onPage(offset, total)
+			}
 			return nil
 		}
 		for _, e := range entries {
@@ -142,6 +145,9 @@ func (c *Client) WalkFiles(ctx context.Context, cid string, fn func(Entry) error
 			}
 		}
 		offset += len(entries)
+		if onPage != nil {
+			onPage(offset, total)
+		}
 	}
 	return nil
 }

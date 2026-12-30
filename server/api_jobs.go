@@ -256,11 +256,13 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 	defer done()
 	sc := &scan.Scanner{Q: s.q, C115: full, SkipProbe: skipProbe}
 	var lastWrite time.Time
+	var lastPhase string
 	progress := func(p scan.Progress) {
-		if !lastWrite.IsZero() && time.Since(lastWrite) < 400*time.Millisecond && p.Done != p.Total {
+		if !lastWrite.IsZero() && time.Since(lastWrite) < 400*time.Millisecond && p.Done != p.Total && p.Phase == lastPhase {
 			return
 		}
 		lastWrite = time.Now()
+		lastPhase = p.Phase
 		detail, _ := json.Marshal(map[string]any{"phase": p.Phase, "done": p.Done, "total": p.Total})
 		prog := 0.0
 		if p.Total > 0 {
@@ -280,7 +282,8 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 	slog.Info("scan done", "library", lib.Name, "job", jobID,
 		"new", stat.New, "changed", stat.Changed, "vanished", stat.Vanished, "moved", stat.Moved,
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
-		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk)
+		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk,
+		"ms_listing", stat.MsListing, "ms_confirm", stat.MsConfirm, "ms_process", stat.MsProcess)
 	s.finishJob(jobID, ctx, stat, nil)
 }
 

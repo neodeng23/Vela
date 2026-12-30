@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +65,24 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid category")
 		return
 	}
+	sortKey := strings.TrimSpace(r.URL.Query().Get("sort"))
+	if sortKey != "" && sortKey != "age" && sortKey != "cup" && sortKey != "height" {
+		writeError(w, http.StatusBadRequest, "invalid sort")
+		return
+	}
+	order := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("order")))
+	if order != "asc" && order != "desc" {
+		order = "asc"
+	}
+	var cupFilter map[string]bool
+	if rawCups := strings.TrimSpace(r.URL.Query().Get("cup")); rawCups != "" {
+		cupFilter = map[string]bool{}
+		for _, part := range strings.Split(rawCups, ",") {
+			if c := strings.ToUpper(strings.TrimSpace(part)); c != "" {
+				cupFilter[c] = true
+			}
+		}
+	}
 	ctx := r.Context()
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		rows, err := s.q.SearchPersons(ctx, model.SearchPersonsParams{Name: "%" + q + "%", Limit: int64(queryLimit(r, 50, 100))})
@@ -84,7 +103,8 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": out})
 		return
 	}
-	rows, err := s.q.ListPersonsWithCounts(ctx, int64(queryLimit(r, 200, 2000)))
+	// 全量取回再过滤/排序/截断（人不多，上限 2000 的类别列表需要完整数据才排得对）。
+	rows, err := s.q.ListPersonsWithCounts(ctx, 20000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,10 +120,20 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		if category != "" && row.Category != category {
 			continue
 		}
+		if cupFilter != nil && !cupFilter[strings.ToUpper(strings.TrimSpace(row.Cup.String))] {
+			continue
+		}
 		out = append(out, personJSON{
 			ID: row.ID, Name: row.Name, Kind: row.Kind, Category: row.Category,
 			ImageID: row.ImageID.Int64, WorkCount: row.WorkCount, Aliases: aliasMap[row.ID],
+			Birthday: row.Birthday.String, HeightCm: row.HeightCm.Int64, Cup: row.Cup.String,
 		})
+	}
+	if sortKey != "" {
+		sortPersons(out, sortKey, order)
+	}
+	if limit := queryLimit(r, 200, 2000); len(out) > limit {
+		out = out[:limit]
 	}
 	counts := map[string]int64{}
 	if cr, cerr := s.q.CountPersonsByCategory(ctx); cerr == nil {
@@ -112,6 +142,63 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "categories": counts})
+}
+
+// sortPersons orders the person list by a profile attribute. order=asc means
+// 由小到大（年龄：年轻→年长；罩杯：A→…；身高：矮→高），desc 反向。没有该
+// 属性（生日/罩杯/身高缺失）的人始终排在最后。
+func sortPersons(list []personJSON, key, order string) {
+	desc := order == "desc"
+	rank := func(p personJSON) (string, bool) {
+		switch key {
+		case "age":
+			b := strings.TrimSpace(p.Birthday)
+			if b == "" {
+				return "", false
+			}
+			// 生日越晚越年轻 → 取反，让「年轻」的字符串排在前面。
+			return invertDate(b), true
+		case "cup":
+			c := strings.ToUpper(strings.TrimSpace(p.Cup))
+			return c, c != ""
+		case "height":
+			if p.HeightCm <= 0 {
+				return "", false
+			}
+			return fmt.Sprintf("%010d", p.HeightCm), true
+		}
+		return "", false
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		ai, aok := rank(list[i])
+		aj, jok := rank(list[j])
+		if aok != jok {
+			return aok
+		}
+		if !aok || ai == aj {
+			return false
+		}
+		if desc {
+			return ai > aj
+		}
+		return ai < aj
+	})
+}
+
+// invertDate turns "1991-06-29" into a key that sorts descending by date with
+// a plain ascending string compare (later birthdays sort first).
+func invertDate(d string) string {
+	// 只处理 YYYY-MM-DD / YYYY-MM / YYYY（来源数据是 ISO 日期或空）。
+	b := []byte(d)
+	out := make([]byte, 0, len(b))
+	for _, c := range b {
+		if c >= '0' && c <= '9' {
+			out = append(out, '9'-c+'0')
+		} else {
+			out = append(out, c)
+		}
+	}
+	return string(out)
 }
 
 // handleCreatePerson creates a person (or returns the existing one when the

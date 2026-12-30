@@ -562,6 +562,7 @@ class _EntityPageState extends State<EntityPage> {
                                   onTap: () {
                                     Navigator.of(context).push(
                                       velaPageRoute<void>(
+                                        name: 'entity',
                                         builder: (_) => EntityPage(
                                           api: widget.api,
                                           kind: 'person',
@@ -677,6 +678,30 @@ class _EntityPageState extends State<EntityPage> {
                 ),
               );
             },
+          ),
+        if (works != null && works.items.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: Wrap(
+                spacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    _scope?.filtered == true ? '当前媒体库筛选下没有作品' : '还没有作品',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: VelaColors.muted,
+                    ),
+                  ),
+                  if (_scope?.filtered == true)
+                    TextButton(
+                      onPressed: () => _scope?.clear(),
+                      child: const Text('显示全部媒体库'),
+                    ),
+                ],
+              ),
+            ),
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 40)),
       ],

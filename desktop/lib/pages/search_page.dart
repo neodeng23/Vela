@@ -214,6 +214,7 @@ class _SearchPageState extends State<SearchPage> {
                       InkWell(
                         onTap: () => Navigator.of(context).push(
                           velaPageRoute<void>(
+                            name: 'entity',
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'person',
@@ -251,6 +252,7 @@ class _SearchPageState extends State<SearchPage> {
                       InkWell(
                         onTap: () => Navigator.of(context).push(
                           velaPageRoute<void>(
+                            name: 'entity',
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'tag',

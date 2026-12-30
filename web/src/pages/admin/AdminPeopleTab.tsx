@@ -24,28 +24,99 @@ const PERSON_CATEGORY_LABELS: Record<string, string> = {
   other: '其他演员',
 }
 
+type AdultSort = '' | 'age' | 'cup' | 'height'
+
+/** 只给「欧美成人演员 / 日本成人演员」两类开年龄/罩杯/身高排序与罩杯筛选。 */
+function isAdultCategory(category: string): boolean {
+  return category === 'western_adult' || category === 'japanese_adult'
+}
+
+const ADULT_SORTS: { key: AdultSort; label: string }[] = [
+  { key: '', label: '作品数' },
+  { key: 'age', label: '年龄' },
+  { key: 'cup', label: '罩杯' },
+  { key: 'height', label: '身高' },
+]
+
+const ADULT_ORDER_LABELS: Record<Exclude<AdultSort, ''>, [string, string]> = {
+  age: ['年轻→年长', '年长→年轻'],
+  cup: ['A→大', '大→A'],
+  height: ['矮→高', '高→矮'],
+}
+
+const ADULT_CUPS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P']
+
+/** 生日 "YYYY-MM-DD" → 周岁；没有/格式不对返回 null。 */
+function personAge(birthday?: string): number | null {
+  if (!birthday) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(birthday)
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const now = new Date()
+  let age = now.getFullYear() - y
+  if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) age -= 1
+  return age >= 0 && age < 120 ? age : null
+}
+
+/** 演员卡片第二行资料：身高 · 罩杯 · 年龄（有哪个显示哪个）。 */
+function personTraits(p: Person): string {
+  const bits: string[] = []
+  if (p.height_cm) bits.push(`${p.height_cm} cm`)
+  if (p.cup) bits.push(`${p.cup} 罩杯`)
+  const age = personAge(p.birthday)
+  if (age != null) bits.push(`${age} 岁`)
+  return bits.join(' · ')
+}
+
 export function PeopleTab() {
   const syncUrlQuery = useSyncUrlQuery()
-  const syncPeopleUrl = (category: string, text: string) => {
+  const initial = new URLSearchParams(window.location.search)
+  const [text, setText] = useState(() => initial.get('q') ?? '')
+  const [category, setCategory] = useState(() => initial.get('category') ?? '')
+  const [sort, setSort] = useState<AdultSort>(() => {
+    const s = initial.get('sort') ?? ''
+    return s === 'age' || s === 'cup' || s === 'height' ? s : ''
+  })
+  const [order, setOrder] = useState<'asc' | 'desc'>(() => (initial.get('order') === 'desc' ? 'desc' : 'asc'))
+  const [cups, setCups] = useState<string[]>(() =>
+    (initial.get('cup') ?? '')
+      .split(',')
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean),
+  )
+  const adultMode = isAdultCategory(category)
+  const syncPeopleUrl = (
+    over: Partial<{ category: string; q: string; sort: AdultSort; order: 'asc' | 'desc'; cups: string[] }> = {},
+  ) => {
+    const v = { category, q: text, sort, order, cups, ...over }
+    const adult = isAdultCategory(v.category)
     syncUrlQuery(
       {
         tab: 'people',
-        category: category || null,
-        q: text.trim() || null,
+        category: v.category || null,
+        q: v.q.trim() || null,
+        sort: adult && v.sort ? v.sort : null,
+        order: adult && v.sort ? v.order : null,
+        cup: adult && v.cups.length ? v.cups.join(',') : null,
       },
       { expectedPath: '/admin', resetScroll: false },
     )
   }
-  const initial = new URLSearchParams(window.location.search)
-  const [text, setText] = useState(() => initial.get('q') ?? '')
-  const [category, setCategory] = useState(() => initial.get('category') ?? '')
   const [mergeOpen, setMergeOpen] = useState(false)
   const q = useQuery({
-    queryKey: ['persons', 'admin', category],
-    queryFn: () =>
-      api<{ items: Person[]; categories?: Record<string, number> }>(
-        `/api/persons?limit=2000${category ? `&category=${encodeURIComponent(category)}` : ''}`,
-      ),
+    queryKey: ['persons', 'admin', category, adultMode ? sort : '', adultMode ? order : '', adultMode ? cups.join(',') : ''],
+    queryFn: () => {
+      const qs = new URLSearchParams({ limit: '2000' })
+      if (category) qs.set('category', category)
+      if (adultMode && sort) {
+        qs.set('sort', sort)
+        qs.set('order', order)
+      }
+      if (adultMode && cups.length) qs.set('cup', cups.join(','))
+      return api<{ items: Person[]; categories?: Record<string, number> }>(`/api/persons?${qs.toString()}`)
+    },
   })
   const counts = q.data?.categories ?? {}
   const total = Object.values(counts).reduce((n, v) => n + v, 0)
@@ -73,7 +144,7 @@ export function PeopleTab() {
               type="button"
               onClick={() => {
                 setCategory(t.key)
-                syncPeopleUrl(t.key, text)
+                syncPeopleUrl({ category: t.key })
               }}
               className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
                 active ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
@@ -90,12 +161,87 @@ export function PeopleTab() {
           value={text}
           onChange={(e) => {
             setText(e.target.value)
-            syncPeopleUrl(category, e.target.value)
+            syncPeopleUrl({ q: e.target.value })
           }}
           placeholder="筛选演员名…"
           className={`${input} w-full pl-9`}
         />
       </div>
+      {adultMode ? (
+        <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-dim">排序</span>
+            {ADULT_SORTS.map((s) => (
+              <button
+                key={s.key || 'works'}
+                type="button"
+                onClick={() => {
+                  setSort(s.key)
+                  syncPeopleUrl({ sort: s.key })
+                }}
+                className={`h-7 rounded-full px-3 text-xs transition-colors ${
+                  sort === s.key
+                    ? 'bg-fg font-medium text-bg'
+                    : 'border border-white/10 text-muted hover:text-fg'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+            {sort ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = order === 'asc' ? 'desc' : 'asc'
+                  setOrder(next)
+                  syncPeopleUrl({ order: next })
+                }}
+                className="h-7 rounded-full border border-white/10 px-3 text-xs text-fg hover:border-white/25"
+                title="切换升序 / 降序"
+              >
+                {ADULT_ORDER_LABELS[sort][order === 'asc' ? 0 : 1]}
+              </button>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-dim">罩杯</span>
+            {ADULT_CUPS.map((c) => {
+              const on = cups.includes(c)
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    const next = on ? cups.filter((x) => x !== c) : [...cups, c].sort()
+                    setCups(next)
+                    syncPeopleUrl({ cups: next })
+                  }}
+                  className={`h-7 min-w-7 rounded-md px-1.5 text-[11px] transition-colors ${
+                    on
+                      ? 'bg-fg font-medium text-bg'
+                      : 'border border-white/10 text-muted hover:text-fg'
+                  }`}
+                >
+                  {c}
+                </button>
+              )
+            })}
+            {cups.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCups([])
+                  syncPeopleUrl({ cups: [] })
+                }}
+                className="ml-1 h-7 rounded-md px-2 text-[11px] text-dim hover:text-fg"
+              >
+                清除
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : items.length === 0 ? <EmptyHint>没有演员</EmptyHint> : (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
           {items.map((p) => (
@@ -107,7 +253,10 @@ export function PeopleTab() {
               )}
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-medium">{p.name}</span>
-                <span className="block text-[11px] text-muted">{p.work_count ?? 0} 部作品</span>
+                <span className="block text-[11px] text-muted">
+                  {p.work_count ?? 0} 部作品
+                  {adultMode && personTraits(p) ? <span className="text-dim"> · {personTraits(p)}</span> : null}
+                </span>
                 <span className="block truncate text-[10px] text-dim">{PERSON_CATEGORY_LABELS[p.category ?? ''] ?? '未分类'}</span>
               </span>
             </Link>

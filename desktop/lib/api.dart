@@ -420,12 +420,18 @@ class ApiClient {
   Future<({List<Person> items, Map<String, int> categories})> persons({
     String category = '',
     int limit = 2000,
+    String sort = '',
+    String order = '',
+    List<String> cups = const [],
   }) async {
-    final j = await _request(
-      'GET',
-      '/api/persons',
-      query: {'limit': '$limit', if (category.isNotEmpty) 'category': category},
-    );
+    final query = <String, String>{'limit': '$limit'};
+    if (category.isNotEmpty) query['category'] = category;
+    if (sort.isNotEmpty) {
+      query['sort'] = sort;
+      if (order.isNotEmpty) query['order'] = order;
+    }
+    if (cups.isNotEmpty) query['cup'] = cups.join(',');
+    final j = await _request('GET', '/api/persons', query: query);
     final map = asMap(j);
     final cats = <String, int>{};
     final rawCats = asMap(map['categories']);

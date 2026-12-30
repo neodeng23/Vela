@@ -38,7 +38,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const [editOpen, setEditOpen] = useState(false)
   const [profileBusy, setProfileBusy] = useState(false)
   const [tagIds, setTagIds] = useState<number[]>([])
-  const { selectedParam } = useLibraryFilter()
+  const { selectedParam, filtered, clear: clearLibraryFilter } = useLibraryFilter()
   const goBack = useAppBack('/')
 
   // 切换侧栏媒体库选择后清空已选标签
@@ -351,7 +351,20 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
         />
       ) : null}
       {works.isLoading ? <div className="py-8 text-sm text-muted">加载中…</div> : null}
-      {works.data ? <PosterGrid works={works.data.pages.flatMap((p) => p.items)} /> : null}
+      {works.data && (works.data.pages[0]?.total ?? 0) === 0 && filtered ? (
+        <div className="py-8 text-sm text-muted">
+          当前媒体库筛选下没有作品。
+          <button
+            type="button"
+            onClick={clearLibraryFilter}
+            className="ml-2 text-fg underline underline-offset-2 hover:text-accent"
+          >
+            显示全部媒体库
+          </button>
+        </div>
+      ) : works.data ? (
+        <PosterGrid works={works.data.pages.flatMap((p) => p.items)} />
+      ) : null}
       <div ref={setSentinel} aria-hidden className="h-px" />
       {works.isFetchingNextPage ? <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div> : null}
       {person && editOpen ? (

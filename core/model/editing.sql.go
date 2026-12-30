@@ -705,7 +705,7 @@ func (q *Queries) ListPersonDismissals(ctx context.Context, arg ListPersonDismis
 }
 
 const listPersonsWithCounts = `-- name: ListPersonsWithCounts :many
-SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+SELECT p.id, p.name, p.kind, p.category, p.image_id, p.birthday, p.height_cm, p.cup, COUNT(DISTINCT wp.work_id) AS work_count
 FROM person p
 LEFT JOIN work_person wp ON wp.person_id = p.id
 WHERE p.merged_into IS NULL
@@ -715,12 +715,15 @@ LIMIT ?
 `
 
 type ListPersonsWithCountsRow struct {
-	ID        int64         `json:"id"`
-	Name      string        `json:"name"`
-	Kind      string        `json:"kind"`
-	Category  string        `json:"category"`
-	ImageID   sql.NullInt64 `json:"image_id"`
-	WorkCount int64         `json:"work_count"`
+	ID        int64          `json:"id"`
+	Name      string         `json:"name"`
+	Kind      string         `json:"kind"`
+	Category  string         `json:"category"`
+	ImageID   sql.NullInt64  `json:"image_id"`
+	Birthday  sql.NullString `json:"birthday"`
+	HeightCm  sql.NullInt64  `json:"height_cm"`
+	Cup       sql.NullString `json:"cup"`
+	WorkCount int64          `json:"work_count"`
 }
 
 func (q *Queries) ListPersonsWithCounts(ctx context.Context, limit int64) ([]ListPersonsWithCountsRow, error) {
@@ -738,6 +741,9 @@ func (q *Queries) ListPersonsWithCounts(ctx context.Context, limit int64) ([]Lis
 			&i.Kind,
 			&i.Category,
 			&i.ImageID,
+			&i.Birthday,
+			&i.HeightCm,
+			&i.Cup,
 			&i.WorkCount,
 		); err != nil {
 			return nil, err

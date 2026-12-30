@@ -139,6 +139,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
 
   // 媒体库选择变化（切库/多选/全不选）：首页/内容/搜索 tab 里已打开的详情页
   // 都属于旧库上下文，统一退回各自根页面，根页面再按新 scope 重载。
+  // 例外：栈顶是演员/标签页（EntityPage，路由名 'entity'）——那一页的作品
+  // 本来就跟随媒体库过滤，自己会重拉，不弹走。
   void _onScopeChangedForStacks() {
     final scope = _scope;
     if (scope == null) return;
@@ -146,6 +148,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     if (sig == _scopeSig) return;
     _scopeSig = sig;
     for (final tab in const [0, 1, 2]) {
+      if (_shellNav.topRouteNamed(tab, 'entity')) continue;
       _shellNav.popToRoot(tab);
     }
   }

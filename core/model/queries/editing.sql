@@ -6,7 +6,7 @@ UPDATE work SET
 WHERE id = ?;
 
 -- name: ListPersonsWithCounts :many
-SELECT p.id, p.name, p.kind, p.category, p.image_id, COUNT(DISTINCT wp.work_id) AS work_count
+SELECT p.id, p.name, p.kind, p.category, p.image_id, p.birthday, p.height_cm, p.cup, COUNT(DISTINCT wp.work_id) AS work_count
 FROM person p
 LEFT JOIN work_person wp ON wp.person_id = p.id
 WHERE p.merged_into IS NULL

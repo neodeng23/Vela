@@ -2,6 +2,62 @@ part of '../admin_page.dart';
 
 // ─────────────────────────── People / Tags ───────────────────────────
 
+const _adultCups = [
+  'A',
+  'B',
+  'C',
+  'D',
+  'E',
+  'F',
+  'G',
+  'H',
+  'I',
+  'J',
+  'K',
+  'L',
+  'M',
+  'N',
+  'O',
+  'P',
+];
+
+/// 排序方向按钮文案（asc = 从小到大，desc 反向）。
+String _adultOrderLabel(String sort, String order) {
+  final asc = order == 'asc';
+  switch (sort) {
+    case 'age':
+      return asc ? '年轻→年长' : '年长→年轻';
+    case 'cup':
+      return asc ? 'A→大' : '大→A';
+    case 'height':
+      return asc ? '矮→高' : '高→矮';
+  }
+  return asc ? '升序' : '降序';
+}
+
+/// 生日 "YYYY-MM-DD" → 周岁；缺失/格式不对返回 null。
+int? _personAge(String birthday) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(birthday);
+  if (m == null) return null;
+  final y = int.parse(m.group(1)!);
+  final mo = int.parse(m.group(2)!);
+  final d = int.parse(m.group(3)!);
+  final now = DateTime.now();
+  var age = now.year - y;
+  if (now.month < mo || (now.month == mo && now.day < d)) age--;
+  return (age >= 0 && age < 120) ? age : null;
+}
+
+/// 演员卡片资料行：身高 · 罩杯 · 年龄（有哪个显示哪个）。
+String _personTraits(Person p) {
+  final bits = <String>[];
+  if (p.heightCm > 0) bits.add('${p.heightCm} cm');
+  if (p.cup.isNotEmpty) bits.add('${p.cup} 罩杯');
+  final age = _personAge(p.birthday);
+  if (age != null) bits.add('$age 岁');
+  return bits.join(' · ');
+}
+
 class _PeopleTab extends StatefulWidget {
   const _PeopleTab({required this.api});
   final ApiClient api;
@@ -17,6 +73,13 @@ class _PeopleTabState extends State<_PeopleTab> {
   String? _err;
   String _category = '';
   String _text = '';
+  String _sort = '';
+  String _order = 'asc';
+  final Set<String> _cups = <String>{};
+  int _loadSeq = 0;
+
+  bool get _adultMode =>
+      _category == 'western_adult' || _category == 'japanese_adult';
 
   @override
   void initState() {
@@ -25,26 +88,62 @@ class _PeopleTabState extends State<_PeopleTab> {
   }
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _err = null;
     });
     try {
-      final res = await widget.api.persons(category: _category);
-      if (!mounted) return;
+      final res = await widget.api.persons(
+        category: _category,
+        sort: _adultMode ? _sort : '',
+        order: _order,
+        cups: _adultMode ? (_cups.toList()..sort()) : const [],
+      );
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = res.items;
         _counts = res.categories;
         _loading = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
           _err = friendlyError(e);
           _loading = false;
         });
       }
     }
+  }
+
+  Widget _filterChip(
+    String label, {
+    required bool active,
+    required VoidCallback onTap,
+    bool compact = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(compact ? 6 : 999),
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 7 : 10,
+          vertical: compact ? 4 : 5,
+        ),
+        decoration: BoxDecoration(
+          color: active ? VelaColors.fg : Colors.transparent,
+          borderRadius: BorderRadius.circular(compact ? 6 : 999),
+          border: Border.all(color: active ? VelaColors.fg : Colors.white12),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: compact ? 11 : 12,
+            color: active ? VelaColors.bg : VelaColors.muted,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -147,6 +246,78 @@ class _PeopleTabState extends State<_PeopleTab> {
           ),
         ),
         const SizedBox(height: 10),
+        if (_adultMode) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                '排序',
+                style: TextStyle(fontSize: 11, color: VelaColors.dim),
+              ),
+              for (final s in const [
+                ('', '作品数'),
+                ('age', '年龄'),
+                ('cup', '罩杯'),
+                ('height', '身高'),
+              ])
+                _filterChip(
+                  s.$2,
+                  active: _sort == s.$1,
+                  onTap: () {
+                    if (_sort == s.$1) return;
+                    setState(() => _sort = s.$1);
+                    _load();
+                  },
+                ),
+              if (_sort.isNotEmpty)
+                _filterChip(
+                  _adultOrderLabel(_sort, _order),
+                  active: false,
+                  onTap: () {
+                    setState(() => _order = _order == 'asc' ? 'desc' : 'asc');
+                    _load();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                '罩杯',
+                style: TextStyle(fontSize: 11, color: VelaColors.dim),
+              ),
+              for (final c in _adultCups)
+                _filterChip(
+                  c,
+                  compact: true,
+                  active: _cups.contains(c),
+                  onTap: () {
+                    setState(() {
+                      if (!_cups.remove(c)) _cups.add(c);
+                    });
+                    _load();
+                  },
+                ),
+              if (_cups.isNotEmpty)
+                _filterChip(
+                  '清除',
+                  compact: true,
+                  active: false,
+                  onTap: () {
+                    setState(_cups.clear);
+                    _load();
+                  },
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
         if (_loading)
           const Padding(
             padding: EdgeInsets.all(32),
@@ -178,6 +349,7 @@ class _PeopleTabState extends State<_PeopleTab> {
                       child: InkWell(
                         onTap: () => Navigator.of(context).push(
                           velaPageRoute<void>(
+                            name: 'entity',
                             builder: (_) => EntityPage(
                               api: widget.api,
                               kind: 'person',
@@ -238,7 +410,9 @@ class _PeopleTabState extends State<_PeopleTab> {
                                       ),
                                     ),
                                     Text(
-                                      '${p.workCount} 部作品',
+                                      '${p.workCount} 部作品${_adultMode && _personTraits(p).isNotEmpty ? ' · ${_personTraits(p)}' : ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 11,
                                         color: VelaColors.muted,

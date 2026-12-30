@@ -73,6 +73,15 @@ class ShellNavigation extends ChangeNotifier {
     tabNavigator(index)?.popUntil((r) => r.isFirst);
   }
 
+  /// 该 tab 页面栈栈顶路由的 RouteSettings.name（未命名返回 null）。
+  String? topRouteName(int index) {
+    final obs = _stackObservers[index];
+    if (obs is _TabStackObserver) return obs.topRoute?.settings.name;
+    return null;
+  }
+
+  bool topRouteNamed(int index, String name) => topRouteName(index) == name;
+
   /// Replace per-tab keys/observers and drop all stacks (local server restart).
   void resetStacks({int initialTab = homeTabIndex}) {
     for (var i = 0; i < tabCount; i++) {
@@ -115,22 +124,42 @@ class _TabStackObserver extends NavigatorObserver {
 
   final ShellNavigation owner;
   final int index;
+  final List<Route<dynamic>> _routes = <Route<dynamic>>[];
+
+  Route<dynamic>? get topRoute => _routes.isEmpty ? null : _routes.last;
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      owner._scheduleStackCheck(index);
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.add(route);
+    owner._scheduleStackCheck(index);
+  }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      owner._scheduleStackCheck(index);
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    owner._scheduleStackCheck(index);
+  }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      owner._scheduleStackCheck(index);
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    owner._scheduleStackCheck(index);
+  }
 
   @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
-      owner._scheduleStackCheck(index);
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final at = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
+    if (newRoute != null) {
+      if (at >= 0) {
+        _routes[at] = newRoute;
+      } else {
+        _routes.add(newRoute);
+      }
+    } else if (at >= 0) {
+      _routes.removeAt(at);
+    }
+    owner._scheduleStackCheck(index);
+  }
 }
 
 /// Exposes [ShellNavigation] to detail pages pushed inside a tab's Navigator

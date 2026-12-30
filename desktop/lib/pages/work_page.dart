@@ -191,7 +191,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   Future<void> _openLink(Widget page) async {
-    await Navigator.of(context).push(velaPageRoute<void>(builder: (_) => page));
+    await Navigator.of(context).push(
+      velaPageRoute<void>(
+        // 演员/标签页用统一路由名，切库时 Shell 据此保留这一页只刷新列表。
+        name: page is EntityPage ? 'entity' : null,
+        builder: (_) => page,
+      ),
+    );
     if (mounted) _load(silent: true);
   }
 

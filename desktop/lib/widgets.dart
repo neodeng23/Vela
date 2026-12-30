@@ -148,8 +148,10 @@ Widget _velaSelectionContextMenu(
 
 /// 应用内页面路由：路由内容包一层 [velaSelectionArea]，整页文字可选可复制。
 /// 每个路由独立一个选区，Ctrl+A 只选当前页面，不会带上被盖住的下层页面。
-Route<T> velaPageRoute<T>({required WidgetBuilder builder}) {
+/// [name] 写入 RouteSettings.name（如 'entity' 标记演员/标签页，切库时保留不弹）。
+Route<T> velaPageRoute<T>({required WidgetBuilder builder, String? name}) {
   return MaterialPageRoute<T>(
+    settings: name == null ? null : RouteSettings(name: name),
     builder: (context) => velaSelectionArea(builder(context)),
   );
 }

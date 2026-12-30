@@ -95,8 +95,9 @@ type server struct {
 	thumbMu sync.Mutex
 	thumbs  map[int64]*thumbState
 
-	imageMu  sync.RWMutex    // image cleanup takes Lock; lazy thumbnail generation takes RLock
-	imageGen *keyedSemaphore // serializes lazy thumbnail generation per image+size
+	imageMu        sync.RWMutex    // image cleanup takes Lock; lazy thumbnail generation takes RLock
+	imageGen       *keyedSemaphore // serializes lazy thumbnail generation per image+size
+	imageThumbGate *keyedSemaphore // global cap on concurrent image-thumb ffmpeg jobs
 
 	qrMu       sync.Mutex
 	qrSessions map[string]*qrSession
@@ -114,14 +115,15 @@ type server struct {
 
 func newServer(q *model.Queries, db *sql.DB) *server {
 	s := &server{
-		q:             q,
-		db:            db,
-		loginApp:      c115.DefaultQRLoginApp,
-		qrSessions:    map[string]*qrSession{},
-		relayGate:     newKeyedSemaphore(2),
-		hlsSourceGate: newKeyedSemaphore(1),
-		imageGen:      newKeyedSemaphore(1),
-		serveCtx:      context.Background(),
+		q:              q,
+		db:             db,
+		loginApp:       c115.DefaultQRLoginApp,
+		qrSessions:     map[string]*qrSession{},
+		relayGate:      newKeyedSemaphore(2),
+		hlsSourceGate:  newKeyedSemaphore(1),
+		imageGen:       newKeyedSemaphore(1),
+		imageThumbGate: newKeyedSemaphore(imageThumbConcurrency),
+		serveCtx:       context.Background(),
 	}
 	s.newQR = func() qrProvider { return c115.NewQRLoginApp(s.loginApp) }
 	return s
@@ -366,6 +368,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 		s.loginApp = loginApp
 	}
 	cleanPlaybackCache(dataDir, 24*time.Hour)
+	s.cleanImageThumbCache(dataDir, imageThumbCacheMaxBytes)
 	if err := s.load115Cookie(ctx); err != nil {
 		slog.Warn("115 cookie not usable", "err", err)
 	}

@@ -45,33 +45,46 @@ func (s *server) handleFileImage(w http.ResponseWriter, r *http.Request) {
 		wv = 1280
 	}
 	if s.dataDir != "" {
-		name := "f" + strconv.FormatInt(f.ID, 10) + "_" + strconv.FormatInt(f.SizeBytes, 10) + "_" + strconv.FormatInt(f.MtimeNs.Int64, 10) + "_" + strconv.Itoa(wv) + ".jpg"
-		dir := filepath.Join(s.dataDir, "cache", "image-thumbs")
-		full := filepath.Join(dir, name)
+		dir := imageThumbCacheDir(s.dataDir)
+		full := filepath.Join(dir, imageThumbCacheName(f.ID, f.SizeBytes, f.MtimeNs.Int64, wv))
 		if serveCachedFile(w, r, full) {
 			return
 		}
 		if s.imageGen != nil {
 			release, aerr := s.imageGen.acquire(r.Context(), "fileimg:"+strconv.FormatInt(f.ID, 10)+":"+strconv.Itoa(wv))
-			if aerr == nil {
-				defer release()
-				if serveCachedFile(w, r, full) {
+			if aerr != nil {
+				return
+			}
+			defer release()
+			if serveCachedFile(w, r, full) {
+				return
+			}
+			// Global cap: a folder of images must not spawn unbounded ffmpeg
+			// processes / 115 downurl calls at once.
+			if s.imageThumbGate != nil {
+				grelease, gerr := s.imageThumbGate.acquire(r.Context(), "image-thumbs")
+				if gerr != nil {
 					return
 				}
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					slog.Warn("image thumb cache dir", "err", err)
+				defer grelease()
+			}
+			if serveCachedFile(w, r, full) {
+				return
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				slog.Warn("image thumb cache dir", "err", err)
+			} else {
+				tmp := full + ".tmp.jpg"
+				if gerr := s.generateImageThumb(r.Context(), s.mediaInput(f, lib), tmp, wv); gerr != nil {
+					_ = os.Remove(tmp)
+					slog.Warn("generate file image thumb", "file", f.ID, "err", gerr)
+				} else if rerr := os.Rename(tmp, full); rerr == nil {
+					s.pruneOldImageThumbs(f.ID, f.SizeBytes, f.MtimeNs.Int64, dir)
+					serveCachedFile(w, r, full)
+					return
 				} else {
-					tmp := full + ".tmp.jpg"
-					if gerr := s.generateImageThumb(r.Context(), s.mediaInput(f, lib), tmp, wv); gerr != nil {
-						_ = os.Remove(tmp)
-						slog.Warn("generate file image thumb", "file", f.ID, "err", gerr)
-					} else if rerr := os.Rename(tmp, full); rerr == nil {
-						serveCachedFile(w, r, full)
-						return
-					} else {
-						_ = os.Remove(tmp)
-						slog.Warn("cache file image thumb", "file", f.ID, "err", rerr)
-					}
+					_ = os.Remove(tmp)
+					slog.Warn("cache file image thumb", "file", f.ID, "err", rerr)
 				}
 			}
 		}

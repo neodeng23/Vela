@@ -351,7 +351,7 @@ func (s *server) generateImageThumb(ctx context.Context, src, dst string, width 
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
-		"-vf", fmt.Sprintf("scale=%d:-2", width), "-frames:v", "1", "-q:v", "4", dst}
+		"-vf", fmt.Sprintf("scale=w='min(iw,%d)':h=-2", width), "-frames:v", "1", "-q:v", "4", dst}
 	cmd := exec.CommandContext(ctx, s.ffmpegPath(), args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

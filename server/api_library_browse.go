@@ -446,7 +446,18 @@ func (s *server) handleLibraryFolders(w http.ResponseWriter, r *http.Request) {
 	if path != "" {
 		prefix = path + "/"
 	}
-	rows, err := s.db.QueryContext(r.Context(), `
+	folderWhere := "mf.library_id = ? AND mf.valid = 1 AND (mf.file_kind = 'image' OR (mf.file_kind = 'video' AND w.id IS NOT NULL))"
+	folderArgs := []any{libID}
+	if prefix != "" {
+		// Push the folder prefix into SQL so a subfolder request never loads the
+		// whole library (with images a library can hold tens of thousands of
+		// rows) nor evaluates the per-video scalar subqueries outside this folder.
+		// A string range [prefix, prefix+U+10FFFF) is an exact, case-sensitive
+		// prefix test (unlike LIKE/GLOB, no wildcard escaping needed).
+		folderWhere += " AND mf.relative_path >= ? AND mf.relative_path < ?"
+		folderArgs = append(folderArgs, prefix, prefix+"\U0010FFFF")
+	}
+	folderQuery := `
 SELECT mf.id, COALESCE(mf.work_id, 0), mf.relative_path, mf.file_name,
        CASE WHEN mf.file_kind = 'image' THEN mf.file_name ELSE COALESCE(w.title, '') END,
        CASE WHEN mf.file_kind = 'image' THEN 'image' ELSE COALESCE(w.kind, '') END,
@@ -466,9 +477,9 @@ SELECT mf.id, COALESCE(mf.work_id, 0), mf.relative_path, mf.file_name,
 FROM media_file mf
 LEFT JOIN work w ON w.id = mf.work_id
 LEFT JOIN work sw ON sw.id = w.series_id
-WHERE mf.library_id = ? AND mf.valid = 1
-  AND (mf.file_kind = 'image' OR (mf.file_kind = 'video' AND w.id IS NOT NULL))
-ORDER BY mf.relative_path ASC`, libID)
+WHERE ` + folderWhere + `
+ORDER BY mf.relative_path ASC`
+	rows, err := s.db.QueryContext(r.Context(), folderQuery, folderArgs...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

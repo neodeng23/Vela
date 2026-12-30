@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,7 +121,7 @@ func TestImageFileEndpointAndLifecycle(t *testing.T) {
 		t.Fatalf("stream = %d ct=%s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
 
-	// Thumbnail endpoint: ffmpeg-generated JPEG cached under dataDir/cache/image-thumbs.
+	// Thumbnail endpoint: ffmpeg-generated JPEG cached under dataDir/image-thumbs.
 	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/image?w=120", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("thumb = %d %s", rec.Code, rec.Body.String())
@@ -133,7 +134,7 @@ func TestImageFileEndpointAndLifecycle(t *testing.T) {
 		if len(body) < 3 || body[0] != 0xFF || body[1] != 0xD8 {
 			t.Fatalf("thumb is not jpeg: % x", body[:min(8, len(body))])
 		}
-		matches, _ := filepath.Glob(filepath.Join(s.dataDir, "cache", "image-thumbs", "*.jpg"))
+		matches, _ := filepath.Glob(filepath.Join(s.dataDir, "image-thumbs", "*.jpg"))
 		if len(matches) != 1 {
 			t.Fatalf("thumb cache files = %v", matches)
 		}
@@ -190,7 +191,7 @@ func TestImageFileEndpointAndLifecycle(t *testing.T) {
 		t.Fatalf("folders B = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Delete removes the file and marks the row invalid.
+	// Delete removes the file + cached thumbs and marks the row invalid.
 	rec = doRequest(h, http.MethodDelete, "/api/files/"+strconv.FormatInt(fid, 10), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
@@ -204,5 +205,40 @@ func TestImageFileEndpointAndLifecycle(t *testing.T) {
 	}
 	if valid != 0 {
 		t.Fatalf("valid = %d", valid)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(s.dataDir, "image-thumbs", "f"+strconv.FormatInt(fid, 10)+"_*.jpg")); len(matches) != 0 {
+		t.Fatalf("cached thumbs left after delete: %v", matches)
+	}
+}
+
+func TestFolderBrowseExactPathWithSpecialChars(t *testing.T) {
+	s, db := newTestServer(t)
+	now := "2026-12-30T00:00:00Z"
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','movie','local',?,?)`, t.TempDir(), now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, 'image', 10, '100%_相册/a.png', 'a.png', 'ignored', 1, ?)`, lib, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, 'image', 20, '100xx相册/b.png', 'b.png', 'ignored', 1, ?)`, lib, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, created_at) VALUES (?, 'image', 30, '100%_相册/子/c.png', 'c.png', 'ignored', 1, ?)`, lib, now)
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/libraries/"+strconv.FormatInt(lib, 10)+"/folders?path="+url.QueryEscape("100%_相册"), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("folders = %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Dirs []struct {
+			Name  string `json:"name"`
+			Count int    `json:"count"`
+		} `json:"dirs"`
+		Files []struct {
+			FileName string `json:"file_name"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Files) != 1 || out.Files[0].FileName != "a.png" {
+		t.Fatalf("files = %+v", out.Files)
+	}
+	if len(out.Dirs) != 1 || out.Dirs[0].Name != "子" || out.Dirs[0].Count != 1 {
+		t.Fatalf("dirs = %+v", out.Dirs)
 	}
 }

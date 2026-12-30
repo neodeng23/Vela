@@ -187,6 +187,9 @@ func (s *server) deleteMediaFile(ctx context.Context, f model.MediaFile, lib mod
 	if err := s.q.MarkMediaFileInvalid(ctx, f.ID); err != nil {
 		return false, &httpStatusError{http.StatusInternalServerError, err.Error()}
 	}
+	if f.FileKind == "image" {
+		s.removeImageThumbs(f.ID)
+	}
 	if !f.WorkID.Valid {
 		return false, nil
 	}

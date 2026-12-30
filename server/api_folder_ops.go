@@ -25,6 +25,7 @@ type folderMediaRow struct {
 	ParentCid    string
 	RelativePath string
 	FileName     string
+	FileKind     string
 }
 
 // folderMediaRows lists valid media files directly or recursively below
@@ -34,7 +35,7 @@ func (s *server) folderMediaRows(ctx context.Context, libraryID int64, folderPat
 	prefix := folderPath + "/"
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, work_id, COALESCE(cid, ''), COALESCE(parent_cid, ''),
-       REPLACE(relative_path, char(92), '/'), file_name
+       REPLACE(relative_path, char(92), '/'), file_name, file_kind
 FROM media_file
 WHERE library_id = ? AND valid = 1
   AND substr(REPLACE(relative_path, char(92), '/'), 1, length(?)) = ?
@@ -46,7 +47,7 @@ ORDER BY id`, libraryID, prefix, prefix)
 	var out []folderMediaRow
 	for rows.Next() {
 		var r folderMediaRow
-		if err := rows.Scan(&r.ID, &r.WorkID, &r.Cid, &r.ParentCid, &r.RelativePath, &r.FileName); err != nil {
+		if err := rows.Scan(&r.ID, &r.WorkID, &r.Cid, &r.ParentCid, &r.RelativePath, &r.FileName, &r.FileKind); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -134,6 +135,9 @@ func (s *server) invalidateFolderMediaFiles(ctx context.Context, rows []folderMe
 	for _, row := range rows {
 		if err := s.q.MarkMediaFileInvalid(ctx, row.ID); err != nil {
 			return 0, err
+		}
+		if row.FileKind == "image" {
+			s.removeImageThumbs(row.ID)
 		}
 		if row.WorkID.Valid {
 			workIDs[row.WorkID.Int64] = struct{}{}

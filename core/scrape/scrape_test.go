@@ -1840,10 +1840,22 @@ func TestServiceScrapePersonJapaneseRoute(t *testing.T) {
 		return &PersonDraft{Source: "javbus", URL: "https://www.javbus.com/star/x", MatchedName: "三上悠亜",
 			BirthDate: "1993-03-16", HeightCm: 159, BustCm: 88, WaistCm: 57, HipCm: 90, Cup: "G", Birthplace: "愛知県"}, nil
 	}}
+	// The route starts with minnano-av and avbase; both miss, javbus answers.
+	miss := func(name string) *fakePersonSource {
+		return &fakePersonSource{name: name, policy: minnanoPolicy, search: func(ctx context.Context, pq PersonQuery) (*PersonDraft, error) {
+			return nil, ErrNotFound
+		}}
+	}
+	mn, av := miss("minnano-av"), miss("avbase")
+	svc.SetPersonSource(mn)
+	svc.SetPersonSource(av)
 	svc.SetPersonSource(fake)
 	out, err := svc.ScrapePerson(ctx, pid)
 	if err != nil || out.Status != "ok" || out.Source != "javbus" {
 		t.Fatalf("scrape person = %+v %v", out, err)
+	}
+	if mn.calls != 1 || av.calls != 1 || fake.calls != 1 {
+		t.Fatalf("route calls minnano=%d avbase=%d javbus=%d", mn.calls, av.calls, fake.calls)
 	}
 	p, _ := q.GetPersonRaw(ctx, pid)
 	if p.Birthday.String != "1993-03-16" || p.HeightCm.Int64 != 159 || p.Cup.String != "G" || p.Birthplace.String != "愛知県" {

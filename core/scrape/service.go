@@ -43,6 +43,8 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 	javbus := NewJavBus(dataDir, javbusCookie)
 	for _, ps := range []PersonSource{
 		NewBabepedia(dataDir),
+		NewMinnano(dataDir),
+		NewAvbase(dataDir),
 		javbus,
 	} {
 		s.personSources[ps.Name()] = ps

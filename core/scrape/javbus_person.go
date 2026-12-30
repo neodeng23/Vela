@@ -92,46 +92,6 @@ func (b *JavBus) getPage(ctx context.Context, pageURL string, withAgeCookie bool
 	return string(body), nil
 }
 
-// javbusPersonNames expands a performer name into lookup spellings: the name
-// itself, the base name without the parenthetical alias Vela sometimes keeps
-// ("河北彩花（河北彩伽）" → "河北彩花", "河北彩伽") and every known alias.
-func javbusPersonNames(q PersonQuery) []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(s string) {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			return
-		}
-		k := normalizeName(s)
-		if k == "" || seen[k] {
-			return
-		}
-		seen[k] = true
-		out = append(out, s)
-	}
-	addSplit := func(s string) {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			return
-		}
-		add(s)
-		for _, open := range []string{"（", "("} {
-			if i := strings.Index(s, open); i > 0 {
-				add(strings.TrimSpace(s[:i]))
-				rest := s[i+len(open):]
-				rest = strings.TrimRight(rest, "）) ")
-				add(rest)
-			}
-		}
-	}
-	addSplit(q.Name)
-	for _, a := range q.Aliases {
-		addSplit(a)
-	}
-	return out
-}
-
 // javbusSearchPath mirrors JavBus's own search input: trim, turn spaces into
 // "+", then encode the path segment (a literal "%20" in the path is refused
 // with HTTP 403 by the site).
@@ -227,7 +187,7 @@ func javbusDate(s string) string {
 // fold to the requested name or one of its aliases), then /star/<id> carries
 // the profile table (生日 / 身高 / 罩杯 / 胸圍 / 腰圍 / 臀圍 / 出生地).
 func (b *JavBus) FetchPerson(ctx context.Context, q PersonQuery) (*PersonDraft, error) {
-	names := javbusPersonNames(q)
+	names := personNameVariants(q)
 	if len(names) == 0 {
 		return nil, fmt.Errorf("javbus: empty performer name")
 	}

@@ -70,19 +70,61 @@ type PersonResult struct {
 	Status      string   `json:"status"` // ok | not_found | skipped | error
 	Source      string   `json:"source,omitempty"`
 	Fields      []string `json:"fields,omitempty"`
+	Conflicts   []string `json:"conflicts,omitempty"`
 	Error       string   `json:"error,omitempty"`
 	URL         string   `json:"url,omitempty"`
 	PortraitURL string   `json:"portrait_url,omitempty"`
 }
 
 // personRoutesByCategory decides which performer-profile sources a person
-// category uses. Western performers use Babepedia (Peach's western source);
-// Japanese adult performers use JavBus's star directory; the remaining
-// categories have no performer-profile source yet (skipped).
+// category uses, in trial order. Western performers use Babepedia (Peach's
+// western source). Japanese adult performers follow Peach's chain — minnano-av
+// first, avbase as the backup, JavBus's star directory last as the fallback
+// (route index 0 is the primary: only it may overwrite existing values).
 var personRoutesByCategory = map[string][]string{
 	personcat.Western:       {"babepedia"},
 	personcat.WesternAdult:  {"babepedia"},
-	personcat.JapaneseAdult: {"javbus"},
+	personcat.JapaneseAdult: {"minnano-av", "avbase", "javbus"},
+}
+
+// personNameVariants expands a performer query into the lookup spellings
+// sources try: the name itself, the pieces around a parenthetical alias
+// ("河北彩花（河北彩伽）" → "河北彩花", "河北彩伽") and every stored alias.
+func personNameVariants(q PersonQuery) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		k := normalizeName(s)
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, s)
+	}
+	addSplit := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		add(s)
+		for _, open := range []string{"（", "("} {
+			if i := strings.Index(s, open); i > 0 {
+				add(strings.TrimSpace(s[:i]))
+				rest := s[i+len(open):]
+				rest = strings.TrimRight(rest, "）) ")
+				add(rest)
+			}
+		}
+	}
+	addSplit(q.Name)
+	for _, a := range q.Aliases {
+		addSplit(a)
+	}
+	return out
 }
 
 // PersonProfileAvailable reports whether a person category has a registered
@@ -125,7 +167,8 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 	var draft *PersonDraft
 	var lastErr string
 	skipped := false
-	for _, name := range route {
+	fillOnly := false
+	for idx, name := range route {
 		ps := s.personSources[name]
 		if ps == nil {
 			continue
@@ -156,6 +199,9 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 		}
 		draft = d
 		res.Source = name
+		// Only the primary source (route index 0) may overwrite existing
+		// values; backup / fallback sources only fill empty fields.
+		fillOnly = idx > 0
 		break
 	}
 	if draft == nil {
@@ -169,7 +215,7 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 		}
 		return res, nil
 	}
-	fields, err := s.persistPersonProfile(ctx, p, draft, "scrape:"+res.Source)
+	fields, conflicts, err := s.persistPersonProfile(ctx, p, draft, "scrape:"+res.Source, fillOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +229,7 @@ func (s *Service) ScrapePerson(ctx context.Context, personID int64) (*PersonResu
 	}
 	res.Status = "ok"
 	res.Fields = fields
+	res.Conflicts = conflicts
 	res.URL = draft.URL
 	res.PortraitURL = draft.PortraitURL
 	return res, nil
@@ -286,14 +333,20 @@ func (s *Service) personAliases(ctx context.Context, personID int64) []string {
 // persistPersonProfile writes the non-user-owned profile fields of one draft
 // and adds any new aliases. Fields owned by the user (field_owners=user) are
 // left untouched; a missing draft value never wipes the stored one.
-func (s *Service) persistPersonProfile(ctx context.Context, p model.Person, d *PersonDraft, owner string) ([]string, error) {
+func (s *Service) persistPersonProfile(ctx context.Context, p model.Person, d *PersonDraft, owner string, fillOnly bool) ([]string, []string, error) {
 	owners := map[string]string{}
 	if p.FieldOwners != "" {
 		_ = json.Unmarshal([]byte(p.FieldOwners), &owners)
 	}
-	var fields []string
+	var fields, conflicts []string
 	str := func(name string, cur sql.NullString, in string) sql.NullString {
 		if in == "" || owners[name] == "user" {
+			return cur
+		}
+		if fillOnly && cur.Valid && cur.String != "" {
+			if cur.String != in {
+				conflicts = append(conflicts, name+": "+cur.String+" → "+in)
+			}
 			return cur
 		}
 		if cur.String != in || !cur.Valid {
@@ -304,6 +357,12 @@ func (s *Service) persistPersonProfile(ctx context.Context, p model.Person, d *P
 	}
 	num := func(name string, cur sql.NullInt64, in int64) sql.NullInt64 {
 		if in <= 0 || owners[name] == "user" {
+			return cur
+		}
+		if fillOnly && cur.Valid && cur.Int64 > 0 {
+			if cur.Int64 != in {
+				conflicts = append(conflicts, fmt.Sprintf("%s: %d → %d", name, cur.Int64, in))
+			}
 			return cur
 		}
 		if cur.Int64 != in || !cur.Valid {
@@ -329,14 +388,14 @@ func (s *Service) persistPersonProfile(ctx context.Context, p model.Person, d *P
 		UpdatedAt:  s.nowStr(),
 	}
 	if err := s.Q.UpdatePersonProfile(ctx, params); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(fields) > 0 {
 		b, _ := json.Marshal(owners)
 		if err := s.Q.SetPersonOwners(ctx, model.SetPersonOwnersParams{
 			FieldOwners: string(b), UpdatedAt: s.nowStr(), ID: p.ID,
 		}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for _, alias := range d.Aliases {
@@ -347,9 +406,9 @@ func (s *Service) persistPersonProfile(ctx context.Context, p model.Person, d *P
 		if err := s.Q.InsertPersonAlias(ctx, model.InsertPersonAliasParams{
 			PersonID: p.ID, Alias: strings.TrimSpace(alias), NormalizedAlias: na, Source: owner,
 		}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	sort.Strings(fields)
-	return fields, nil
+	return fields, conflicts, nil
 }

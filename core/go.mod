@@ -3,6 +3,7 @@ module github.com/neodeng23/Vela/core
 go 1.26.5
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/esimov/pigo v1.4.6
 	github.com/mozillazg/go-pinyin v0.21.0
 	golang.org/x/text v0.45.0

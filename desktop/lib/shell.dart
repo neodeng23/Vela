@@ -18,6 +18,7 @@ import 'pages/settings_page.dart';
 import 'shell_navigation.dart';
 import 'standalone.dart';
 import 'sync_controller.dart';
+import 'task_dock.dart';
 import 'theme.dart';
 import 'updater/update_controller.dart';
 import 'updater/update_installer.dart';
@@ -598,97 +599,108 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         child: LibraryScopeScope(
           scope: scope,
           child: Scaffold(
-            body: Column(
+            body: Stack(
               children: [
-                velaSelectionArea(
-                  _TopBar(
-                    tab: _shellNav.currentTab,
-                    canPop: _shellNav.canPopCurrent,
-                    onBack: () {
-                      if (hasOpenAppDialog) {
-                        dismissOpenAppDialogs();
-                      } else {
-                        _shellNav.popCurrent();
-                      }
-                    },
-                    onTab: (i) {
-                      if (hasOpenAppDialog) {
-                        dismissOpenAppDialogs();
-                        // 弹窗开着时点当前 tab 只关弹窗，不触发 selectTab 的「回根」。
-                        if (i == _shellNav.currentTab) return;
-                      }
-                      _shellNav.selectTab(i);
-                    },
-                    subtitle: widget.config.isStandalone ? '独立模式' : null,
-                  ),
-                ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (constraints.maxWidth >= 900) {
-                        return Row(
-                          children: [
-                            if (_shellNav.currentTab ==
-                                ShellNavigation.adminTabIndex)
-                              const _SideAdminRail()
-                            else
-                              KeyedSubtree(
-                                key: const ValueKey('library-side-rail'),
-                                child: AnimatedSize(
-                                  duration: const Duration(milliseconds: 200),
-                                  alignment: Alignment.topLeft,
-                                  child: velaSelectionArea(
-                                    _SideLibraryRail(
-                                      scope: scope,
-                                      expanded: !_sidebarCollapsed,
-                                      onToggleExpand: () {
-                                        setState(
-                                          () => _sidebarCollapsed =
-                                              !_sidebarCollapsed,
-                                        );
-                                        unawaited(
-                                          DesktopStateStore.patch({
-                                            'sidebar_collapsed':
-                                                _sidebarCollapsed,
-                                          }),
-                                        );
-                                      },
+                Column(
+                  children: [
+                    velaSelectionArea(
+                      _TopBar(
+                        tab: _shellNav.currentTab,
+                        canPop: _shellNav.canPopCurrent,
+                        onBack: () {
+                          if (hasOpenAppDialog) {
+                            dismissOpenAppDialogs();
+                          } else {
+                            _shellNav.popCurrent();
+                          }
+                        },
+                        onTab: (i) {
+                          if (hasOpenAppDialog) {
+                            dismissOpenAppDialogs();
+                            // 弹窗开着时点当前 tab 只关弹窗，不触发 selectTab 的「回根」。
+                            if (i == _shellNav.currentTab) return;
+                          }
+                          _shellNav.selectTab(i);
+                        },
+                        subtitle: widget.config.isStandalone ? '独立模式' : null,
+                      ),
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth >= 900) {
+                            return Row(
+                              children: [
+                                if (_shellNav.currentTab ==
+                                    ShellNavigation.adminTabIndex)
+                                  const _SideAdminRail()
+                                else
+                                  KeyedSubtree(
+                                    key: const ValueKey('library-side-rail'),
+                                    child: AnimatedSize(
+                                      duration: const Duration(
+                                        milliseconds: 200,
+                                      ),
+                                      alignment: Alignment.topLeft,
+                                      child: velaSelectionArea(
+                                        _SideLibraryRail(
+                                          scope: scope,
+                                          expanded: !_sidebarCollapsed,
+                                          onToggleExpand: () {
+                                            setState(
+                                              () => _sidebarCollapsed =
+                                                  !_sidebarCollapsed,
+                                            );
+                                            unawaited(
+                                              DesktopStateStore.patch({
+                                                'sidebar_collapsed':
+                                                    _sidebarCollapsed,
+                                              }),
+                                            );
+                                          },
+                                        ),
+                                      ),
                                     ),
                                   ),
+                                const VerticalDivider(
+                                  width: 1,
+                                  thickness: 1,
+                                  color: VelaColors.line,
                                 ),
+                                Expanded(
+                                  child: _buildTabStacks(
+                                    api,
+                                    scope,
+                                    updateHost,
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+                          return Column(
+                            children: [
+                              if (_shellNav.currentTab ==
+                                  ShellNavigation.adminTabIndex)
+                                velaSelectionArea(const _TopAdminRail())
+                              else
+                                velaSelectionArea(
+                                  KeyedSubtree(
+                                    key: const ValueKey('library-top-rail'),
+                                    child: _LibraryRail(scope: scope),
+                                  ),
+                                ),
+                              const Divider(height: 1, color: VelaColors.line),
+                              Expanded(
+                                child: _buildTabStacks(api, scope, updateHost),
                               ),
-                            const VerticalDivider(
-                              width: 1,
-                              thickness: 1,
-                              color: VelaColors.line,
-                            ),
-                            Expanded(
-                              child: _buildTabStacks(api, scope, updateHost),
-                            ),
-                          ],
-                        );
-                      }
-                      return Column(
-                        children: [
-                          if (_shellNav.currentTab ==
-                              ShellNavigation.adminTabIndex)
-                            velaSelectionArea(const _TopAdminRail())
-                          else
-                            velaSelectionArea(
-                              KeyedSubtree(
-                                key: const ValueKey('library-top-rail'),
-                                child: _LibraryRail(scope: scope),
-                              ),
-                            ),
-                          const Divider(height: 1, color: VelaColors.line),
-                          Expanded(
-                            child: _buildTabStacks(api, scope, updateHost),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
+                Positioned(right: 16, bottom: 16, child: TaskDock(api: api)),
               ],
             ),
           ),

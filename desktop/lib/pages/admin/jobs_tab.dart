@@ -19,17 +19,36 @@ class _JobsTabState extends State<_JobsTab> {
   int? _expanded;
   int? _retrying;
   String _msg = '';
+  Timer? _timer;
+  bool _fetching = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted) return;
+      if (!TabVisibilityScope.isVisibleOf(context)) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      _load(silent: true);
+    });
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (_fetching) return;
+    _fetching = true;
     try {
       final res = await widget.api.jobs(limit: 50);
-      final libs = await widget.api.libraries();
+      List<Library> libs = _libs;
+      if (!silent || libs.isEmpty) {
+        libs = await widget.api.libraries();
+      }
       if (!mounted) return;
       setState(() {
         _jobs = asMapList(res is Map ? res['items'] : res);
@@ -38,12 +57,15 @@ class _JobsTabState extends State<_JobsTab> {
         _err = null;
       });
     } catch (e) {
-      if (mounted) {
+      if (!mounted) return;
+      if (!silent) {
         setState(() {
           _err = friendlyError(e);
           _loading = false;
         });
       }
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -78,29 +100,6 @@ class _JobsTabState extends State<_JobsTab> {
         ? '任务'
         : type;
     return lib == null ? name : '$name · ${lib.name}';
-  }
-
-  String _jobSummary(Map<String, dynamic> j) {
-    final d = asMap(j['detail']);
-    final parts = <String>[];
-    for (final k in [
-      'message',
-      'stage',
-      'seen',
-      'new',
-      'changed',
-      'vanished',
-      'total',
-      'ok',
-      'not_found',
-      'errors',
-    ]) {
-      if (d[k] != null) parts.add('$k ${d[k]}');
-    }
-    if (parts.isEmpty && j['error'] != null && asStr(j['error']).isNotEmpty) {
-      return asStr(j['error']);
-    }
-    return parts.join(' · ');
   }
 
   @override
@@ -233,10 +232,10 @@ class _JobsTabState extends State<_JobsTab> {
   Widget _jobCard(Map<String, dynamic> j) {
     final id = asInt(j['id']);
     final status = asStr(j['status']);
-    final progress = (asDouble(j['progress']) * 100).round();
+    final info = jobProgressInfo(j);
     final open = _expanded == id;
     final failed = status == 'failed' || status == 'interrupted';
-    final summary = _jobSummary(j);
+    final summary = jobSummaryLine(j);
     final color = status == 'failed'
         ? Colors.red.shade300
         : status == 'interrupted'
@@ -279,7 +278,7 @@ class _JobsTabState extends State<_JobsTab> {
               VelaTag(status),
               const SizedBox(width: 8),
               Text(
-                '$progress%',
+                info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%',
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
               ),
             ],
@@ -300,12 +299,7 @@ class _JobsTabState extends State<_JobsTab> {
               ),
             ),
           const SizedBox(height: 6),
-          LinearProgressIndicator(
-            value: (progress / 100).clamp(0.0, 1.0),
-            minHeight: 4,
-            backgroundColor: VelaColors.surface2,
-            color: color,
-          ),
+          JobProgressBar(job: j, height: 5),
           const SizedBox(height: 6),
           Row(
             children: [

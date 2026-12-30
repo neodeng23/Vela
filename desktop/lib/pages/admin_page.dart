@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../job_progress.dart';
 import '../library_scope.dart';
 import '../models.dart';
 import '../shell_navigation.dart';

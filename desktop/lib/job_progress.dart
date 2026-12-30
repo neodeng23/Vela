@@ -1,0 +1,310 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+
+import 'models.dart';
+import 'theme.dart';
+
+/// Human-readable progress state for one background job (scan / scrape /
+/// organize), mirroring web/src/jobProgress.ts.
+class JobProgressInfo {
+  const JobProgressInfo({
+    required this.pct,
+    required this.indeterminate,
+    required this.label,
+    required this.detail,
+  });
+
+  /// 0-100, or null when the total is unknown (indeterminate bar).
+  final double? pct;
+  final bool indeterminate;
+  final String label;
+  final String detail;
+}
+
+bool isActiveJob(Map<String, dynamic> job) {
+  final s = asStr(job['status']);
+  return s == 'running' || s == 'queued';
+}
+
+String jobTypeLabel(String type) {
+  switch (type) {
+    case 'scan':
+      return '扫描';
+    case 'scrape':
+      return '刮削';
+    case 'organize':
+      return '整理';
+    default:
+      return type.isEmpty ? '任务' : type;
+  }
+}
+
+String jobTitleLine(Map<String, dynamic> job, List<Library> libs) {
+  final type = jobTypeLabel(asStr(job['type']));
+  final libId = asInt(job['library_id']);
+  Library? lib;
+  for (final l in libs) {
+    if (l.id == libId) {
+      lib = l;
+      break;
+    }
+  }
+  return lib == null ? type : '$type · ${lib.name}';
+}
+
+int? _optInt(dynamic v) {
+  if (v is num) return v.toInt();
+  if (v is String) return int.tryParse(v);
+  return null;
+}
+
+double? _clampPct(int? done, int? total) {
+  if (done == null || total == null || total <= 0) return null;
+  final p = (done / total * 100).round().toDouble();
+  return p.clamp(0, 100).toDouble();
+}
+
+String _scrapeStats(Map<String, dynamic> d, {required bool includeZeros}) {
+  final parts = <String>[];
+  const pairs = [
+    ('ok', '成功'),
+    ('not_found', '未找到'),
+    ('skipped', '跳过'),
+    ('errors', '错误'),
+  ];
+  for (final (key, label) in pairs) {
+    final n = _optInt(d[key]);
+    if (n != null && (includeZeros || n > 0)) parts.add('$label $n');
+  }
+  return parts.join(' · ');
+}
+
+JobProgressInfo jobProgressInfo(Map<String, dynamic> job) {
+  final d = asMap(job['detail']);
+  final phase = asStr(d['phase']);
+  final done = _optInt(d['done']);
+  final total = _optInt(d['total']);
+  final pct = _clampPct(done, total);
+  final status = asStr(job['status']);
+  final active = status == 'running' || status == 'queued';
+  if (!active) {
+    final raw = asDouble(job['progress']).clamp(0.0, 1.0);
+    return JobProgressInfo(
+      pct: (raw * 100).round().toDouble(),
+      indeterminate: false,
+      label: '',
+      detail: '',
+    );
+  }
+  final doneTotal = pct != null && done != null && total != null
+      ? ' $done/$total'
+      : '';
+  final type = asStr(job['type']);
+
+  if (type == 'scan') {
+    if (phase == 'listing') {
+      if (pct != null) {
+        return JobProgressInfo(
+          pct: pct,
+          indeterminate: false,
+          label: '正在列出文件$doneTotal',
+          detail: '',
+        );
+      }
+      return const JobProgressInfo(
+        pct: null,
+        indeterminate: true,
+        label: '正在列出文件…',
+        detail: '',
+      );
+    }
+    if (phase == 'confirming') {
+      if (pct != null) {
+        return JobProgressInfo(
+          pct: pct,
+          indeterminate: false,
+          label: '正在确认消失文件$doneTotal',
+          detail: '',
+        );
+      }
+      return const JobProgressInfo(
+        pct: null,
+        indeterminate: true,
+        label: '正在确认消失文件…',
+        detail: '',
+      );
+    }
+    if (phase == 'videos' || phase == 'probe_retry' || phase == 'files') {
+      final base = phase == 'videos'
+          ? '处理视频'
+          : phase == 'probe_retry'
+          ? '重试探测'
+          : '处理附属文件';
+      if (pct != null) {
+        return JobProgressInfo(
+          pct: pct,
+          indeterminate: false,
+          label: '$base$doneTotal',
+          detail: '',
+        );
+      }
+      return JobProgressInfo(
+        pct: null,
+        indeterminate: true,
+        label: '$base…',
+        detail: '',
+      );
+    }
+    if (pct != null) {
+      return JobProgressInfo(
+        pct: pct,
+        indeterminate: false,
+        label: '准备扫描$doneTotal',
+        detail: '',
+      );
+    }
+    return const JobProgressInfo(
+      pct: null,
+      indeterminate: true,
+      label: '正在准备扫描…',
+      detail: '',
+    );
+  }
+
+  if (type == 'scrape') {
+    final detail = _scrapeStats(d, includeZeros: false);
+    if (pct != null) {
+      return JobProgressInfo(
+        pct: pct,
+        indeterminate: false,
+        label: '正在刮削$doneTotal',
+        detail: detail,
+      );
+    }
+    if (phase == 'scraping' && total != null && total > 0) {
+      return JobProgressInfo(
+        pct: 0,
+        indeterminate: false,
+        label: '正在刮削 0/$total',
+        detail: detail,
+      );
+    }
+    return JobProgressInfo(
+      pct: null,
+      indeterminate: true,
+      label: phase == 'starting' || phase.isEmpty ? '正在准备刮削…' : '正在刮削…',
+      detail: detail,
+    );
+  }
+
+  if (type == 'organize') {
+    final scanned = _optInt(d['dirs_scanned']);
+    return JobProgressInfo(
+      pct: null,
+      indeterminate: true,
+      label: phase == 'starting'
+          ? '正在准备检查…'
+          : scanned != null
+          ? '正在检查空文件夹（已扫 $scanned 个目录）'
+          : '正在检查空文件夹…',
+      detail: '',
+    );
+  }
+
+  if (pct != null) {
+    return JobProgressInfo(
+      pct: pct,
+      indeterminate: false,
+      label: phase.isEmpty ? '处理中' : phase,
+      detail: '',
+    );
+  }
+  final raw = asDouble(job['progress']).clamp(0.0, 1.0);
+  if (raw > 0) {
+    return JobProgressInfo(
+      pct: (raw * 100).round().toDouble(),
+      indeterminate: false,
+      label: '处理中',
+      detail: '',
+    );
+  }
+  return const JobProgressInfo(
+    pct: null,
+    indeterminate: true,
+    label: '处理中…',
+    detail: '',
+  );
+}
+
+String jobSummaryLine(Map<String, dynamic> job) {
+  final err = asStr(job['error']);
+  if (err.isNotEmpty) return err;
+  final d = asMap(job['detail']);
+  if (d.isEmpty) return '';
+  final status = asStr(job['status']);
+  if (status == 'running' || status == 'queued') {
+    final info = jobProgressInfo(job);
+    return [info.label, info.detail].where((e) => e.isNotEmpty).join(' · ');
+  }
+  final type = asStr(job['type']);
+  if (type == 'scrape') {
+    final stats = _scrapeStats(d, includeZeros: true);
+    if (stats.isNotEmpty) return stats;
+  }
+  final pairs = <(String, String)>[
+    ('new', '新增'),
+    ('changed', '变更'),
+    ('vanished', '移除'),
+    ('moved', '移动'),
+    ('matched', '匹配'),
+    ('unmatched', '未匹配'),
+    ('probe_failed', '探测失败'),
+    ('probe_risk', '探测风控'),
+    ('ok', '成功'),
+    ('not_found', '未找到'),
+    ('skipped', '跳过'),
+    ('failed', '失败'),
+    ('errors', '错误'),
+    ('dirs_scanned', '已扫目录'),
+  ];
+  final parts = <String>[];
+  for (final (k, label) in pairs) {
+    final n = _optInt(d[k]);
+    if (n != null) parts.add('$label $n');
+  }
+  final empties = d['empty_folders'];
+  if (empties is List) parts.add('空文件夹 ${empties.length}');
+  if (parts.isNotEmpty) return parts.join(' · ');
+  final phase = asStr(d['phase']);
+  if (phase.isNotEmpty) return '阶段 $phase';
+  final raw = jsonEncode(d);
+  return raw.length > 140 ? raw.substring(0, 140) : raw;
+}
+
+/// Progress bar shared by task center, library cards and the floating dock.
+class JobProgressBar extends StatelessWidget {
+  const JobProgressBar({super.key, required this.job, this.height = 6});
+
+  final Map<String, dynamic> job;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = jobProgressInfo(job);
+    final status = asStr(job['status']);
+    final color = status == 'failed'
+        ? Colors.red.shade300
+        : status == 'interrupted'
+        ? Colors.amber.shade300
+        : VelaColors.accent;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: LinearProgressIndicator(
+        value: info.indeterminate ? null : (info.pct ?? 0) / 100,
+        minHeight: height,
+        backgroundColor: VelaColors.surface2,
+        color: color,
+      ),
+    );
+  }
+}

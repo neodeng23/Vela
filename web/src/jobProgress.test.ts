@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import { isActiveJob, jobProgressInfo } from './jobProgress'
+
+describe('jobProgressInfo', () => {
+  it('shows indeterminate progress while scan is preparing/listing without a total', () => {
+    const info = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'starting', done: 0, total: 0 } })
+    expect(info.indeterminate).toBe(true)
+    expect(info.pct).toBeNull()
+    expect(info.label).toContain('准备扫描')
+
+    const listing = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'listing', done: 0, total: 0 } })
+    expect(listing.indeterminate).toBe(true)
+    expect(listing.label).toContain('列出文件')
+  })
+
+  it('reports real percentage for scan listing/confirming/processing', () => {
+    const listing = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'listing', done: 1150, total: 2300 } })
+    expect(listing).toMatchObject({ pct: 50, indeterminate: false })
+    expect(listing.label).toBe('正在列出文件 1150/2300')
+
+    const confirming = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'confirming', done: 2, total: 6 } })
+    expect(confirming).toMatchObject({ pct: 33, indeterminate: false })
+    expect(confirming.label).toBe('正在确认消失文件 2/6')
+
+    const videos = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'videos', done: 3, total: 10 } })
+    expect(videos).toMatchObject({ pct: 30, indeterminate: false })
+    expect(videos.label).toBe('处理视频 3/10')
+  })
+
+  it('shows scrape progress as 0/N from the very start and indeterminate when total is unknown', () => {
+    const started = jobProgressInfo({
+      type: 'scrape',
+      status: 'running',
+      progress: 0,
+      detail: { phase: 'scraping', done: 0, total: 20, ok: 0, not_found: 0 },
+    })
+    expect(started).toMatchObject({ pct: 0, indeterminate: false })
+    expect(started.label).toBe('正在刮削 0/20')
+
+    const mid = jobProgressInfo({
+      type: 'scrape',
+      status: 'running',
+      detail: { phase: 'scraping', done: 5, total: 20, ok: 3, not_found: 1, skipped: 1, errors: 0 },
+    })
+    expect(mid).toMatchObject({ pct: 25, indeterminate: false })
+    expect(mid.detail).toBe('成功 3 · 未找到 1 · 跳过 1')
+
+    const preparing = jobProgressInfo({ type: 'scrape', status: 'running', detail: { phase: 'starting' } })
+    expect(preparing.indeterminate).toBe(true)
+    expect(preparing.label).toContain('准备刮削')
+  })
+
+  it('shows organize scanning as indeterminate with directory count', () => {
+    const info = jobProgressInfo({ type: 'organize', status: 'running', detail: { phase: 'scanning', dirs_scanned: 12 } })
+    expect(info.indeterminate).toBe(true)
+    expect(info.label).toContain('12 个目录')
+  })
+
+  it('uses job progress for finished jobs and classifies active states', () => {
+    const done = jobProgressInfo({ type: 'scan', status: 'done', progress: 1, detail: { new: 1 } })
+    expect(done).toMatchObject({ pct: 100, indeterminate: false })
+    expect(isActiveJob({ status: 'running' })).toBe(true)
+    expect(isActiveJob({ status: 'queued' })).toBe(true)
+    expect(isActiveJob({ status: 'done' })).toBe(false)
+  })
+})

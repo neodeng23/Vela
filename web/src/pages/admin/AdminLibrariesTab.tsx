@@ -4,6 +4,8 @@ import { Link } from '@tanstack/react-router'
 import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine, Sparkles } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
 import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint, progressPct } from './shared'
+import { JobProgressBar } from './jobDisplay'
+import { jobProgressInfo } from '../../jobProgress'
 
 const KIND_LABELS: Record<string, string> = {
   jav: 'JAV 有码',
@@ -22,16 +24,19 @@ export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: nu
   const [msg, setMsg] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const libs = useQuery({ queryKey: ['libraries'], queryFn: () => api<{ items: Library[] }>('/api/libraries') })
-  const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 4000 })
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'), refetchInterval: 2000 })
   const libraries = libs.data?.items ?? []
-  const runningScanLibs = useMemo(
-    () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scan' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
-    [jobs.data],
-  )
-  const runningScrapeLibs = useMemo(
-    () => new Set((jobs.data?.items ?? []).filter((j) => j.type === 'scrape' && j.status === 'running' && j.library_id).map((j) => j.library_id!)),
-    [jobs.data],
-  )
+  const activeByLib = useMemo(() => {
+    const out: Record<number, { scan?: Job; scrape?: Job }> = {}
+    for (const j of jobs.data?.items ?? []) {
+      if (j.status !== 'running' && j.status !== 'queued') continue
+      if (!j.library_id || (j.type !== 'scan' && j.type !== 'scrape')) continue
+      const slot = (out[j.library_id] ??= {})
+      if (j.type === 'scan') slot.scan = j
+      else slot.scrape = j
+    }
+    return out
+  }, [jobs.data])
   const scan = async (l: Library) => {
     try {
       const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scan`, { method: 'POST' })
@@ -72,7 +77,7 @@ export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: nu
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
           {libraries.map((l) => (
-            <LibraryCard key={l.id} l={l} scanning={runningScanLibs.has(l.id)} scraping={runningScrapeLibs.has(l.id)} onScan={() => scan(l)} onScrape={() => scrape(l)} onOpenUnmatched={() => onOpenUnmatched?.(l.id)} onMsg={setMsg} />
+            <LibraryCard key={l.id} l={l} scanning={Boolean(activeByLib[l.id]?.scan)} scraping={Boolean(activeByLib[l.id]?.scrape)} scanJob={activeByLib[l.id]?.scan} scrapeJob={activeByLib[l.id]?.scrape} onScan={() => scan(l)} onScrape={() => scrape(l)} onOpenUnmatched={() => onOpenUnmatched?.(l.id)} onMsg={setMsg} />
           ))}
         </div>
       )}
@@ -162,7 +167,7 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
   )
 }
 
-function LibraryCard({ l, scanning, scraping, onScan, onScrape, onOpenUnmatched, onMsg }: { l: Library; scanning: boolean; scraping: boolean; onScan: () => void; onScrape: () => void; onOpenUnmatched: () => void; onMsg: (m: string) => void }) {
+function LibraryCard({ l, scanning, scraping, scanJob, scrapeJob, onScan, onScrape, onOpenUnmatched, onMsg }: { l: Library; scanning: boolean; scraping: boolean; scanJob?: Job; scrapeJob?: Job; onScan: () => void; onScrape: () => void; onOpenUnmatched: () => void; onMsg: (m: string) => void }) {
   const qc = useQueryClient()
   const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
@@ -226,6 +231,13 @@ function LibraryCard({ l, scanning, scraping, onScan, onScrape, onOpenUnmatched,
         <span className="text-[11px] text-dim">{pct}%</span>
       </div>
 
+      {scanJob || scrapeJob ? (
+        <div className="mt-2.5 space-y-2 rounded-lg border border-white/[0.06] bg-bg/60 px-2.5 py-2">
+          {scanJob ? <ActiveJobRow job={scanJob} /> : null}
+          {scrapeJob ? <ActiveJobRow job={scrapeJob} /> : null}
+        </div>
+      ) : null}
+
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-xs text-muted">
           定时
@@ -250,6 +262,26 @@ function LibraryCard({ l, scanning, scraping, onScan, onScrape, onOpenUnmatched,
           {scanning ? '扫描中…' : '扫描'}
         </button>
       </div>
+    </div>
+  )
+}
+
+
+function ActiveJobRow({ job }: { job: Job }) {
+  const info = jobProgressInfo(job)
+  const label = job.type === 'scan' ? '扫描' : '刮削'
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="shrink-0 font-medium text-fg">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-muted">
+          {info.label}{info.detail ? ` · ${info.detail}` : ''}
+        </span>
+        <span className="shrink-0 font-mono text-[11px] text-muted">
+          {info.indeterminate ? '进行中' : `${info.pct ?? 0}%`}
+        </span>
+      </div>
+      <JobProgressBar job={job} className="mt-1.5 h-1.5" />
     </div>
   )
 }

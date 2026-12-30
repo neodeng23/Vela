@@ -1,0 +1,115 @@
+export type JobLike = {
+  type: string
+  status: string
+  progress?: number
+  detail?: unknown
+  error?: string
+}
+
+export type JobProgressInfo = {
+  /** 0-100, or null when indeterminate (unknown total). */
+  pct: number | null
+  indeterminate: boolean
+  label: string
+  detail: string
+}
+
+function clampPct(done: unknown, total: unknown): number | null {
+  if (typeof done !== 'number' || typeof total !== 'number' || total <= 0) return null
+  return Math.max(0, Math.min(100, Math.round((done / total) * 100)))
+}
+
+function scrapeStats(d: Record<string, unknown>): string {
+  const parts: string[] = []
+  const pairs: [string, string][] = [
+    ['ok', '成功'],
+    ['not_found', '未找到'],
+    ['skipped', '跳过'],
+    ['errors', '错误'],
+  ]
+  for (const [key, label] of pairs) {
+    const n = d[key]
+    if (typeof n === 'number' && n > 0) parts.push(`${label} ${n}`)
+  }
+  return parts.join(' · ')
+}
+
+/** Human-readable phase label, progress percent and indeterminate flag for any job. */
+export function jobProgressInfo(job: JobLike): JobProgressInfo {
+  const d =
+    job.detail && typeof job.detail === 'object' && !Array.isArray(job.detail)
+      ? (job.detail as Record<string, unknown>)
+      : {}
+  const phase = typeof d.phase === 'string' ? d.phase : ''
+  const done = typeof d.done === 'number' ? d.done : null
+  const total = typeof d.total === 'number' ? d.total : null
+  const pct = clampPct(done, total)
+  const active = job.status === 'running' || job.status === 'queued'
+  if (!active) {
+    const raw = Number.isFinite(job.progress) ? Math.max(0, Math.min(1, job.progress ?? 0)) : 0
+    return { pct: Math.round(raw * 100), indeterminate: false, label: '', detail: '' }
+  }
+  const doneTotal = pct !== null && done !== null && total !== null ? ` ${done}/${total}` : ''
+
+  if (job.type === 'scan') {
+    if (phase === 'listing') {
+      if (pct !== null) return { pct, indeterminate: false, label: `正在列出文件${doneTotal}`, detail: '' }
+      return { pct: null, indeterminate: true, label: '正在列出文件…', detail: '' }
+    }
+    if (phase === 'confirming') {
+      if (pct !== null) return { pct, indeterminate: false, label: `正在确认消失文件${doneTotal}`, detail: '' }
+      return { pct: null, indeterminate: true, label: '正在确认消失文件…', detail: '' }
+    }
+    if (phase === 'videos' || phase === 'probe_retry' || phase === 'files') {
+      const label = phase === 'videos' ? '处理视频' : phase === 'probe_retry' ? '重试探测' : '处理附属文件'
+      if (pct !== null) return { pct, indeterminate: false, label: `${label}${doneTotal}`, detail: '' }
+      return { pct: null, indeterminate: true, label: `${label}…`, detail: '' }
+    }
+    // starting / unknown phase: total known after reconciliation is real progress;
+    // total 0 means still enumerating/reconciling -> indeterminate.
+    if (pct !== null) return { pct, indeterminate: false, label: `准备扫描${doneTotal}`, detail: '' }
+    return { pct: null, indeterminate: true, label: '正在准备扫描…', detail: '' }
+  }
+
+  if (job.type === 'scrape') {
+    const detail = scrapeStats(d)
+    if (pct !== null) {
+      return { pct, indeterminate: false, label: `正在刮削${doneTotal}`, detail }
+    }
+    if (phase === 'scraping' && total !== null && total > 0) {
+      return { pct: 0, indeterminate: false, label: `正在刮削 0/${total}`, detail }
+    }
+    return {
+      pct: null,
+      indeterminate: true,
+      label: phase === 'starting' || phase === '' ? '正在准备刮削…' : '正在刮削…',
+      detail,
+    }
+  }
+
+  if (job.type === 'organize') {
+    const scanned = typeof d.dirs_scanned === 'number' ? d.dirs_scanned : null
+    return {
+      pct: null,
+      indeterminate: true,
+      label:
+        phase === 'starting'
+          ? '正在准备检查…'
+          : scanned !== null
+            ? `正在检查空文件夹（已扫 ${scanned} 个目录）`
+            : '正在检查空文件夹…',
+      detail: '',
+    }
+  }
+
+  if (pct !== null) {
+    return { pct, indeterminate: false, label: phase || '处理中', detail: '' }
+  }
+  const raw = Number.isFinite(job.progress) ? Math.max(0, Math.min(1, job.progress ?? 0)) : 0
+  if (raw > 0) return { pct: Math.round(raw * 100), indeterminate: false, label: '处理中', detail: '' }
+  return { pct: null, indeterminate: true, label: '处理中…', detail: '' }
+}
+
+export function isActiveJob(job: Pick<JobLike, 'status'>): boolean {
+  return job.status === 'running' || job.status === 'queued'
+}

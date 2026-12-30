@@ -13,17 +13,63 @@ class _LibrariesTab extends StatefulWidget {
 
 class _LibrariesTabState extends State<_LibrariesTab> {
   List<Library> _libs = const [];
-  Set<int> _scanning = {};
-  Set<int> _scraping = {};
+  Map<int, Map<String, dynamic>> _scanJobs = const {};
+  Map<int, Map<String, dynamic>> _scrapeJobs = const {};
   bool _loading = true;
   String? _err;
   bool _showCreate = false;
   String _msg = '';
+  Timer? _timer;
+  bool _fetching = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted) return;
+      if (!TabVisibilityScope.isVisibleOf(context)) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      _loadJobs();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  static Map<int, Map<String, dynamic>> _jobsByLibrary(
+    List<Map<String, dynamic>> jobs,
+    String type,
+  ) {
+    final out = <int, Map<String, dynamic>>{};
+    for (final j in jobs) {
+      final libId = asInt(j['library_id']);
+      if (asStr(j['type']) == type && isActiveJob(j) && libId > 0) {
+        out[libId] = j;
+      }
+    }
+    return out;
+  }
+
+  Future<void> _loadJobs() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      final jobsRes = await widget.api.jobs(limit: 50);
+      final jobs = asMapList(jobsRes is Map ? jobsRes['items'] : jobsRes);
+      if (!mounted) return;
+      setState(() {
+        _scanJobs = _jobsByLibrary(jobs, 'scan');
+        _scrapeJobs = _jobsByLibrary(jobs, 'scrape');
+      });
+    } catch (_) {
+      // transient polling error: keep the last known active jobs
+    } finally {
+      _fetching = false;
+    }
   }
 
   Future<void> _load() async {
@@ -34,20 +80,8 @@ class _LibrariesTabState extends State<_LibrariesTab> {
       if (!mounted) return;
       setState(() {
         _libs = libs;
-        _scanning = {
-          for (final j in jobs)
-            if (asStr(j['type']) == 'scan' &&
-                asStr(j['status']) == 'running' &&
-                asInt(j['library_id']) > 0)
-              asInt(j['library_id']),
-        };
-        _scraping = {
-          for (final j in jobs)
-            if (asStr(j['type']) == 'scrape' &&
-                asStr(j['status']) == 'running' &&
-                asInt(j['library_id']) > 0)
-              asInt(j['library_id']),
-        };
+        _scanJobs = _jobsByLibrary(jobs, 'scan');
+        _scrapeJobs = _jobsByLibrary(jobs, 'scrape');
         _loading = false;
         _err = null;
       });
@@ -67,7 +101,6 @@ class _LibrariesTabState extends State<_LibrariesTab> {
       if (!mounted) return;
       setState(() {
         _msg = '已启动「${l.name}」扫描任务 #$jobId（进度看任务中心）';
-        _scanning = {..._scanning, l.id};
       });
       _load();
     } catch (e) {
@@ -82,7 +115,6 @@ class _LibrariesTabState extends State<_LibrariesTab> {
       if (!mounted) return;
       setState(() {
         _msg = '已启动「${l.name}」刮削任务 #$jobId（只刮缺失的，进度看任务中心）';
-        _scraping = {..._scraping, l.id};
       });
       _load();
     } catch (e) {
@@ -180,8 +212,10 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                       child: _LibraryCard(
                         api: widget.api,
                         library: l,
-                        scanning: _scanning.contains(l.id),
-                        scraping: _scraping.contains(l.id),
+                        scanning: _scanJobs.containsKey(l.id),
+                        scraping: _scrapeJobs.containsKey(l.id),
+                        scanJob: _scanJobs[l.id],
+                        scrapeJob: _scrapeJobs[l.id],
                         onScan: () => _scan(l),
                         onScrape: () => _scrape(l),
                         onOpenUnmatched: () =>
@@ -407,6 +441,8 @@ class _LibraryCard extends StatefulWidget {
     required this.library,
     required this.scanning,
     required this.scraping,
+    this.scanJob,
+    this.scrapeJob,
     required this.onScan,
     required this.onScrape,
     required this.onOpenUnmatched,
@@ -417,6 +453,8 @@ class _LibraryCard extends StatefulWidget {
   final Library library;
   final bool scanning;
   final bool scraping;
+  final Map<String, dynamic>? scanJob;
+  final Map<String, dynamic>? scrapeJob;
   final VoidCallback onScan;
   final VoidCallback onScrape;
   final VoidCallback onOpenUnmatched;
@@ -592,6 +630,27 @@ class _LibraryCardState extends State<_LibraryCard> {
               ),
             ],
           ),
+          if (widget.scanJob != null || widget.scrapeJob != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+              decoration: BoxDecoration(
+                color: VelaColors.bg.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+              ),
+              child: Column(
+                children: [
+                  if (widget.scanJob != null)
+                    _ActiveJobRow(label: '扫描', job: widget.scanJob!),
+                  if (widget.scanJob != null && widget.scrapeJob != null)
+                    const SizedBox(height: 8),
+                  if (widget.scrapeJob != null)
+                    _ActiveJobRow(label: '刮削', job: widget.scrapeJob!),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -702,6 +761,59 @@ class _LibraryCardState extends State<_LibraryCard> {
                 child: content,
               ),
             ),
+    );
+  }
+}
+
+class _ActiveJobRow extends StatelessWidget {
+  const _ActiveJobRow({required this.label, required this.job});
+
+  final String label;
+  final Map<String, dynamic> job;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = jobProgressInfo(job);
+    final sub = [
+      info.label,
+      info.detail,
+    ].where((e) => e.isNotEmpty).join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: VelaColors.fg,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%',
+              style: const TextStyle(
+                fontSize: 11,
+                fontFamily: 'monospace',
+                color: VelaColors.muted,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        JobProgressBar(job: job, height: 5),
+      ],
     );
   }
 }

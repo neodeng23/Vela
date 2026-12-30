@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TaskDock } from './TaskDock'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   ChevronLeft,
@@ -331,6 +332,7 @@ export function Shell() {
         <MobileNavItem to="/search" label="搜索" icon={<Search className="h-4.5 w-4.5" />} />
         <MobileNavItem to="/admin" label="管理" icon={<Settings className="h-4.5 w-4.5" />} />
       </nav>
+      <TaskDock />
     </div>
   )
 }

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
-import { jobStatus, jobTitle, jobSummary } from './jobDisplay'
+import { jobStatus, jobTitle, jobSummary, JobProgressBar } from './jobDisplay'
+import { jobProgressInfo } from '../../jobProgress'
 import { panel, btn, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
 export function JobsTab() {
@@ -74,7 +75,7 @@ export function JobsTab() {
           {shown.map((j) => {
             const meta = jobStatus(j.status)
             const Svg = meta.Icon
-            const pct = Math.round((j.progress || 0) * 100)
+            const info = jobProgressInfo(j)
             const open = expanded === j.id
             const summary = jobSummary(j)
             return (
@@ -89,13 +90,13 @@ export function JobsTab() {
                     <div className={`mt-1 truncate text-xs ${j.error ? 'text-red-300' : 'text-muted'}`}>{summary || '—'}</div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className="font-mono text-sm tabular-nums">{pct}%</div>
+                    <div className="font-mono text-sm tabular-nums">
+                      {info.indeterminate ? <span className="text-[11px] font-sans text-muted">进行中</span> : `${info.pct ?? 0}%`}
+                    </div>
                     <div className="mt-0.5 text-[10px] text-dim">{j.created_at.replace('T', ' ').slice(5, 16)}</div>
                   </div>
                 </div>
-                <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/10">
-                  <div className={`h-full rounded-full ${j.status === 'failed' ? 'bg-red-400' : j.status === 'interrupted' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
-                </div>
+                <JobProgressBar job={j} className="mt-2.5 h-1.5" />
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                   {j.library_id ? <span className="text-dim">库 #{j.library_id}</span> : null}
                   {j.finished_at ? <span className="text-dim">结束 {j.finished_at.replace('T', ' ').slice(5, 16)}</span> : null}

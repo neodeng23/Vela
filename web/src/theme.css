@@ -96,3 +96,19 @@ body {
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
 }
+
+@keyframes vela-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(110%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.vela-progress-indeterminate {
+  animation: vela-progress-indeterminate 1.35s ease-in-out infinite;
+}

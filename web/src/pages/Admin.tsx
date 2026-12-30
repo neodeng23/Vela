@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeft, CircleAlert, Copy, Database, ExternalLink, FileX2, FolderOpen, LayoutDashboard, Library as LibraryIcon, ListTodo, Settings, Tags as TagsIcon, UserCircle, Users } from 'lucide-react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { useSyncUrlQuery } from '../urlSync'
 import type { Icon, Tab } from './admin/shared'
 import { OverviewTab } from './admin/AdminOverviewTab'
@@ -58,6 +58,18 @@ export default function AdminPage() {
   })
   // 从媒体库页/媒体库卡片点「未匹配」带 ?tab=unmatched&library=<id> 进来
   const [unmatchedLib, setUnmatchedLib] = useState(() => initialSearch.get('library') || '')
+  // The task dock (or an external link) can navigate to /admin?tab=jobs while
+  // this page is already mounted; follow the router location instead of
+  // freezing the initial tab.
+  const searchStr = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).searchStr })
+  useEffect(() => {
+    const sp = new URLSearchParams(searchStr)
+    const raw = sp.get('tab')
+    if (isTab(raw)) {
+      setTabState((cur) => (cur === raw ? cur : raw))
+      if (raw === 'unmatched') setUnmatchedLib(sp.get('library') || '')
+    }
+  }, [searchStr])
   const setTab = (key: Tab) => {
     setTabState(key)
     syncUrlQuery({ tab: key }, { expectedPath: '/admin', resetScroll: true })

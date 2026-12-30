@@ -113,3 +113,22 @@ export function jobProgressInfo(job: JobLike): JobProgressInfo {
 export function isActiveJob(job: Pick<JobLike, 'status'>): boolean {
   return job.status === 'running' || job.status === 'queued'
 }
+
+const TERMINAL_JOB_STATUSES = new Set(['done', 'failed', 'interrupted', 'canceled'])
+
+/**
+ * Jobs that just finished since the previous poll: an active job that is now
+ * terminal, or a brand new job id that already ended between two polls.
+ */
+export function finishedJobsBetween<T extends { id: number; status: string }>(
+  prevSeen: Set<number>,
+  prevActive: Set<number>,
+  items: T[],
+): T[] {
+  return items.filter(
+    (j) =>
+      !isActiveJob(j) &&
+      TERMINAL_JOB_STATUSES.has(j.status) &&
+      (prevActive.has(j.id) || !prevSeen.has(j.id)),
+  )
+}

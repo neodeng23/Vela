@@ -18,6 +18,7 @@ class _JobsTabState extends State<_JobsTab> {
   String _filter = 'all';
   int? _expanded;
   int? _retrying;
+  int? _canceling;
   String _msg = '';
   Timer? _timer;
   bool _fetching = false;
@@ -88,6 +89,32 @@ class _JobsTabState extends State<_JobsTab> {
     }
   }
 
+  Future<void> _cancel(Map<String, dynamic> j) async {
+    final id = asInt(j['id']);
+    final ok = await confirmAction(
+      context,
+      title: '取消任务',
+      message: '取消任务 #$id「${_jobTitle(j)}」？已处理的部分不会回滚。',
+      confirmLabel: '取消任务',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _canceling = id;
+      _msg = '';
+    });
+    try {
+      await widget.api.cancelJob(id);
+      if (!mounted) return;
+      setState(() => _msg = '已请求取消任务 #$id');
+      await _load(silent: true);
+    } catch (e) {
+      if (mounted) setState(() => _msg = '取消失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _canceling = null);
+    }
+  }
+
   String _jobTitle(Map<String, dynamic> j) {
     final type = asStr(j['type']);
     final libId = asInt(j['library_id']);
@@ -148,7 +175,7 @@ class _JobsTabState extends State<_JobsTab> {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    '扫描与刮削后台任务。扫描任务失败/中断且带媒体库的可直接重试；后台任务没有取消接口。',
+                    '扫描与刮削后台任务（2 秒自动刷新）。扫描任务失败/中断且带媒体库的可直接重试；运行中任务可取消。',
                     style: TextStyle(fontSize: 12, color: VelaColors.muted),
                   ),
                 ],
@@ -309,6 +336,22 @@ class _JobsTabState extends State<_JobsTab> {
                   style: const TextStyle(fontSize: 11, color: VelaColors.dim),
                 ),
               const Spacer(),
+              if (status == 'running' || status == 'queued')
+                OutlinedButton.icon(
+                  onPressed: _canceling == id ? null : () => _cancel(j),
+                  icon: _canceling == id
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.stop_circle_outlined, size: 13),
+                  label: Text(_canceling == id ? '取消中…' : '取消'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
               if (failed &&
                   asStr(j['type']) == 'scan' &&
                   asInt(j['library_id']) > 0)

@@ -700,7 +700,21 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
                     ),
                   ],
                 ),
-                Positioned(right: 16, bottom: 16, child: TaskDock(api: api)),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: TaskDock(
+                    api: api,
+                    onOpenTasks: () {
+                      _adminNav.openTab('jobs');
+                      _shellNav.selectTab(ShellNavigation.adminTabIndex);
+                    },
+                    onJobFinished: () {
+                      final scope = _scope;
+                      if (scope != null) unawaited(scope.load());
+                    },
+                  ),
+                ),
               ],
             ),
           ),

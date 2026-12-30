@@ -801,8 +801,48 @@ class ApiClient {
 
   Future<dynamic> job(int id) => _request('GET', '/api/jobs/$id');
 
+  /// Cancels a running job started by this server process (409 otherwise).
+  Future<dynamic> cancelJob(int id) => _request('POST', '/api/jobs/$id/cancel');
+
   Future<dynamic> unmatched({int limit = 500}) =>
       _request('GET', '/api/unmatched', query: {'limit': '$limit'});
+
+  /// Manually attaches one unmatched file to an existing work.
+  Future<int> unmatchedAttach(int id, int workId) async {
+    final j = await _request(
+      'POST',
+      '/api/unmatched/$id/attach',
+      body: {'work_id': workId},
+    );
+    return asInt(asMap(j)['work_id']);
+  }
+
+  /// Creates a new work and attaches one unmatched file to it.
+  Future<int> unmatchedCreate(
+    int id, {
+    required String kind,
+    required String title,
+    int year = 0,
+    String javNumber = '',
+    String releaseFamily = '',
+  }) async {
+    final j = await _request(
+      'POST',
+      '/api/unmatched/$id/create',
+      body: {
+        'kind': kind,
+        'title': title,
+        'year': year,
+        'jav_number': kind == 'jav' ? javNumber : '',
+        'release_family': kind == 'jav' ? releaseFamily : '',
+      },
+    );
+    return asInt(asMap(j)['work_id']);
+  }
+
+  /// Marks one unmatched file ignored (leaves the unmatched pool; file untouched).
+  Future<dynamic> unmatchedIgnore(int id) =>
+      _request('POST', '/api/unmatched/$id/ignore');
 
   /// 批量忽略未匹配文件（离开未匹配池，文件本身不动），返回实际忽略数。
   Future<int> unmatchedIgnoreBatch(List<int> ids) async {

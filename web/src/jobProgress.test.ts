@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isActiveJob, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, isActiveJob, jobProgressInfo } from './jobProgress'
 
 describe('jobProgressInfo', () => {
   it('shows indeterminate progress while scan is preparing/listing without a total', () => {
@@ -62,5 +62,18 @@ describe('jobProgressInfo', () => {
     expect(isActiveJob({ status: 'running' })).toBe(true)
     expect(isActiveJob({ status: 'queued' })).toBe(true)
     expect(isActiveJob({ status: 'done' })).toBe(false)
+  })
+
+  it('detects jobs that finish between polls only once', () => {
+    const items = [
+      { id: 1, status: 'done' },
+      { id: 2, status: 'running' },
+      { id: 3, status: 'failed' },
+    ]
+    // job 1 was seen active; job 3 appeared and finished between two polls.
+    const finished = finishedJobsBetween(new Set([1, 2]), new Set([1, 2]), items)
+    expect(finished.map((j) => j.id)).toEqual([1, 3])
+    // job 2 is still active; job 1 is now known terminal -> not reported again.
+    expect(finishedJobsBetween(new Set([1, 2, 3]), new Set([2]), items).map((j) => j.id)).toEqual([])
   })
 })

@@ -19,13 +19,14 @@ export function JobsTab() {
   const libraries = libs.data?.items ?? []
   const counts = {
     all: all.length,
-    running: all.filter((j) => j.status === 'running').length,
+    running: all.filter((j) => j.status === 'running' || j.status === 'queued').length,
     failed: all.filter((j) => j.status === 'failed' || j.status === 'interrupted').length,
     done: all.filter((j) => j.status === 'done').length,
   }
   const shown = all.filter((j) => {
     if (filter === 'all') return true
     if (filter === 'failed') return j.status === 'failed' || j.status === 'interrupted'
+    if (filter === 'running') return j.status === 'running' || j.status === 'queued'
     return j.status === filter
   })
   const cancelJob = async (j: Job) => {
@@ -61,7 +62,7 @@ export function JobsTab() {
   ]
   return (
     <div>
-      <PageHead title="任务中心" desc="扫描与刮削后台任务（2.5 秒刷新一次）。扫描任务失败/中断且带媒体库的可直接重试；本进程启动的运行中任务可点「取消」。" actions={<button type="button" onClick={() => qc.invalidateQueries({ queryKey: ['jobs'] })} className={btn}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>} />
+      <PageHead title="任务中心" desc="扫描与刮削后台任务（2 秒刷新一次）。扫描任务失败/中断且带媒体库的可直接重试；本进程启动的运行中任务可点「取消」。" actions={<button type="button" onClick={() => qc.invalidateQueries({ queryKey: ['jobs'] })} className={btn}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>} />
       <Notice text={msg} />
       <div className="mb-4 flex flex-wrap gap-2">
         {filters.map((f) => (

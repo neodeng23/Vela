@@ -6,24 +6,44 @@ import 'api.dart';
 import 'job_progress.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Floating bottom-right background-task panel (Windows client counterpart of
-/// web/src/TaskDock.tsx). Polls active jobs every 2 s, lists them with progress
-/// bars, and can be collapsed to a compact pill.
+/// web/src/TaskDock.tsx). Polls active jobs every 2 s, shows progress bars, can
+/// be collapsed to a compact pill, keeps just-finished jobs for a few seconds
+/// as completion feedback, and opens the task center on click.
 class TaskDock extends StatefulWidget {
-  const TaskDock({super.key, required this.api});
+  const TaskDock({
+    super.key,
+    required this.api,
+    this.onOpenTasks,
+    this.onJobFinished,
+  });
 
   final ApiClient api;
+  final VoidCallback? onOpenTasks;
+
+  /// Called once when one or more jobs transitioned to a terminal state, so
+  /// the shell can refresh library/content data.
+  final VoidCallback? onJobFinished;
 
   @override
   State<TaskDock> createState() => _TaskDockState();
 }
 
 class _TaskDockState extends State<TaskDock> {
+  static const _recentDuration = Duration(seconds: 8);
+
   Timer? _timer;
   bool _busy = false;
   bool _collapsed = false;
+  bool _initialized = false;
+  int? _canceling;
   List<Map<String, dynamic>> _active = const [];
+  List<Map<String, dynamic>> _recent = const [];
+  final Map<int, DateTime> _recentExpiry = {};
+  final Set<int> _seenIds = {};
+  final Set<int> _activeIds = {};
   List<Library> _libs = const [];
   DateTime _libsAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -49,11 +69,47 @@ class _TaskDockState extends State<TaskDock> {
       final res = await widget.api.jobs(limit: 50);
       final items = asMapList(res is Map ? res['items'] : res);
       final active = items.where(isActiveJob).toList();
-      List<Library> libs = _libs;
       final now = DateTime.now();
-      if (!mounted) return;
+      var nextRecent = _recent;
+      var didFinish = false;
+      if (!_initialized) {
+        _initialized = true;
+        _seenIds
+          ..clear()
+          ..addAll(items.map((j) => asInt(j['id'])));
+        _activeIds
+          ..clear()
+          ..addAll(active.map((j) => asInt(j['id'])));
+      } else {
+        final finished = finishedJobsBetween(_seenIds, _activeIds, items);
+        _seenIds
+          ..clear()
+          ..addAll(items.map((j) => asInt(j['id'])));
+        _activeIds
+          ..clear()
+          ..addAll(active.map((j) => asInt(j['id'])));
+        if (finished.isNotEmpty) {
+          didFinish = true;
+          final finishedIds = finished.map((j) => asInt(j['id'])).toSet();
+          final merged = nextRecent
+              .where((j) => !finishedIds.contains(asInt(j['id'])))
+              .toList();
+          for (final j in finished) {
+            merged.add(j);
+            _recentExpiry[asInt(j['id'])] = now.add(_recentDuration);
+          }
+          if (merged.length > 5) {
+            merged.removeRange(0, merged.length - 5);
+          }
+          nextRecent = merged;
+        }
+      }
+      nextRecent = nextRecent
+          .where((j) => (_recentExpiry[asInt(j['id'])] ?? now).isAfter(now))
+          .toList();
+      List<Library> libs = _libs;
       if (now.difference(_libsAt) > const Duration(seconds: 60) ||
-          (active.isNotEmpty && libs.isEmpty)) {
+          (libs.isEmpty && (active.isNotEmpty || nextRecent.isNotEmpty))) {
         try {
           libs = await widget.api.libraries();
           _libsAt = now;
@@ -65,7 +121,9 @@ class _TaskDockState extends State<TaskDock> {
       setState(() {
         _libs = libs;
         _active = active;
+        _recent = nextRecent;
       });
+      if (didFinish) widget.onJobFinished?.call();
     } catch (_) {
       // Transient polling errors keep the last known panel state.
     } finally {
@@ -75,73 +133,161 @@ class _TaskDockState extends State<TaskDock> {
 
   void _toggle() => setState(() => _collapsed = !_collapsed);
 
+  Future<void> _cancel(Map<String, dynamic> job) async {
+    final id = asInt(job['id']);
+    final ok = await confirmAction(
+      context,
+      title: '取消任务',
+      message: '取消任务 #$id「${jobTitleLine(job, _libs)}」？已处理的部分不会回滚。',
+      confirmLabel: '取消任务',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _canceling = id);
+    try {
+      await widget.api.cancelJob(id);
+      await _poll();
+    } catch (e) {
+      if (mounted) showSnack(context, '取消失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _canceling = null);
+    }
+  }
+
+  ({IconData icon, Color color, String label}) _statusMeta(String status) {
+    switch (status) {
+      case 'done':
+        return (
+          icon: Icons.check_circle_outline,
+          color: Colors.green.shade300,
+          label: '完成',
+        );
+      case 'failed':
+        return (
+          icon: Icons.error_outline,
+          color: Colors.red.shade300,
+          label: '失败',
+        );
+      case 'interrupted':
+        return (
+          icon: Icons.warning_amber_outlined,
+          color: Colors.amber.shade300,
+          label: '已中断',
+        );
+      case 'canceled':
+        return (
+          icon: Icons.cancel_outlined,
+          color: Colors.amber.shade300,
+          label: '已取消',
+        );
+      default:
+        return (
+          icon: Icons.info_outline,
+          color: VelaColors.muted,
+          label: status,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_active.isEmpty) return const SizedBox.shrink();
+    if (_active.isEmpty && _recent.isEmpty) return const SizedBox.shrink();
     final screenW = MediaQuery.sizeOf(context).width;
     final panelW = (screenW - 32).clamp(220.0, 340.0);
+    final hasActive = _active.isNotEmpty;
+    final recentFirst = _recent.isNotEmpty ? _recent.first : null;
+    final recentMeta = recentFirst == null
+        ? null
+        : _statusMeta(asStr(recentFirst['status']));
+
     if (_collapsed) {
-      final first = _active.first;
+      final first = _active.isNotEmpty ? _active.first : recentFirst!;
       final info = jobProgressInfo(first);
-      final title = jobTitleLine(first, _libs);
-      final summary = _active.length == 1
-          ? '$title${info.pct != null ? ' ${info.pct!.round()}%' : ' · 进行中'}'
-          : '${_active.length} 个任务运行中';
+      final title = hasActive
+          ? (_active.length == 1
+                ? '${jobTitleLine(first, _libs)}${info.pct != null ? ' ${info.pct!.round()}%' : ' · 进行中'}'
+                : '${_active.length} 个任务运行中')
+          : '${jobTitleLine(first, _libs)} · ${recentMeta!.label}';
       return MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: _toggle,
-          child: Container(
-            constraints: BoxConstraints(maxWidth: panelW),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: VelaColors.surface.withValues(alpha: 0.97),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: VelaColors.border),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x66000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: VelaColors.accent,
+        child: Container(
+          constraints: BoxConstraints(maxWidth: panelW),
+          decoration: BoxDecoration(
+            color: VelaColors.surface.withValues(alpha: 0.97),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: VelaColors.border),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: widget.onOpenTasks ?? _toggle,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasActive)
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: VelaColors.accent,
+                          ),
+                        )
+                      else
+                        Icon(
+                          recentMeta!.icon,
+                          size: 15,
+                          color: recentMeta.color,
+                        ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: VelaColors.fg,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        '任务中心',
+                        style: TextStyle(fontSize: 10, color: VelaColors.muted),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    summary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: VelaColors.fg,
-                    ),
+              ),
+              GestureDetector(
+                onTap: _toggle,
+                child: const Padding(
+                  padding: EdgeInsets.fromLTRB(2, 9, 10, 9),
+                  child: Icon(
+                    Icons.expand_less,
+                    size: 17,
+                    color: VelaColors.muted,
                   ),
                 ),
-                const SizedBox(width: 6),
-                const Icon(
-                  Icons.expand_less,
-                  size: 17,
-                  color: VelaColors.muted,
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
     }
+
     return Container(
       width: panelW,
       decoration: BoxDecoration(
@@ -162,17 +308,20 @@ class _TaskDockState extends State<TaskDock> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+            padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
             child: Row(
               children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: VelaColors.accent,
-                  ),
-                ),
+                if (hasActive)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: VelaColors.accent,
+                    ),
+                  )
+                else
+                  Icon(recentMeta!.icon, size: 15, color: recentMeta.color),
                 const SizedBox(width: 8),
                 const Text(
                   '后台任务',
@@ -193,7 +342,7 @@ class _TaskDockState extends State<TaskDock> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    '${_active.length}',
+                    '${_active.length + _recent.length}',
                     style: const TextStyle(
                       fontSize: 10,
                       color: VelaColors.muted,
@@ -201,15 +350,37 @@ class _TaskDockState extends State<TaskDock> {
                   ),
                 ),
                 const Spacer(),
-                InkWell(
-                  onTap: _toggle,
-                  borderRadius: BorderRadius.circular(999),
-                  child: const Padding(
-                    padding: EdgeInsets.all(5),
-                    child: Icon(
-                      Icons.expand_more,
-                      size: 18,
-                      color: VelaColors.muted,
+                if (widget.onOpenTasks != null)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: widget.onOpenTasks,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                        child: Text(
+                          '任务中心',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: VelaColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: _toggle,
+                    child: const Padding(
+                      padding: EdgeInsets.all(5),
+                      child: Icon(
+                        Icons.expand_more,
+                        size: 18,
+                        color: VelaColors.muted,
+                      ),
                     ),
                   ),
                 ),
@@ -218,7 +389,7 @@ class _TaskDockState extends State<TaskDock> {
           ),
           const Divider(height: 1, color: VelaColors.line),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 320),
+            constraints: const BoxConstraints(maxHeight: 340),
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
               child: Column(
@@ -227,6 +398,24 @@ class _TaskDockState extends State<TaskDock> {
                   for (var i = 0; i < _active.length; i++) ...[
                     if (i > 0) const SizedBox(height: 10),
                     _activeJobRow(_active[i]),
+                  ],
+                  if (_recent.isNotEmpty) ...[
+                    if (_active.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        '刚刚结束',
+                        style: TextStyle(
+                          fontSize: 10,
+                          letterSpacing: 0.6,
+                          color: VelaColors.dim,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    for (var i = 0; i < _recent.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      _recentJobRow(_recent[i]),
+                    ],
                   ],
                 ],
               ),
@@ -238,6 +427,7 @@ class _TaskDockState extends State<TaskDock> {
   }
 
   Widget _activeJobRow(Map<String, dynamic> job) {
+    final id = asInt(job['id']);
     final info = jobProgressInfo(job);
     final pctText = info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%';
     final sub = [
@@ -270,6 +460,30 @@ class _TaskDockState extends State<TaskDock> {
                 color: VelaColors.muted,
               ),
             ),
+            const SizedBox(width: 4),
+            MouseRegion(
+              cursor: _canceling == id
+                  ? SystemMouseCursors.basic
+                  : SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: _canceling == id ? null : () => _cancel(job),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    _canceling == id ? '取消中…' : '取消',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: _canceling == id
+                          ? VelaColors.dim
+                          : Colors.red.shade300,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
         if (sub.isNotEmpty) ...[
@@ -283,6 +497,76 @@ class _TaskDockState extends State<TaskDock> {
         ],
         const SizedBox(height: 6),
         JobProgressBar(job: job, height: 5),
+      ],
+    );
+  }
+
+  Widget _recentJobRow(Map<String, dynamic> job) {
+    final meta = _statusMeta(asStr(job['status']));
+    final summary = jobSummaryLine(job);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(meta.icon, size: 15, color: meta.color),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                jobTitleLine(job, _libs),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: VelaColors.fg,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: meta.color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                meta.label,
+                style: TextStyle(fontSize: 10, color: meta.color),
+              ),
+            ),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _recent = _recent
+                        .where((j) => asInt(j['id']) != asInt(job['id']))
+                        .toList();
+                  });
+                },
+                child: const Padding(
+                  padding: EdgeInsets.fromLTRB(6, 2, 0, 2),
+                  child: Icon(Icons.close, size: 14, color: VelaColors.muted),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (summary.isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(
+            summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: asStr(job['status']) == 'failed'
+                  ? Colors.red.shade300
+                  : VelaColors.muted,
+            ),
+          ),
+        ],
       ],
     );
   }

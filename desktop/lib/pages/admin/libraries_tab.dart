@@ -15,6 +15,7 @@ class _LibrariesTabState extends State<_LibrariesTab> {
   List<Library> _libs = const [];
   Map<int, Map<String, dynamic>> _scanJobs = const {};
   Map<int, Map<String, dynamic>> _scrapeJobs = const {};
+  Set<int> _activeJobIds = {};
   bool _loading = true;
   String? _err;
   bool _showCreate = false;
@@ -54,13 +55,28 @@ class _LibrariesTabState extends State<_LibrariesTab> {
     return out;
   }
 
+  static Set<int> _activeIdsOf(List<Map<String, dynamic>> jobs) => {
+    for (final j in jobs)
+      if (isActiveJob(j)) asInt(j['id']),
+  };
+
   Future<void> _loadJobs() async {
     if (_fetching) return;
     _fetching = true;
     try {
       final jobsRes = await widget.api.jobs(limit: 50);
       final jobs = asMapList(jobsRes is Map ? jobsRes['items'] : jobsRes);
+      final activeIds = _activeIdsOf(jobs);
+      final finished =
+          _activeJobIds.isNotEmpty &&
+          _activeJobIds.difference(activeIds).isNotEmpty;
+      _activeJobIds = activeIds;
       if (!mounted) return;
+      if (finished) {
+        // A scan/scrape finished: refresh library counts as well as job state.
+        await _load();
+        return;
+      }
       setState(() {
         _scanJobs = _jobsByLibrary(jobs, 'scan');
         _scrapeJobs = _jobsByLibrary(jobs, 'scrape');
@@ -82,6 +98,7 @@ class _LibrariesTabState extends State<_LibrariesTab> {
         _libs = libs;
         _scanJobs = _jobsByLibrary(jobs, 'scan');
         _scrapeJobs = _jobsByLibrary(jobs, 'scrape');
+        _activeJobIds = _activeIdsOf(jobs);
         _loading = false;
         _err = null;
       });

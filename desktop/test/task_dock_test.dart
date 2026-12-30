@@ -24,11 +24,17 @@ Map<String, dynamic> _libJson() => {
 class _Mock {
   _Mock(this.jobs);
   List<Map<String, dynamic>> jobs;
+  final List<String> cancelRequests = [];
 
   Future<void> handle(HttpRequest req) async {
     final path = req.uri.path;
     Object? payload;
-    if (path == '/api/jobs') {
+    if (req.method == 'POST' &&
+        RegExp(r'^/api/jobs/\d+/cancel$').hasMatch(path)) {
+      await utf8.decoder.bind(req).join();
+      cancelRequests.add(path);
+      payload = {'ok': true};
+    } else if (path == '/api/jobs') {
       payload = {'items': jobs};
     } else if (path == '/api/libraries') {
       payload = {
@@ -220,6 +226,125 @@ void main() {
       await tester.pump();
       expect(find.text('后台任务'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+  });
+
+  testWidgets('任务结束后浮窗保留完成反馈并回调刷新；折叠胶囊主区域可跳任务中心', (tester) async {
+    await tester.runAsync(() async {
+      final env = await setup(tester, [
+        {
+          'id': 21,
+          'type': 'scan',
+          'library_id': 8,
+          'status': 'running',
+          'progress': 0.5,
+          'detail': {'phase': 'videos', 'done': 5, 'total': 10},
+          'created_at': '2026-12-30T00:00:00Z',
+        },
+      ]);
+      var opened = 0;
+      var finished = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const SizedBox.expand(),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: TaskDock(
+                    api: env.api,
+                    onOpenTasks: () => opened++,
+                    onJobFinished: () => finished++,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _waitFor(tester, () => find.text('后台任务').evaluate().isNotEmpty);
+      await tester.tap(find.text('任务中心'));
+      await tester.pump();
+      expect(opened, 1);
+
+      env.mock.jobs = [
+        {
+          'id': 21,
+          'type': 'scan',
+          'library_id': 8,
+          'status': 'done',
+          'progress': 1,
+          'detail': {'new': 3, 'vanished': 1},
+          'created_at': '2026-12-30T00:00:00Z',
+        },
+      ];
+      await tester.pump(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await tester.pump();
+      await _waitFor(
+        tester,
+        () => find.textContaining('新增 3').evaluate().isNotEmpty,
+      );
+      expect(finished, 1);
+      expect(find.text('完成'), findsOneWidget);
+      expect(find.textContaining('新增 3'), findsOneWidget);
+
+      // 完成结果可手动关闭；关掉后浮窗隐藏
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      expect(find.textContaining('新增 3'), findsNothing);
+      expect(find.text('后台任务'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+  });
+
+  testWidgets('浮窗运行中任务可点取消并调用取消接口', (tester) async {
+    await tester.runAsync(() async {
+      final env = await setup(tester, [
+        {
+          'id': 22,
+          'type': 'scan',
+          'library_id': 8,
+          'status': 'running',
+          'progress': 0.5,
+          'detail': {'phase': 'videos', 'done': 5, 'total': 10},
+          'created_at': '2026-12-30T00:00:00Z',
+        },
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const SizedBox.expand(),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: TaskDock(api: env.api),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _waitFor(tester, () => find.text('后台任务').evaluate().isNotEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('取消任务'), findsWidgets);
+      await tester.tap(find.widgetWithText(FilledButton, '取消任务'));
+      await _waitFor(tester, () => env.mock.cancelRequests.isNotEmpty);
+      expect(env.mock.cancelRequests, ['/api/jobs/22/cancel']);
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 50));

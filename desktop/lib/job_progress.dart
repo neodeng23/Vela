@@ -26,6 +26,23 @@ bool isActiveJob(Map<String, dynamic> job) {
   return s == 'running' || s == 'queued';
 }
 
+/// Jobs that just finished since the previous poll: a previously active job
+/// now in a terminal state, or a new job id that already ended between polls.
+List<Map<String, dynamic>> finishedJobsBetween(
+  Set<int> prevSeen,
+  Set<int> prevActive,
+  List<Map<String, dynamic>> items,
+) {
+  const terminal = {'done', 'failed', 'interrupted', 'canceled'};
+  return items.where((j) {
+    final st = asStr(j['status']);
+    final id = asInt(j['id']);
+    return !isActiveJob(j) &&
+        terminal.contains(st) &&
+        (prevActive.contains(id) || !prevSeen.contains(id));
+  }).toList();
+}
+
 String jobTypeLabel(String type) {
   switch (type) {
     case 'scan':

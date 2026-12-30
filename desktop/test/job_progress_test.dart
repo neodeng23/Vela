@@ -150,4 +150,15 @@ void main() {
     expect(isActiveJob(job('scan', 'queued')), isTrue);
     expect(isActiveJob(job('scan', 'done')), isFalse);
   });
+
+  test('finishedJobsBetween reports transitions once only', () {
+    final items = [
+      {'id': 1, 'status': 'done'},
+      {'id': 2, 'status': 'running'},
+      {'id': 3, 'status': 'failed'},
+    ];
+    final finished = finishedJobsBetween({1, 2}, {1, 2}, items);
+    expect(finished.map((j) => j['id']).toList(), [1, 3]);
+    expect(finishedJobsBetween({1, 2, 3}, {2}, items), isEmpty);
+  });
 }

@@ -260,23 +260,8 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
           {plan.data && !error && !plan.data.processing && !playing ? (
             <div
               onClick={togglePlay}
-              className="absolute inset-0 z-[5] flex cursor-pointer items-center justify-center gap-5 bg-black/15"
+              className="absolute inset-0 z-[5] flex cursor-pointer items-center justify-center bg-black/15"
             >
-              {hasDiscs ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    switchDisc(-1)
-                  }}
-                  disabled={fileIndex <= 0}
-                  aria-label="上一碟"
-                  title="上一碟"
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/90 disabled:opacity-30"
-                >
-                  <SkipBack className="h-5 w-5" />
-                </button>
-              ) : null}
               <span
                 role="button"
                 aria-label="播放"
@@ -284,21 +269,6 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
               >
                 <Play className="ml-1 h-7 w-7 fill-current" />
               </span>
-              {hasDiscs ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    switchDisc(1)
-                  }}
-                  disabled={fileIndex >= files.length - 1}
-                  aria-label="下一碟"
-                  title="下一碟"
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/90 disabled:opacity-30"
-                >
-                  <SkipForward className="h-5 w-5" />
-                </button>
-              ) : null}
             </div>
           ) : null}
 

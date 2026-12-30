@@ -757,11 +757,12 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     VoidCallback onTap, {
     double size = 22,
     Color color = Colors.white,
+    bool enabled = true,
   }) {
     return IconButton(
       tooltip: tooltip,
-      onPressed: onTap,
-      icon: Icon(icon, size: size, color: color),
+      onPressed: enabled ? onTap : null,
+      icon: Icon(icon, size: size, color: enabled ? color : Colors.white24),
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
       visualDensity: VisualDensity.compact,
@@ -888,12 +889,29 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                 ),
                 Row(
                   children: [
+                    if (widget.files.length > 1 && widget.onSwitchFile != null)
+                      _controlButton(Icons.skip_previous, '上一碟', () {
+                        final next = widget.files[_discIndex - 1];
+                        widget.onSwitchFile?.call(next);
+                      }, enabled: _discIndex > 0),
                     _controlButton(
                       _playing ? Icons.pause : Icons.play_arrow,
                       _playing ? '暂停（空格）' : '播放（空格）',
                       () => unawaited(_togglePlay()),
                       size: 26,
                     ),
+                    if (widget.files.length > 1 && widget.onSwitchFile != null)
+                      _controlButton(
+                        Icons.skip_next,
+                        '下一碟',
+                        () {
+                          final next = widget.files[_discIndex + 1];
+                          widget.onSwitchFile?.call(next);
+                        },
+                        enabled:
+                            _discIndex >= 0 &&
+                            _discIndex < widget.files.length - 1,
+                      ),
                     _controlButton(
                       Icons.replay_10,
                       '后退 10 秒（←）',
@@ -949,29 +967,9 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     );
   }
 
-  /// Video + our overlays (gesture layer, disc switch, resume prompt,
+  /// Video + our overlays (gesture layer, resume prompt,
   /// buffering, error/loading and the desktop control bar).
   int get _discIndex => widget.files.indexWhere((f) => f.id == widget.fileId);
-
-  Widget _discButton({
-    required IconData icon,
-    required String label,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: label,
-      child: IconButton(
-        onPressed: enabled ? onTap : null,
-        icon: Icon(icon, size: 26),
-        color: Colors.white,
-        disabledColor: Colors.white24,
-        style: IconButton.styleFrom(
-          backgroundColor: Colors.black.withValues(alpha: 0.45),
-        ),
-      ),
-    );
-  }
 
   Widget _videoStack() {
     return MouseRegion(
@@ -1005,40 +1003,6 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
               ),
             ),
           ),
-          if (widget.files.length > 1 && widget.onSwitchFile != null)
-            Positioned.fill(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: _discButton(
-                      icon: Icons.skip_previous,
-                      label: '上一碟',
-                      enabled: _discIndex > 0,
-                      onTap: () {
-                        final next = widget.files[_discIndex - 1];
-                        widget.onSwitchFile?.call(next);
-                      },
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: _discButton(
-                      icon: Icons.skip_next,
-                      label: '下一碟',
-                      enabled:
-                          _discIndex >= 0 &&
-                          _discIndex < widget.files.length - 1,
-                      onTap: () {
-                        final next = widget.files[_discIndex + 1];
-                        widget.onSwitchFile?.call(next);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
           if (_resumePromptPos != null)
             Positioned(
               left: 12,

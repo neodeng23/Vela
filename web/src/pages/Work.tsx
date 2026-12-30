@@ -7,6 +7,7 @@ import { ScrapeDialog } from '../Scrape'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
 import { useLibraryFilter } from '../libraryFilter'
+import { useAppBack } from '../useAppBack'
 import { useAutoLoadMore } from '../infinite'
 import { useSyncUrlQuery } from '../urlSync'
 import { WorkHero } from './work/WorkHero'
@@ -153,10 +154,7 @@ export function WorkPage() {
     setPlaying(false)
     setPlayerFileId(0)
   }
-  const goBack = () => {
-    if (window.history.length > 1) window.history.back()
-    else window.location.href = '/'
-  }
+  const goBack = useAppBack('/')
 
   return (
     <div>

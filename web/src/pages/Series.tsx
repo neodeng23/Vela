@@ -1,23 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { ArrowLeft, ChevronRight, Play, Star } from 'lucide-react'
 import { api, fmtDuration, type SeriesDetail } from '../api'
 import { ManualScrapeDialog } from '../Scrape'
 import { ratingScale, ratingSourceLabel } from '../format'
 import { EmptyState, SectionTitle } from '../components'
-
-function backOrHome() {
-  if (window.history.length > 1) window.history.back()
-  else window.location.href = '/'
-}
+import { useAppBack } from '../useAppBack'
 
 function BackRow({ links }: { links?: { label: string; href: string }[] }) {
+  const navigate = useNavigate()
+  const goBack = useAppBack('/')
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
       <button
         type="button"
-        onClick={backOrHome}
+        onClick={goBack}
         className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> 返回
@@ -26,7 +24,9 @@ function BackRow({ links }: { links?: { label: string; href: string }[] }) {
       {links?.map((l) => (
         <span key={l.href + l.label} className="flex items-center gap-2">
           <ChevronRight className="h-3 w-3 text-dim" />
-          <a href={l.href} className="hover:text-fg">{l.label}</a>
+          <button type="button" onClick={() => navigate({ href: l.href })} className="hover:text-fg">
+            {l.label}
+          </button>
         </span>
       ))}
     </div>
@@ -47,12 +47,73 @@ export function SeriesPage() {
   const seriesId = Number(params.seriesId || 0)
   const qc = useQueryClient()
   const [scrapeOpen, setScrapeOpen] = useState(false)
-  const [seasonIdx, setSeasonIdx] = useState(0)
+  // 记住选中季（按剧集 id）与滚动位置：从某集的作品页返回时回到原来的季与位置。
+  const seasonStoreKey = `vela.series.season.${seriesId}`
+  const scrollStoreKey = `vela.series.scroll.${seriesId}`
+  const pickSeason = (i: number) => {
+    setSeasonIdx(i)
+    try {
+      sessionStorage.setItem(seasonStoreKey, String(i))
+    } catch {
+      /* ignore storage failures */
+    }
+  }
+  const [seasonIdx, setSeasonIdx] = useState(() => {
+    try {
+      const n = Number(sessionStorage.getItem(`vela.series.season.${seriesId}`))
+      return Number.isInteger(n) && n >= 0 ? n : 0
+    } catch {
+      return 0
+    }
+  })
   const q = useQuery({
     queryKey: ['series', seriesId],
     enabled: seriesId > 0,
     queryFn: () => api<SeriesDetail>(`/api/series/${seriesId}`),
   })
+  const viewSig = `${seriesId}|${seasonIdx}`
+  const scrollRestored = useRef(false)
+  // 同一路由切换另一部剧（/series/55 → /series/66）组件会复用：重置已选季与滚动恢复。
+  const prevSeriesId = useRef(seriesId)
+  useEffect(() => {
+    if (prevSeriesId.current === seriesId) return
+    prevSeriesId.current = seriesId
+    scrollRestored.current = false
+    try {
+      const n = Number(sessionStorage.getItem(`vela.series.season.${seriesId}`))
+      setSeasonIdx(Number.isInteger(n) && n >= 0 ? n : 0)
+    } catch {
+      setSeasonIdx(0)
+    }
+  }, [seriesId])
+  useEffect(() => {
+    if (scrollRestored.current || !q.data) return
+    scrollRestored.current = true
+    let saved: { sig: string; y: number } | null = null
+    try {
+      saved = JSON.parse(sessionStorage.getItem(scrollStoreKey) || 'null')
+    } catch {
+      saved = null
+    }
+    if (saved && saved.sig === viewSig && saved.y > 0) {
+      const y = saved.y
+      setTimeout(() => window.scrollTo(0, y), 0)
+      setTimeout(() => {
+        if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y)
+      }, 300)
+    }
+  }, [q.data, scrollStoreKey, viewSig])
+  useEffect(() => {
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(scrollStoreKey, JSON.stringify({ sig: viewSig, y: window.scrollY }))
+      } catch {
+        /* ignore storage failures */
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [scrollStoreKey, viewSig])
   const s = q.data
   if (q.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (q.error || !s) return <div className="py-8 text-sm text-red-400">加载失败：{String(q.error)}</div>
@@ -150,7 +211,7 @@ export function SeriesPage() {
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setSeasonIdx(i)}
+                    onClick={() => pickSeason(i)}
                     className={`flex h-9 shrink-0 items-center gap-2 rounded-full border px-4 text-sm transition-colors ${
                       active
                         ? 'border-transparent bg-fg font-medium text-bg'
@@ -176,7 +237,6 @@ export function SeriesPage() {
                 ep.position_sec && ep.progress_duration && ep.progress_duration > 0
                   ? Math.min(100, Math.round((ep.position_sec / ep.progress_duration) * 100))
                   : 0
-              const playHref = `/work/${ep.id}`
               return (
                 <div
                   key={ep.id}
@@ -185,7 +245,11 @@ export function SeriesPage() {
                   <span className="flex h-9 w-12 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-xs font-semibold tabular-nums text-muted">
                     {ep.episode_number > 0 ? `E${String(ep.episode_number).padStart(2, '0')}` : '—'}
                   </span>
-                  <a href={playHref} className="min-w-0 flex-1">
+                  <Link
+                    to="/work/$workId"
+                    params={{ workId: String(ep.id) }}
+                    className="min-w-0 flex-1"
+                  >
                     <div className="truncate text-sm font-medium text-fg">{ep.title || `第 ${ep.episode_number} 集`}</div>
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-dim">
                       {ep.duration_sec ? <span>{fmtDuration(ep.duration_sec)}</span> : null}
@@ -204,14 +268,15 @@ export function SeriesPage() {
                         <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
                       </div>
                     ) : null}
-                  </a>
-                  <a
-                    href={playHref}
+                  </Link>
+                  <Link
+                    to="/work/$workId"
+                    params={{ workId: String(ep.id) }}
                     aria-label={`播放第 ${ep.episode_number} 集`}
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent/85"
                   >
                     <Play className="ml-0.5 h-4 w-4 fill-current" />
-                  </a>
+                  </Link>
                 </div>
               )
             })}

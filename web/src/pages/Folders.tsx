@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
@@ -28,6 +29,7 @@ function parseIdList(raw: string | null): number[] {
 }
 
 const CONTENT_SCROLL_KEY = 'vela.folders.scroll'
+const FOLDER_SCROLL_KEY = 'vela.folders.folderScroll'
 
 function FolderCoverDialog({
   libId,
@@ -678,6 +680,7 @@ export default function FoldersPage() {
   )
   const [libId, setLibId] = useState<number>(() => initialLibrary)
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
+  const folderScrollRestored = useRef(false)
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
   const queryClient = useQueryClient()
   const activeLibs = filtered ? libraries.filter((l) => selected.includes(l.id)) : libraries
@@ -710,6 +713,38 @@ export default function FoldersPage() {
     queryFn: () => api<FolderBrowse>(`/api/libraries/${libId}/folders?path=${encodeURIComponent(path)}`),
   })
   const data = q.data
+  // 文件夹模式的滚动恢复（返回时回到离开前的目录位置；按 库+路径 做签名校验）。
+  const folderViewSig = `${libId}|${path}`
+  useEffect(() => {
+    if (mode !== 'folders') return
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(FOLDER_SCROLL_KEY, JSON.stringify({ sig: folderViewSig, y: window.scrollY }))
+      } catch {
+        /* ignore storage failures */
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [mode, folderViewSig])
+  useEffect(() => {
+    if (mode !== 'folders' || !data || folderScrollRestored.current) return
+    folderScrollRestored.current = true
+    let saved: { sig: string; y: number } | null = null
+    try {
+      saved = JSON.parse(sessionStorage.getItem(FOLDER_SCROLL_KEY) || 'null')
+    } catch {
+      saved = null
+    }
+    if (saved && saved.sig === folderViewSig && saved.y > 0) {
+      const y = saved.y
+      setTimeout(() => window.scrollTo(0, y), 0)
+      setTimeout(() => {
+        if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y)
+      }, 300)
+    }
+  }, [mode, data, folderViewSig])
+
   const replaceFoldersQuery = useSyncUrlQuery()
   // 切媒体库 / 目录路径 / 显示模式属于视图切换，保持回到顶部的原有行为。
   const syncUrl = (libraryId: number, path: string, mode: 'works' | 'folders', resetContent = false) => {
@@ -727,15 +762,18 @@ export default function FoldersPage() {
   }
 
   const goLib = (id: number) => {
+    folderScrollRestored.current = false
     setLibId(id)
     setPath('')
     syncUrl(id, '', mode, true)
   }
   const goPath = (next: string) => {
+    folderScrollRestored.current = false
     setPath(next)
     syncUrl(libId, next, mode)
   }
   const switchMode = (next: 'works' | 'folders') => {
+    folderScrollRestored.current = false
     setMode(next)
     syncUrl(libId, next === 'works' ? '' : path, next)
   }
@@ -877,9 +915,10 @@ export default function FoldersPage() {
                       const shape = f.cover_shape === 'landscape' ? 'landscape' : 'portrait'
                       const displayTitle = f.series_title ? `${f.series_title} · ${f.title}` : f.title
                       return (
-                        <a
+                        <Link
                           key={f.file_id}
-                          href={`/work/${f.work_id}`}
+                          to="/work/$workId"
+                          params={{ workId: String(f.work_id) }}
                           className="group block min-w-0 content-vis"
                         >
                           <div className="relative overflow-hidden rounded-[4px] bg-surface2">
@@ -914,7 +953,7 @@ export default function FoldersPage() {
                           <div className="truncate text-xs text-muted" title={f.file_name}>
                             {f.file_name}
                           </div>
-                        </a>
+                        </Link>
                       )
                     })}
                   </div>

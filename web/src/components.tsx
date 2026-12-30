@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Outlet, useRouter, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   ChevronLeft,
   ChevronRight,
@@ -27,13 +27,15 @@ const navLink =
 
 function HeaderSearch() {
   const [q, setQ] = useState('')
+  const navigate = useNavigate()
   return (
     <form
       className="relative hidden w-64 md:block lg:w-80"
       onSubmit={(e) => {
         e.preventDefault()
         const v = q.trim()
-        window.location.href = v ? `/search?q=${encodeURIComponent(v)}` : '/search'
+        // 走 SPA 导航，不要整页重载（返回键才能回到搜索前的页面状态）。
+        navigate({ href: v ? `/search?q=${encodeURIComponent(v)}` : '/search' })
       }}
     >
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-dim" />
@@ -561,8 +563,9 @@ export function ContinueCard({
       ? Math.min(100, Math.round((item.position_sec / item.duration_sec) * 100))
       : 0
   return (
-    <a
-      href={`/work/${item.work_id}`}
+    <Link
+      to="/work/$workId"
+      params={{ workId: String(item.work_id) }}
       className="group block w-56 shrink-0 md:w-64"
     >
       <div className="relative aspect-video overflow-hidden rounded-lg bg-surface2">
@@ -593,6 +596,6 @@ export function ContinueCard({
         看到 {fmtClock(item.position_sec)}
         {item.duration_sec ? ` · 共 ${fmtDuration(item.duration_sec)}` : ''}
       </div>
-    </a>
+    </Link>
   )
 }

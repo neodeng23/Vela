@@ -10,6 +10,7 @@ import { PosterGrid } from '../components'
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { TagFilterBar } from '../TagFilter'
+import { useAppBack } from '../useAppBack'
 
 const REASON_LABELS: Record<string, string> = {
   gfriends_alias: 'Gfriends 别名库命中',
@@ -38,6 +39,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   const [profileBusy, setProfileBusy] = useState(false)
   const [tagIds, setTagIds] = useState<number[]>([])
   const { selectedParam } = useLibraryFilter()
+  const goBack = useAppBack('/')
 
   // 切换侧栏媒体库选择后清空已选标签
   useEffect(() => {
@@ -202,10 +204,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
         <button
           type="button"
-          onClick={() => {
-            if (window.history.length > 1) window.history.back()
-            else window.location.href = '/'
-          }}
+          onClick={goBack}
           className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
         >
           <ChevronLeft className="h-3.5 w-3.5" /> 返回

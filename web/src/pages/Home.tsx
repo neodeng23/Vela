@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Activity, Clapperboard, Film, Library, RefreshCw, Star, Tv } from 'lucide-react'
@@ -11,6 +11,31 @@ type ContinueResponse = {
   items: { work_id: number; title: string; poster?: string; position_sec: number; duration_sec?: number }[]
 }
 
+// 随机推荐固定种子（sessionStorage 记住）：从作品详情按返回键回来/组件重挂载
+// 仍取同一批影片、同一顺序；只有点「刷新」才换 seed。滚动位置也按同一视图签名恢复。
+const HOME_SEED_KEY = 'vela.home.seed'
+const HOME_SCROLL_KEY = 'vela.home.scroll'
+
+function nextHomeSeed(): number {
+  const n = Math.floor(Math.random() * 99999) + 1
+  try {
+    sessionStorage.setItem(HOME_SEED_KEY, String(n))
+  } catch {
+    /* ignore storage failures */
+  }
+  return n
+}
+
+function loadHomeSeed(): number {
+  try {
+    const n = Number(sessionStorage.getItem(HOME_SEED_KEY))
+    if (Number.isInteger(n) && n > 0) return n
+  } catch {
+    /* ignore storage failures */
+  }
+  return nextHomeSeed()
+}
+
 function fmtCount(n: number): string {
   if (n >= 10_000) return (n / 10_000).toFixed(1).replace(/\.0$/, '') + ' 万'
   return n.toLocaleString('zh-CN')
@@ -18,7 +43,7 @@ function fmtCount(n: number): string {
 
 export default function HomePage() {
   const { libraries, loading: libsLoading, selected, filtered, selectedParam } = useLibraryFilter()
-  const [refreshSeed, setRefreshSeed] = useState(0)
+  const [seed, setSeed] = useState<number>(() => loadHomeSeed())
   const singleLib = filtered && selected.length === 1 ? libraries.find((l) => l.id === selected[0]) : undefined
   const isMixed = singleLib?.kind === 'mixed'
   const randomMode = !!singleLib && !isMixed
@@ -33,12 +58,12 @@ export default function HomePage() {
     queryFn: () => api<{ items: LibraryCategory[] }>(`/api/libraries/${singleLib!.id}/categories`),
   })
   const recent = useQuery({
-    queryKey: ['works', randomMode ? 'random' : 'recent', selectedParam, refreshSeed],
+    queryKey: ['works', randomMode ? 'random' : 'recent', selectedParam, randomMode ? seed : 0],
     enabled: !isMixed,
     queryFn: () =>
       api<WorkList>(
         randomMode
-          ? `/api/works?sort=random&limit=60${libQs}`
+          ? `/api/works?sort=random&limit=60&seed=${seed}${libQs}`
           : `/api/works?sort=recent&limit=24${libQs}`,
       ),
   })
@@ -48,6 +73,40 @@ export default function HomePage() {
     enabled: !isMixed && !!featured?.id,
     queryFn: () => api<WorkDetail>(`/api/works/${featured!.id}`),
   })
+
+  // 从作品详情返回时恢复离开前的滚动位置（同视图签名才恢复，避免换库/换 seed 后乱跳）。
+  const viewSig = `${selectedParam}|${isMixed ? 'm' : randomMode ? `r${seed}` : 'n'}`
+  const scrollRestored = useRef(false)
+  useEffect(() => {
+    if (scrollRestored.current) return
+    if (isMixed ? !categories.isSuccess : !recent.data) return
+    scrollRestored.current = true
+    let saved: { sig: string; y: number } | null = null
+    try {
+      saved = JSON.parse(sessionStorage.getItem(HOME_SCROLL_KEY) || 'null')
+    } catch {
+      saved = null
+    }
+    if (saved && saved.sig === viewSig && saved.y > 0) {
+      const y = saved.y
+      // 同 Folders：不用 requestAnimationFrame（后台标签页/无头会节流）。
+      setTimeout(() => window.scrollTo(0, y), 0)
+      setTimeout(() => {
+        if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y)
+      }, 300)
+    }
+  }, [isMixed, categories.isSuccess, recent.data, viewSig])
+  useEffect(() => {
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(HOME_SCROLL_KEY, JSON.stringify({ sig: viewSig, y: window.scrollY }))
+      } catch {
+        /* ignore storage failures */
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [viewSig])
 
   const activeLibs = libraries.filter((l) => selected.includes(l.id))
   const totalVideos = activeLibs.reduce((n, l) => n + l.video_count, 0)
@@ -273,7 +332,7 @@ export default function HomePage() {
             randomMode ? (
               <button
                 type="button"
-                onClick={() => setRefreshSeed((v) => v + 1)}
+                onClick={() => setSeed(nextHomeSeed())}
                 disabled={recent.isFetching}
                 className="flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-surface px-3.5 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg disabled:opacity-60"
               >

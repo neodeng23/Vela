@@ -164,6 +164,9 @@ class _MockState {
   final List<Map<String, String>> workRequests = [];
   final List<int> workDetailIds = [];
   int seriesCalls = 0;
+  bool noPlayable102 = false;
+  bool error102 = false;
+  int delay102Ms = 0;
 
   Future<void> handle(HttpRequest req) async {
     final path = req.uri.path;
@@ -202,7 +205,21 @@ class _MockState {
         payload = _episodeDetailJson(101, '第 1 集', 401, 'S01E01.mkv');
       } else if (req.method == 'GET' && path == '/api/works/102') {
         workDetailIds.add(102);
-        payload = _episodeDetailJson(102, '第 2 集', 402, 'S01E02.mkv');
+        if (delay102Ms > 0) {
+          await Future<void>.delayed(Duration(milliseconds: delay102Ms));
+        }
+        if (error102) {
+          final bytes = utf8.encode(jsonEncode({'error': 'boom'}));
+          req.response
+            ..statusCode = HttpStatus.internalServerError
+            ..headers.contentLength = bytes.length
+            ..add(bytes);
+          await req.response.close();
+          return;
+        }
+        final detail = _episodeDetailJson(102, '第 2 集', 402, 'S01E02.mkv');
+        if (noPlayable102) detail['files'] = <dynamic>[];
+        payload = detail;
       } else if (req.method == 'GET' && path == '/api/series/55') {
         seriesCalls++;
         payload = _seriesJson();
@@ -324,6 +341,13 @@ void _setupPaths() {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     } catch (_) {}
   });
+}
+
+Future<void> _expectSwitchCrashGuards(WidgetTester tester) async {
+  final second = find.widgetWithText(FilledButton, '播放').at(1);
+  await tester.ensureVisible(second);
+  await tester.tap(second);
+  await tester.pump();
 }
 
 void main() {
@@ -506,6 +530,176 @@ void main() {
       await _pumpReal(tester, 600);
       expect(find.byType(SeriesPage), findsNothing);
       expect(find.text('测试剧集'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 150);
+    });
+  });
+
+  testWidgets('播放中切到没有媒体文件的集：显示错误条且不崩溃', (tester) async {
+    _setupPaths();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      final handle = await MockServerHandle.start(mock);
+      final api = ApiClient(handle.baseUrl);
+      addTearDown(api.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: SeriesPage(
+              api: api,
+              seriesId: 55,
+              title: '测试剧集',
+              playerBuilder: (ctx, detail, file, defaultPlayer) =>
+                  Center(child: Text('FAKE_PLAYER_${file.id}')),
+            ),
+          ),
+        ),
+      );
+      await _waitUntil(
+        tester,
+        () => find.widgetWithText(FilledButton, '播放').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '播放').first);
+      await _waitUntil(
+        tester,
+        () => find.text('FAKE_PLAYER_401').evaluate().isNotEmpty,
+      );
+
+      // 正在播第 1 集时点第 2 集（该集没有可播放文件）→ 旧播放器收起、显示错误条、不崩溃。
+      mock.noPlayable102 = true;
+      await _expectSwitchCrashGuards(tester);
+      await _waitUntil(
+        tester,
+        () => find.text('这一集没有可播放的媒体文件').evaluate().isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SeriesPage), findsOneWidget);
+      expect(find.text('FAKE_PLAYER_401'), findsNothing);
+
+      // 关闭错误条后播放区消失，再点第 1 集可正常播。
+      await tester.tap(find.widgetWithText(TextButton, '关闭'));
+      await _pumpReal(tester, 200);
+      expect(find.text('这一集没有可播放的媒体文件'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, '播放').first);
+      await _waitUntil(
+        tester,
+        () => find.text('FAKE_PLAYER_401').evaluate().isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 150);
+    });
+  });
+
+  testWidgets('播放中切到接口报错的集：显示加载失败且不崩溃', (tester) async {
+    _setupPaths();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      final handle = await MockServerHandle.start(mock);
+      final api = ApiClient(handle.baseUrl);
+      addTearDown(api.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: SeriesPage(
+              api: api,
+              seriesId: 55,
+              title: '测试剧集',
+              playerBuilder: (ctx, detail, file, defaultPlayer) =>
+                  Center(child: Text('FAKE_PLAYER_${file.id}')),
+            ),
+          ),
+        ),
+      );
+      await _waitUntil(
+        tester,
+        () => find.widgetWithText(FilledButton, '播放').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '播放').first);
+      await _waitUntil(
+        tester,
+        () => find.text('FAKE_PLAYER_401').evaluate().isNotEmpty,
+      );
+
+      mock.error102 = true;
+      await _expectSwitchCrashGuards(tester);
+      await _waitUntil(
+        tester,
+        () => find.textContaining('加载这一集失败').evaluate().isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SeriesPage), findsOneWidget);
+      expect(find.text('FAKE_PLAYER_401'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 150);
+    });
+  });
+
+  testWidgets('切集加载中旧播放器立即收起，不出现标题与画面错位', (tester) async {
+    _setupPaths();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      final handle = await MockServerHandle.start(mock);
+      final api = ApiClient(handle.baseUrl);
+      addTearDown(api.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: SeriesPage(
+              api: api,
+              seriesId: 55,
+              title: '测试剧集',
+              playerBuilder: (ctx, detail, file, defaultPlayer) =>
+                  Center(child: Text('FAKE_PLAYER_${file.id}')),
+            ),
+          ),
+        ),
+      );
+      await _waitUntil(
+        tester,
+        () => find.widgetWithText(FilledButton, '播放').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '播放').first);
+      await _waitUntil(
+        tester,
+        () => find.text('FAKE_PLAYER_401').evaluate().isNotEmpty,
+      );
+
+      mock.delay102Ms = 700;
+      await _expectSwitchCrashGuards(tester);
+      await _pumpReal(tester, 150);
+      // 加载期间：旧播放器应已收起，显示「正在载入第 2 集」占位。
+      expect(find.text('FAKE_PLAYER_401'), findsNothing);
+      expect(find.textContaining('正在载入'), findsOneWidget);
+      expect(find.textContaining('正在播放'), findsNothing);
+
+      await _waitUntil(
+        tester,
+        () => find.text('FAKE_PLAYER_402').evaluate().isNotEmpty,
+        timeoutMs: 5000,
+      );
+      expect(find.text('FAKE_PLAYER_402'), findsOneWidget);
+      expect(find.text('FAKE_PLAYER_401'), findsNothing);
+      expect(find.textContaining('正在播放'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());

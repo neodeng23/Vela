@@ -107,7 +107,7 @@ class _SeriesPageState extends State<SeriesPage> {
 
   void _stopPlayback() {
     _playSeq++;
-    _trackSelection?.dispose();
+    final oldTs = _trackSelection;
     _trackSelection = null;
     setState(() {
       _playingDetail = null;
@@ -116,21 +116,37 @@ class _SeriesPageState extends State<SeriesPage> {
       _episodeLoading = false;
       _episodeError = null;
     });
+    _disposeTrackSelectionLater(oldTs);
     // 收起后刷新剧集列表里的进度显示。
     unawaited(_load(silent: true));
   }
 
+  void _disposeTrackSelectionLater(TrackSelection? ts) {
+    if (ts == null) return;
+    // 等旧 PlayerPanel 随本帧重建卸载、摘掉监听后再释放。
+    WidgetsBinding.instance.addPostFrameCallback((_) => ts.dispose());
+  }
+
   Future<void> _playEpisode(SeriesEpisode ep) async {
-    if (_playingEpisode?.id == ep.id && _playingFile != null) {
+    if (_playingEpisode?.id == ep.id &&
+        _playingFile != null &&
+        !_episodeLoading) {
       _scrollToPlayer();
       return;
     }
     final seq = ++_playSeq;
+    // 切集先停旧播放器并清空旧文件/详情：加载期间显示加载占位，
+    // 失败分支也不会残留旧 _playingFile 导致状态错位或空解包崩溃。
+    final oldTs = _trackSelection;
+    _trackSelection = null;
     setState(() {
       _playingEpisode = ep;
+      _playingDetail = null;
+      _playingFile = null;
       _episodeLoading = true;
       _episodeError = null;
     });
+    _disposeTrackSelectionLater(oldTs);
     _scrollToPlayer();
     try {
       // 单集作品（episode）的详情里有可播放文件与续播进度；复用统一详情接口。
@@ -148,11 +164,12 @@ class _SeriesPageState extends State<SeriesPage> {
         setState(() {
           _episodeLoading = false;
           _playingEpisode = null;
+          _playingDetail = null;
+          _playingFile = null;
           _episodeError = '这一集没有可播放的媒体文件';
         });
         return;
       }
-      _trackSelection?.dispose();
       final ts = TrackSelection(api: widget.api, workId: ep.id);
       _trackSelection = ts;
       unawaited(ts.setFile(file.id, progress: d.progress));
@@ -168,13 +185,16 @@ class _SeriesPageState extends State<SeriesPage> {
       setState(() {
         _episodeLoading = false;
         _playingEpisode = null;
+        _playingDetail = null;
+        _playingFile = null;
         _episodeError = '加载这一集失败：${friendlyError(e)}';
       });
     }
   }
 
   Widget _buildPlayerSlot() {
-    if (_episodeError != null && _playingFile == null) {
+    final error = _episodeError;
+    if (error != null) {
       return Container(
         key: _playerKey,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -189,20 +209,30 @@ class _SeriesPageState extends State<SeriesPage> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                _episodeError!,
+                error,
                 style: const TextStyle(fontSize: 12, color: VelaColors.muted),
               ),
             ),
             TextButton(
-              onPressed: () => setState(() => _episodeError = null),
+              onPressed: () => setState(() {
+                _episodeError = null;
+                _playingEpisode = null;
+              }),
               child: const Text('关闭'),
             ),
           ],
         ),
       );
     }
-    if (_playingFile == null) {
-      final ep = _playingEpisode;
+    final ep = _playingEpisode;
+    final d = _playingDetail;
+    final file = _playingFile;
+    final ts = _trackSelection;
+    if (_episodeLoading ||
+        ep == null ||
+        d == null ||
+        file == null ||
+        ts == null) {
       return Container(
         key: _playerKey,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -229,9 +259,6 @@ class _SeriesPageState extends State<SeriesPage> {
         ),
       );
     }
-    final ep = _playingEpisode!;
-    final d = _playingDetail!;
-    final file = _playingFile!;
     final playable = d.files
         .where((f) => f.valid != 0 && f.fileKind == 'video')
         .toList();
@@ -279,12 +306,10 @@ class _SeriesPageState extends State<SeriesPage> {
               fileId: file.id,
               detail: d,
               files: playable,
-              trackSelection: _trackSelection!,
+              trackSelection: ts,
               onSwitchFile: (next) {
                 setState(() => _playingFile = next);
-                unawaited(
-                  _trackSelection?.setFile(next.id, progress: d.progress),
-                );
+                unawaited(ts.setFile(next.id, progress: d.progress));
               },
             );
             return widget.playerBuilder?.call(context, d, file, panel) ?? panel;

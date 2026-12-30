@@ -131,9 +131,9 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   }
 
   String _scopeSignature(LibraryScope scope) {
-    final libs = scope.libraries.map((l) => l.id).toList()..sort();
-    final disabled = scope.disabled.toList()..sort();
-    return '${libs.join(',')}|${disabled.join(',')}';
+    if (scope.isNone) return 'none';
+    final selected = scope.selected.toList()..sort();
+    return selected.join(',');
   }
 
   // 媒体库选择变化（切库/多选/全不选）：首页/内容/搜索 tab 里已打开的详情页

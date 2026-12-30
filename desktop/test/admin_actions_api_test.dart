@@ -29,6 +29,8 @@ void main() {
         payload = {'ok': true, 'work_id': 7};
       } else if (req.uri.path == '/api/unmatched/11/create') {
         payload = {'ok': true, 'work_id': 99};
+      } else if (req.uri.path == '/api/jobs/5/retry') {
+        payload = {'ok': true, 'job_id': 77};
       }
       final bytes = utf8.encode(jsonEncode(payload));
       req.response
@@ -42,6 +44,7 @@ void main() {
     addTearDown(api.close);
 
     await api.cancelJob(5);
+    expect(await api.retryJob(5), 77);
     expect(await api.unmatchedAttach(11, 7), 7);
     expect(
       await api.unmatchedCreate(
@@ -58,12 +61,13 @@ void main() {
 
     expect(requests.map((r) => '${r.method} ${r.path}').toList(), [
       'POST /api/jobs/5/cancel',
+      'POST /api/jobs/5/retry',
       'POST /api/unmatched/11/attach',
       'POST /api/unmatched/11/create',
       'POST /api/unmatched/11/ignore',
     ]);
-    expect(requests[1].body, {'work_id': 7});
-    expect(requests[2].body, {
+    expect(requests[2].body, {'work_id': 7});
+    expect(requests[3].body, {
       'kind': 'jav',
       'title': 'New Title',
       'year': 2025,

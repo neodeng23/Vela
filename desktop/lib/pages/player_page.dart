@@ -30,6 +30,7 @@ class PlayerPanel extends StatefulWidget {
     this.detail,
     this.files = const [],
     this.onSwitchFile,
+    this.onEnded,
     required this.trackSelection,
   });
 
@@ -39,6 +40,9 @@ class PlayerPanel extends StatefulWidget {
   final WorkDetail? detail;
   final List<MediaFileRef> files;
   final ValueChanged<MediaFileRef>? onSwitchFile;
+
+  /// Fired once when the current media reaches its end (auto-next hook).
+  final VoidCallback? onEnded;
 
   /// 详情卡片与播放器共用的音轨/字幕选择状态。
   final TrackSelection trackSelection;
@@ -67,6 +71,8 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   StreamSubscription<Duration>? _durationSub;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _bufferingSub;
+  StreamSubscription<bool>? _completedSub;
+  bool _endedNotified = false;
   Tracks? _nativeTracks;
   bool _opened = false;
   Timer? _speedTimer;
@@ -131,6 +137,18 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     });
     _bufferingSub = _player.stream.buffering.listen((v) {
       if (mounted && !_disposed) setState(() => _buffering = v);
+    });
+    _completedSub = _player.stream.completed.listen((done) {
+      if (!mounted || _disposed) return;
+      if (!done) {
+        _endedNotified = false;
+        return;
+      }
+      if (_endedNotified) return;
+      _endedNotified = true;
+      // Flush the finished flag before switching episodes (dispose also saves).
+      unawaited(_saveProgress(force: true));
+      widget.onEnded?.call();
     });
     _volumeSub = _player.stream.volume.listen((v) {
       if (!mounted || _disposed) return;
@@ -312,6 +330,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _controlsTimer?.cancel();
     _playingSub?.cancel();
     _bufferingSub?.cancel();
+    _completedSub?.cancel();
     _focusNode.dispose();
     if (_fullscreen) unawaited(windowManager.setFullScreen(false));
     _tracksSub?.cancel();

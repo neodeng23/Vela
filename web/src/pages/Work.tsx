@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Search as SearchIcon, X } from 'lucide-react'
-import { api, type WorkDetail, type WorkList } from '../api'
+import { api, type SeriesDetail, type WorkDetail, type WorkList } from '../api'
 import { ScrapeDialog } from '../Scrape'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
+import { nextEpisodeAfter } from '../episodes'
+import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAppBack } from '../useAppBack'
 import { useAutoLoadMore } from '../infinite'
@@ -113,6 +115,13 @@ export function WorkPage() {
   const [fileModal, setFileModal] = useState<FileModal | null>(null)
   const [editing, setEditing] = useState(false)
   const [scrapeOpen, setScrapeOpen] = useState(false)
+  const [autoNext, setAutoNext] = useState(() => loadPlayPrefs().autoNext)
+  const isEpisode = detail.data?.kind === 'episode' && (detail.data?.series_id ?? 0) > 0
+  const series = useQuery({
+    queryKey: ['series', detail.data?.series_id],
+    enabled: isEpisode,
+    queryFn: () => api<SeriesDetail>(`/api/series/${detail.data!.series_id}`),
+  })
   // The player only ever opens from an explicit click: entering a work detail
   // (link, history, refresh, or the same route with another workId) must
   // never start playback on its own.
@@ -141,10 +150,42 @@ export function WorkPage() {
     setScrapeOpen(false)
   }, [workId])
 
+  // Auto-next navigates to /work/<next>?autoplay=1: open the player once the
+  // work detail is loaded, then strip the query flag so closing/refresh
+  // doesn't restart unexpectedly.
+  const autoplayHandled = useRef<string | null>(null)
+  useEffect(() => {
+    if (!workId || autoplayHandled.current === workId) return
+    if (detail.isLoading || !detail.data) return
+    const sp = new URLSearchParams(window.location.search)
+    if (sp.get('autoplay') !== '1') return
+    const vids = (detail.data.files ?? []).filter((f) => f.file_kind === 'video' && f.valid)
+    if (vids.length === 0) return
+    autoplayHandled.current = workId
+    setEditing(false)
+    setPlayerFileId(vids[0]?.id || 0)
+    setPlaying(true)
+    sp.delete('autoplay')
+    const qs = sp.toString()
+    window.history.replaceState(
+      window.history.state,
+      '',
+      window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash,
+    )
+  }, [workId, detail.isLoading, detail.data])
+
   if (detail.isLoading) return <div className="py-8 text-sm text-muted">加载中…</div>
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
   const w = detail.data!
   const videos = files.filter((f) => f.file_kind === 'video')
+  const nextEpisode = isEpisode ? nextEpisodeAfter(series.data, w.id) : null
+  const handleEnded = () => {
+    void qc.invalidateQueries({ queryKey: ['work', workId] })
+    if (w.series_id) void qc.invalidateQueries({ queryKey: ['series', w.series_id] })
+    if (autoNext && nextEpisode) {
+      navigate({ href: `/work/${nextEpisode.episode.id}?autoplay=1` })
+    }
+  }
   const openPlayer = (fileId?: number) => {
     setEditing(false)
     setPlayerFileId(fileId || videos[0]?.id || 0)
@@ -207,6 +248,28 @@ export function WorkPage() {
               <div className="truncate text-sm font-semibold">正在播放 · {w.title}</div>
               <div className="mt-0.5 text-[11px] text-dim">播放进度每 5 秒自动保存</div>
             </div>
+            {isEpisode ? (
+              <label className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={autoNext}
+                  onChange={(e) => {
+                    const v = e.target.checked
+                    setAutoNext(v)
+                    patchPlayPrefs({ autoNext: v })
+                  }}
+                  className="h-3.5 w-3.5 accent-current"
+                />
+                自动播放下一集
+                {nextEpisode ? (
+                  <span className="text-dim">
+                    （下一集：{nextEpisode.episode.episode_number > 0
+                      ? `第 ${nextEpisode.episode.episode_number} 集`
+                      : nextEpisode.episode.title}）
+                  </span>
+                ) : null}
+              </label>
+            ) : null}
             <button
               type="button"
               onClick={closePlayer}
@@ -215,7 +278,7 @@ export function WorkPage() {
               <X className="h-3.5 w-3.5" /> 收起播放器
             </button>
           </div>
-          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} onClose={closePlayer} />
+          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} onClose={closePlayer} onEnded={handleEnded} />
         </section>
       ) : null}
       <WorkHero work={w} videos={videos} editing={editing} onToggleEdit={() => setEditing((v) => !v)} onPlay={openPlayer} />

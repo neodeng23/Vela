@@ -132,3 +132,33 @@ export function finishedJobsBetween<T extends { id: number; status: string }>(
       (prevActive.has(j.id) || !prevSeen.has(j.id)),
   )
 }
+
+export type JobTiming = {
+  created_at?: string
+  started_at?: string
+  finished_at?: string
+}
+
+export function formatElapsed(sec: number): string {
+  const s = Math.max(0, Math.round(sec))
+  if (s < 60) return `${s} 秒`
+  if (s < 3600) {
+    const m = Math.floor(s / 60)
+    const r = s % 60
+    return r > 0 ? `${m} 分 ${r} 秒` : `${m} 分`
+  }
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`
+}
+
+/** Elapsed runtime for an active job, or total duration once finished. */
+export function jobElapsedText(job: JobTiming, nowMs: number = Date.now()): string {
+  const startRaw = job.started_at || job.created_at
+  if (!startRaw) return ''
+  const start = Date.parse(startRaw)
+  if (!Number.isFinite(start)) return ''
+  const end = job.finished_at ? Date.parse(job.finished_at) : NaN
+  const endMs = Number.isFinite(end) ? end : nowMs
+  return formatElapsed(Math.max(0, (endMs - start) / 1000))
+}

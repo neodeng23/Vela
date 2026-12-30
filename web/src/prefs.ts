@@ -7,6 +7,7 @@ export type PlayPrefs = {
   volume: number
   muted: boolean
   rate: number
+  autoNext: boolean
 }
 
 const STORAGE_KEY = 'vela.playPrefs'
@@ -20,6 +21,7 @@ export const DEFAULT_PREFS: PlayPrefs = {
   volume: 1,
   muted: false,
   rate: 1,
+  autoNext: true,
 }
 
 export function loadPlayPrefs(): PlayPrefs {

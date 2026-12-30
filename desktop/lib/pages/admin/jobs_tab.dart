@@ -73,14 +73,16 @@ class _JobsTabState extends State<_JobsTab> {
   Future<void> _retry(Map<String, dynamic> j) async {
     final libId = asInt(j['library_id']);
     if (libId <= 0) return;
+    final oldId = asInt(j['id']);
     setState(() {
-      _retrying = asInt(j['id']);
+      _retrying = oldId;
       _msg = '';
     });
     try {
-      final id = await widget.api.scanLibrary(libId);
+      final id = await widget.api.retryJob(oldId);
       if (!mounted) return;
-      setState(() => _msg = '已重新启动扫描任务 #$id');
+      final label = asStr(j['type']) == 'scrape' ? '刮削' : '扫描';
+      setState(() => _msg = '已重新启动$label任务 #$id');
       _load();
     } catch (e) {
       if (mounted) setState(() => _msg = '重试失败：${friendlyError(e)}');
@@ -175,7 +177,7 @@ class _JobsTabState extends State<_JobsTab> {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    '扫描与刮削后台任务（2 秒自动刷新）。扫描任务失败/中断且带媒体库的可直接重试；运行中任务可取消。',
+                    '扫描与刮削后台任务（2 秒自动刷新）。失败/中断的扫描或刮削任务可一键重试（保留原参数）；运行中任务可取消。',
                     style: TextStyle(fontSize: 12, color: VelaColors.muted),
                   ),
                 ],
@@ -335,6 +337,13 @@ class _JobsTabState extends State<_JobsTab> {
                   '库 #${asInt(j['library_id'])}',
                   style: const TextStyle(fontSize: 11, color: VelaColors.dim),
                 ),
+              if (jobElapsedText(j).isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '${status == 'running' || status == 'queued' ? '已运行' : '耗时'} ${jobElapsedText(j)}',
+                  style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
+              ],
               const Spacer(),
               if (status == 'running' || status == 'queued')
                 OutlinedButton.icon(
@@ -353,7 +362,8 @@ class _JobsTabState extends State<_JobsTab> {
                   ),
                 ),
               if (failed &&
-                  asStr(j['type']) == 'scan' &&
+                  (asStr(j['type']) == 'scan' ||
+                      asStr(j['type']) == 'scrape') &&
                   asInt(j['library_id']) > 0)
                 OutlinedButton.icon(
                   onPressed: _retrying == id ? null : () => _retry(j),

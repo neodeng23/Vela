@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Camera, ChevronLeft, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { fmtClock } from '../api'
 import { patchPlayPrefs } from '../prefs'
@@ -18,9 +18,18 @@ import { useWebFullscreen } from './player/useWebFullscreen'
 import { useScreenshot } from './player/useScreenshot'
 import { useGestures } from './player/useGestures'
 
-export default function PlayerPanel({ workId, initialFileId = 0, onClose }: { workId: string; initialFileId?: number; onClose?: () => void }) {
+export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void }) {
   const refs = usePlayerRefs()
   const { videoRef, containerRef, prefsRef } = refs
+  const onEndedRef = useRef(onEnded)
+  onEndedRef.current = onEnded
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const handleEnded = () => onEndedRef.current?.()
+    v.addEventListener('ended', handleEnded)
+    return () => v.removeEventListener('ended', handleEnded)
+  }, [])
   const [audio, setAudio] = useState(0)
   const [subKey, setSubKey] = useState('off')
   const [forceTranscode, setForceTranscode] = useState(false)

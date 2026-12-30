@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { finishedJobsBetween, isActiveJob, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, formatElapsed, isActiveJob, jobElapsedText, jobProgressInfo } from './jobProgress'
 
 describe('jobProgressInfo', () => {
   it('shows indeterminate progress while scan is preparing/listing without a total', () => {
@@ -75,5 +75,22 @@ describe('jobProgressInfo', () => {
     expect(finished.map((j) => j.id)).toEqual([1, 3])
     // job 2 is still active; job 1 is now known terminal -> not reported again.
     expect(finishedJobsBetween(new Set([1, 2, 3]), new Set([2]), items).map((j) => j.id)).toEqual([])
+  })
+
+  it('formats elapsed runtime for active and finished jobs', () => {
+    expect(formatElapsed(0)).toBe('0 秒')
+    expect(formatElapsed(59)).toBe('59 秒')
+    expect(formatElapsed(60)).toBe('1 分')
+    expect(formatElapsed(138)).toBe('2 分 18 秒')
+    expect(formatElapsed(3660)).toBe('1 小时 1 分')
+    const start = Date.parse('2026-12-30T03:00:00Z')
+    expect(jobElapsedText({ started_at: '2026-12-30T03:00:00Z' }, start + 138_000)).toBe('2 分 18 秒')
+    expect(
+      jobElapsedText(
+        { started_at: '2026-12-30T03:00:00Z', finished_at: '2026-12-30T03:02:18Z' },
+        start + 999_000,
+      ),
+    ).toBe('2 分 18 秒')
+    expect(jobElapsedText({}, start)).toBe('')
   })
 })

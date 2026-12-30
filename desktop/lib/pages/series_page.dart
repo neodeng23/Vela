@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../player_prefs.dart';
 import '../resume.dart';
 import '../shell_navigation.dart';
 import '../theme.dart';
@@ -52,12 +53,38 @@ class _SeriesPageState extends State<SeriesPage> {
   bool _episodeLoading = false;
   String? _episodeError;
   int _playSeq = 0;
+  bool _autoNext = PlayerPrefs.defaultAutoNext;
   final GlobalKey _playerKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _load();
+    unawaited(
+      PlayerPrefs.ensureLoaded().then((_) {
+        if (mounted) setState(() => _autoNext = PlayerPrefs.autoNext);
+      }),
+    );
+  }
+
+  void _setAutoNext(bool v) {
+    setState(() => _autoNext = v);
+    PlayerPrefs.autoNext = v;
+    unawaited(PlayerPrefs.save());
+  }
+
+  void _handleEpisodeEnded() {
+    if (!mounted) return;
+    final ep = _playingEpisode;
+    if (ep == null) return;
+    final d = _detail;
+    final next = d == null ? null : nextEpisodeAfter(d, ep.id);
+    unawaited(_load(silent: true));
+    if (!_autoNext || next == null) return;
+    if (next.seasonIndex != _seasonIdx) {
+      setState(() => _seasonIdx = next.seasonIndex);
+    }
+    unawaited(_playEpisode(next.episode));
   }
 
   @override
@@ -285,6 +312,29 @@ class _SeriesPageState extends State<SeriesPage> {
                 ),
               ),
             ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  '自动播放下一集',
+                  style: TextStyle(fontSize: 11, color: VelaColors.muted),
+                ),
+                const SizedBox(width: 2),
+                SizedBox(
+                  width: 42,
+                  height: 24,
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: Switch(
+                      value: _autoNext,
+                      onChanged: _setAutoNext,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 4),
             TextButton.icon(
               onPressed: _stopPlayback,
               icon: const Icon(Icons.close, size: 16),
@@ -307,6 +357,7 @@ class _SeriesPageState extends State<SeriesPage> {
               detail: d,
               files: playable,
               trackSelection: ts,
+              onEnded: _handleEpisodeEnded,
               onSwitchFile: (next) {
                 setState(() => _playingFile = next);
                 unawaited(ts.setFile(next.id, progress: d.progress));
@@ -771,4 +822,21 @@ class _EpisodeRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The episode following [episodeId] across the series' seasons in order.
+/// Episodes without an id are skipped; null means last episode / not found.
+({SeriesEpisode episode, int seasonIndex})? nextEpisodeAfter(
+  SeriesDetail d,
+  int episodeId,
+) {
+  var found = false;
+  for (var si = 0; si < d.seasons.length; si++) {
+    for (final ep in d.seasons[si].episodes) {
+      if (ep.id <= 0) continue;
+      if (found) return (episode: ep, seasonIndex: si);
+      if (ep.id == episodeId) found = true;
+    }
+  }
+  return null;
 }

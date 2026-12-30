@@ -34,4 +34,11 @@ describe('play prefs', () => {
     patchPlayPrefs({ volume: 0.3 })
     expect(resetPlayPrefs()).toEqual(DEFAULT_PREFS)
   })
+
+  it('persists auto-next preference', () => {
+    expect(loadPlayPrefs().autoNext).toBe(true)
+    patchPlayPrefs({ autoNext: false })
+    expect(loadPlayPrefs().autoNext).toBe(false)
+    expect(resetPlayPrefs().autoNext).toBe(true)
+  })
 })

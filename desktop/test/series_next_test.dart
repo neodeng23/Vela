@@ -1,0 +1,43 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vela_desktop/models.dart';
+import 'package:vela_desktop/pages/series_page.dart';
+
+SeriesDetail _series() => SeriesDetail.fromJson({
+  'id': 1,
+  'title': 'T',
+  'episode_count': 4,
+  'seasons': [
+    {
+      'id': 1,
+      'season_number': 1,
+      'episodes': [
+        {'id': 11, 'title': 'E1', 'episode_number': 1},
+        {'id': 0, 'title': 'placeholder', 'episode_number': 0},
+        {'id': 12, 'title': 'E2', 'episode_number': 2},
+      ],
+    },
+    {
+      'id': 2,
+      'season_number': 2,
+      'episodes': [
+        {'id': 21, 'title': 'S2E1', 'episode_number': 1},
+      ],
+    },
+  ],
+});
+
+void main() {
+  test('nextEpisodeAfter walks episodes across seasons and skips id 0', () {
+    final d = _series();
+    final next = nextEpisodeAfter(d, 11);
+    expect(next?.episode.id, 12);
+    expect(next?.seasonIndex, 0);
+
+    final cross = nextEpisodeAfter(d, 12);
+    expect(cross?.episode.id, 21);
+    expect(cross?.seasonIndex, 1);
+
+    expect(nextEpisodeAfter(d, 21), isNull);
+    expect(nextEpisodeAfter(d, 999), isNull);
+  });
+}

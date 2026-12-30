@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react'
 import { api, type Job, type Library } from './api'
-import { finishedJobsBetween, isActiveJob, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, isActiveJob, jobElapsedText, jobProgressInfo } from './jobProgress'
+import { useNowTick } from './useNow'
 import { JobProgressBar, jobStatus, jobSummary, jobTitle } from './pages/admin/jobDisplay'
 
 const COLLAPSE_KEY = 'vela.taskDockCollapsed'
@@ -125,6 +126,7 @@ export function TaskDock() {
   }
 
   const active = (jobs.data?.items ?? []).filter(isActiveJob)
+  const now = useNowTick(active.length > 0)
   if (active.length === 0 && recent.length === 0) return null
   const libraries = libs.data?.items ?? []
   const displayCount = active.length + recent.length
@@ -214,6 +216,7 @@ export function TaskDock() {
           {error ? <div className="truncate text-[11px] text-red-400">{error}</div> : null}
           {active.map((job) => {
             const info = jobProgressInfo(job)
+            const elapsed = jobElapsedText(job, now)
             return (
               <div key={job.id}>
                 <div className="flex items-center gap-2 text-xs">
@@ -233,6 +236,7 @@ export function TaskDock() {
                 <div className="mt-1 truncate text-[11px] text-muted">
                   {info.label}
                   {info.detail ? ` · ${info.detail}` : ''}
+                  {elapsed ? ` · 已运行 ${elapsed}` : ''}
                 </div>
                 <JobProgressBar job={job} className="mt-1.5 h-1.5" />
               </div>
@@ -245,6 +249,8 @@ export function TaskDock() {
                 const meta = jobStatus(job.status)
                 const Svg = meta.Icon
                 const summary = jobSummary(job)
+                const elapsed = jobElapsedText(job, now)
+                const summaryLine = [summary, elapsed ? `耗时 ${elapsed}` : ''].filter(Boolean).join(' · ')
                 return (
                   <div key={job.id}>
                     <div className="flex items-center gap-2 text-xs">
@@ -260,9 +266,9 @@ export function TaskDock() {
                         <X className="h-3 w-3" />
                       </button>
                     </div>
-                    {summary ? (
+                    {summaryLine ? (
                       <div className={`mt-1 truncate text-[11px] ${job.status === 'failed' ? 'text-red-300' : 'text-muted'}`}>
-                        {summary}
+                        {summaryLine}
                       </div>
                     ) : null}
                   </div>

@@ -16,6 +16,7 @@ class PlayerPrefs {
   static const String defaultSubtitleBackground = 'rgba(0,0,0,0.65)';
   static const bool defaultRememberTracks = true;
   static const String defaultSubtitleLanguageValue = 'zh';
+  static const bool defaultAutoNext = true;
 
   static final Set<String> _dirty = <String>{};
 
@@ -27,6 +28,7 @@ class PlayerPrefs {
   static String _subtitleBackground = defaultSubtitleBackground;
   static bool _rememberTracks = defaultRememberTracks;
   static String _defaultSubtitleLanguage = defaultSubtitleLanguageValue;
+  static bool _autoNext = defaultAutoNext;
 
   static double get volume => _volume;
   static set volume(double v) {
@@ -76,6 +78,12 @@ class PlayerPrefs {
     _defaultSubtitleLanguage = v;
   }
 
+  static bool get autoNext => _autoNext;
+  static set autoNext(bool v) {
+    _dirty.add('autoNext');
+    _autoNext = v;
+  }
+
   static Future<void>? _loading;
 
   @visibleForTesting
@@ -118,6 +126,9 @@ class PlayerPrefs {
           doc['defaultSubtitleLanguage'] is String) {
         _defaultSubtitleLanguage = doc['defaultSubtitleLanguage'] as String;
       }
+      if (!_dirty.contains('autoNext') && doc['autoNext'] is bool) {
+        _autoNext = doc['autoNext'] as bool;
+      }
     } catch (_) {
       resetMemory();
     }
@@ -136,6 +147,7 @@ class PlayerPrefs {
     _subtitleBackground = defaultSubtitleBackground;
     _rememberTracks = defaultRememberTracks;
     _defaultSubtitleLanguage = defaultSubtitleLanguageValue;
+    _autoNext = defaultAutoNext;
   }
 
   static Future<void> save() async {
@@ -151,6 +163,7 @@ class PlayerPrefs {
       'subtitleBackground': _subtitleBackground,
       'rememberTracks': _rememberTracks,
       'defaultSubtitleLanguage': _defaultSubtitleLanguage,
+      'autoNext': _autoNext,
     };
     try {
       await _store.replace(snapshot);

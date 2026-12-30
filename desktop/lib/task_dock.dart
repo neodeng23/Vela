@@ -430,9 +430,11 @@ class _TaskDockState extends State<TaskDock> {
     final id = asInt(job['id']);
     final info = jobProgressInfo(job);
     final pctText = info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%';
+    final elapsed = jobElapsedText(job);
     final sub = [
       info.label,
       info.detail,
+      if (elapsed.isNotEmpty) '已运行 $elapsed',
     ].where((e) => e.isNotEmpty).join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,7 +505,11 @@ class _TaskDockState extends State<TaskDock> {
 
   Widget _recentJobRow(Map<String, dynamic> job) {
     final meta = _statusMeta(asStr(job['status']));
-    final summary = jobSummaryLine(job);
+    final elapsed = jobElapsedText(job);
+    final summary = [
+      jobSummaryLine(job),
+      if (elapsed.isNotEmpty) '耗时 $elapsed',
+    ].where((e) => e.isNotEmpty).join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

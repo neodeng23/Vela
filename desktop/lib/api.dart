@@ -804,6 +804,12 @@ class ApiClient {
   /// Cancels a running job started by this server process (409 otherwise).
   Future<dynamic> cancelJob(int id) => _request('POST', '/api/jobs/$id/cancel');
 
+  /// Starts a new job from a failed/interrupted scan or scrape job.
+  Future<int> retryJob(int id) async {
+    final j = await _request('POST', '/api/jobs/$id/retry');
+    return asInt(asMap(j)['job_id']);
+  }
+
   Future<dynamic> unmatched({int limit = 500}) =>
       _request('GET', '/api/unmatched', query: {'limit': '$limit'});
 

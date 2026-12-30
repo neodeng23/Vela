@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
 import { jobStatus, jobTitle, jobSummary, JobProgressBar } from './jobDisplay'
-import { jobProgressInfo } from '../../jobProgress'
+import { jobElapsedText, jobProgressInfo } from '../../jobProgress'
+import { useNowTick } from '../../useNow'
 import { panel, btn, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
 export function JobsTab() {
@@ -48,8 +49,8 @@ export function JobsTab() {
     setRetrying(j.id)
     setMsg('')
     try {
-      const res = await api<{ job_id: number }>(`/api/libraries/${j.library_id}/scan`, { method: 'POST' })
-      setMsg(`已重新启动扫描任务 #${res.job_id}`)
+      const res = await api<{ job_id: number }>(`/api/jobs/${j.id}/retry`, { method: 'POST' })
+      setMsg(`已重新启动${j.type === 'scrape' ? '刮削' : '扫描'}任务 #${res.job_id}`)
       qc.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
       setMsg('重试失败：' + (e as Error).message)
@@ -57,12 +58,14 @@ export function JobsTab() {
       setRetrying(null)
     }
   }
+  const hasActive = all.some((j) => j.status === 'running' || j.status === 'queued')
+  const now = useNowTick(hasActive)
   const filters: { key: typeof filter; label: string }[] = [
     { key: 'all', label: '全部' }, { key: 'running', label: '进行中' }, { key: 'failed', label: '失败/中断' }, { key: 'done', label: '已完成' },
   ]
   return (
     <div>
-      <PageHead title="任务中心" desc="扫描与刮削后台任务（2 秒刷新一次）。扫描任务失败/中断且带媒体库的可直接重试；本进程启动的运行中任务可点「取消」。" actions={<button type="button" onClick={() => qc.invalidateQueries({ queryKey: ['jobs'] })} className={btn}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>} />
+      <PageHead title="任务中心" desc="扫描与刮削后台任务（2 秒刷新一次）。失败/中断的扫描或刮削任务可一键重试（保留原参数）；本进程启动的运行中任务可点「取消」。" actions={<button type="button" onClick={() => qc.invalidateQueries({ queryKey: ['jobs'] })} className={btn}><RefreshCw className="h-3.5 w-3.5" /> 刷新</button>} />
       <Notice text={msg} />
       <div className="mb-4 flex flex-wrap gap-2">
         {filters.map((f) => (
@@ -100,6 +103,12 @@ export function JobsTab() {
                 <JobProgressBar job={j} className="mt-2.5 h-1.5" />
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                   {j.library_id ? <span className="text-dim">库 #{j.library_id}</span> : null}
+                  {(() => {
+                    const elapsed = jobElapsedText(j, now)
+                    if (!elapsed) return null
+                    const active = j.status === 'running' || j.status === 'queued'
+                    return <span className="text-dim">{active ? `已运行 ${elapsed}` : `耗时 ${elapsed}`}</span>
+                  })()}
                   {j.finished_at ? <span className="text-dim">结束 {j.finished_at.replace('T', ' ').slice(5, 16)}</span> : null}
                   <button type="button" onClick={() => setExpanded(open ? null : j.id)} className="ml-auto flex items-center gap-1 text-muted hover:text-fg">
                     详情 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -109,7 +118,9 @@ export function JobsTab() {
                       {canceling === j.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <XCircle className="h-3 w-3" />} 取消
                     </button>
                   ) : null}
-                  {(j.status === 'failed' || j.status === 'interrupted') && j.type === 'scan' && j.library_id ? (
+                  {(j.status === 'failed' || j.status === 'interrupted') &&
+                  (j.type === 'scan' || j.type === 'scrape') &&
+                  j.library_id ? (
                     <button type="button" onClick={() => retry(j)} disabled={retrying === j.id} className={btn + ' h-7 px-2.5'}>
                       {retrying === j.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} 重试
                     </button>

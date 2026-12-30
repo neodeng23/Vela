@@ -325,3 +325,33 @@ class JobProgressBar extends StatelessWidget {
     );
   }
 }
+
+/// Formats a duration in seconds for task elapsed-time labels.
+String formatElapsed(int seconds) {
+  final s = seconds < 0 ? 0 : seconds;
+  if (s < 60) return '$s 秒';
+  if (s < 3600) {
+    final m = s ~/ 60;
+    final r = s % 60;
+    return r > 0 ? '$m 分 $r 秒' : '$m 分';
+  }
+  final h = s ~/ 3600;
+  final m = (s % 3600) ~/ 60;
+  return m > 0 ? '$h 小时 $m 分' : '$h 小时';
+}
+
+/// Elapsed runtime for an active job, or total duration once it finished.
+String jobElapsedText(Map<String, dynamic> job, {DateTime? now}) {
+  final started = asStr(job['started_at']);
+  final created = asStr(job['created_at']);
+  final startRaw = started.isNotEmpty ? started : created;
+  if (startRaw.isEmpty) return '';
+  final start = DateTime.tryParse(startRaw)?.toUtc();
+  if (start == null) return '';
+  final finishedRaw = asStr(job['finished_at']);
+  DateTime? finished = finishedRaw.isEmpty
+      ? null
+      : DateTime.tryParse(finishedRaw)?.toUtc();
+  final end = finished ?? (now ?? DateTime.now()).toUtc();
+  return formatElapsed(end.difference(start).inSeconds);
+}

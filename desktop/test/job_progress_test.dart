@@ -161,4 +161,27 @@ void main() {
     expect(finished.map((j) => j['id']).toList(), [1, 3]);
     expect(finishedJobsBetween({1, 2, 3}, {2}, items), isEmpty);
   });
+
+  test('formats elapsed runtime for active and finished jobs', () {
+    expect(formatElapsed(0), '0 秒');
+    expect(formatElapsed(59), '59 秒');
+    expect(formatElapsed(60), '1 分');
+    expect(formatElapsed(138), '2 分 18 秒');
+    expect(formatElapsed(3660), '1 小时 1 分');
+    final start = DateTime.utc(2026, 12, 30, 3);
+    expect(
+      jobElapsedText({
+        'started_at': '2026-12-30T03:00:00Z',
+      }, now: start.add(const Duration(seconds: 138))),
+      '2 分 18 秒',
+    );
+    expect(
+      jobElapsedText({
+        'started_at': '2026-12-30T03:00:00Z',
+        'finished_at': '2026-12-30T03:02:18Z',
+      }),
+      '2 分 18 秒',
+    );
+    expect(jobElapsedText({}), '');
+  });
 }

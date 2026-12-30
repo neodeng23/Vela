@@ -156,7 +156,7 @@ v0.0.1 目录里没有包清单 `package-manifest.json` 和 `vela-updater.exe`�
 #### 更新失败、回滚与数据
 
 - 日志与状态：`vela-data\updates\updater.log` 是更新器日志；`result.json` 是上次更新结果（设置页更新区会显示）；`transaction.json` 是事务记录；`pending.json` 是待执行计划；`staging\`、`downloads\` 是解压与下载缓存。新版本启动成功并写出 `ready.json` 后才算更新成功；启动失败（写出 `startup-failed.json` 或在就绪前退出）会自动回滚程序文件并重启旧版。
-- **回滚只回滚程序，不回滚数据**：自动回滚与手动 `--rollback` 都只恢复旧程序文件与旧 `package-manifest.json`，保留新版本的 `vela-data\vela.db`、图片与同步结果，**不会**自动恢复 `backup\previous\db\` 的 DB 快照。回滚后请**尽快重新升级到新版**：旧程序通常能打开追加式迁移的新库，但在下一次自动同步拉取 schema 更高的快照前必须升回新版。
+- **回滚只回滚程序，不回滚数据**：自动回滚与手动 `--rollback` 都只恢复旧程序文件与旧 `package-manifest.json`，保留新版本的 `vela-data\vela.db`、图片与同步结果，**不会**自动恢复 `backup\previous\db\` 的 DB 快照。回滚后请**尽快重新升级到新版**：旧程序通常能打开追加式迁移的新库，但在下一次手动同步拉取 schema 更高的快照前必须升回新版。
 - 手动回滚（新版本能启动但不可用，或更新成功后发现严重问题）：关闭客户端，在安装目录运行下面的命令。更新器会结束本安装的 `vela.exe`、`vela-server.exe` 与 ffmpeg/ffprobe 子进程，按 `backup\previous\` 恢复旧程序与旧清单并重启旧版（`--app-dir` 建议显式传入安装目录；也可用 `vela-data\updates\run\vela-updater.exe`，是同一个程序）：
 
   ```powershell

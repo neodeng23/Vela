@@ -124,7 +124,6 @@ class FakeInstaller extends UpdateInstaller {
 class FakeHost {
   bool syncRunning = false;
   int prepareCalls = 0;
-  int restoreCalls = 0;
   int closeCalls = 0;
   int isSyncCalls = 0;
 
@@ -133,9 +132,6 @@ class FakeHost {
     prepareForUpdate: () async {
       prepareCalls++;
       return true;
-    },
-    restoreAutoSync: () async {
-      restoreCalls++;
     },
     closeWindow: () async {
       closeCalls++;

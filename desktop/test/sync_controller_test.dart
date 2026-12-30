@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vela_desktop/api.dart';
 import 'package:vela_desktop/pages/admin_page.dart';
+import 'package:vela_desktop/playback_activity.dart';
 import 'package:vela_desktop/sync_controller.dart';
 import 'package:vela_desktop/theme.dart';
 
@@ -208,6 +209,7 @@ class _FakeSyncApi extends ApiClient {
   int pauseCalls = 0;
   int resumeCalls = 0;
   int cancelCalls = 0;
+  int runCalls = 0;
   Completer<Map<String, dynamic>>? _run;
 
   @override
@@ -221,6 +223,7 @@ class _FakeSyncApi extends ApiClient {
 
   @override
   Future<Map<String, dynamic>> syncRun() async {
+    runCalls++;
     state['running'] = true;
     state['paused'] = false;
     state['phase'] = 'pushing';
@@ -706,10 +709,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(
-      find.text('已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库，本次运行内也不会自动重新同步。确定取消？'),
-      findsOneWidget,
-    );
+    expect(find.text('已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库。确定取消？'), findsOneWidget);
     final confirmBtn = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, '取消同步'),
     );
@@ -721,10 +721,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '取消同步'));
     await _pumpUntil(
       tester,
-      () => find
-          .textContaining('已取消同步（已下载图片已保留，下次只补剩余；本次运行不再自动重跑）')
-          .evaluate()
-          .isNotEmpty,
+      () => find.textContaining('已取消同步（已下载图片已保留，下次只补剩余）').evaluate().isNotEmpty,
     );
     expect(api.cancelCalls, 1);
     expect(find.widgetWithText(OutlinedButton, '暂停'), findsNothing);
@@ -733,5 +730,38 @@ void main() {
     expect(find.widgetWithText(FilledButton, '立即同步'), findsOneWidget);
     expect(controller.canceled, isTrue);
     expect(controller.localError, isNull);
+  });
+  testWidgets('播放中点击立即同步：提示并阻止同步，不弹确认框', (tester) async {
+    PlaybackActivity.activePlayers.value = 1;
+    addTearDown(() => PlaybackActivity.activePlayers.value = 0);
+    final api = _FakeSyncApi();
+    final controller = SyncController();
+    addTearDown(() {
+      controller.dispose();
+      api.close();
+    });
+    controller.attach(api, restartLocalServer: () async {});
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildVelaTheme(),
+        home: Scaffold(
+          body: AdminPage(
+            api: api,
+            syncController: controller,
+            onRestartLocalServer: () async {},
+            initialTab: 'settings',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.widgetWithText(FilledButton, '立即同步'));
+    await tester.pump();
+
+    expect(find.text('同步失败：正在播放视频，请先退出播放后再同步'), findsOneWidget);
+    expect(find.text('与主后端同步'), findsNothing);
+    expect(api.runCalls, 0);
   });
 }

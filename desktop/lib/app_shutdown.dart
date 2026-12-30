@@ -70,15 +70,26 @@ class AppShutdown {
           _runStopperSafely(stopper),
       ];
       await Future.wait(stops);
-      try {
-        await JsonFileStore.flushAll();
-      } catch (e) {
-        debugPrint('AppShutdown flushAll failed: $e');
-      }
-      await StandaloneServer.stop();
+      await _flushJsonAndStopServer();
     } finally {
       _inFlight = null;
     }
+  }
+
+  /// In-app manual-sync apply: flush playback/JSON and stop the bundled
+  /// server without detaching background controllers or closing the window.
+  static Future<void> stopLocalServerForRestart() async {
+    await flushPlayback();
+    await _flushJsonAndStopServer();
+  }
+
+  static Future<void> _flushJsonAndStopServer() async {
+    try {
+      await JsonFileStore.flushAll();
+    } catch (e) {
+      debugPrint('AppShutdown flushAll failed: $e');
+    }
+    await StandaloneServer.stop();
   }
 
   static Future<void> _runSafely(Future<void> Function() fn) async {

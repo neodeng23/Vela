@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 import '../api.dart';
 import '../app_shutdown.dart';
 import '../models.dart';
+import '../playback_activity.dart';
 import '../player_prefs.dart';
 import '../resume.dart';
 import '../route_observer.dart';
@@ -112,6 +113,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   @override
   void initState() {
     super.initState();
+    PlaybackActivity.register();
     AppShutdown.registerProgressFlusher(_progressFlusher);
     _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _pollSpeed();
@@ -321,6 +323,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
 
   @override
   void dispose() {
+    PlaybackActivity.unregister();
     AppShutdown.unregisterProgressFlusher(_progressFlusher);
     _disposed = true;
     widget.trackSelection.removeListener(_onTrackSelectionChanged);

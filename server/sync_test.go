@@ -578,3 +578,77 @@ func TestSyncRunRefusesOldPrimaryManifest(t *testing.T) {
 		t.Fatalf("status after refused pull: %s", rec.Body.String())
 	}
 }
+
+// A sync whose pulled snapshot is semantically identical to the local DB must
+// not request a local-server restart (or leave an incoming archive behind).
+func TestSyncRunUnchangedSkipsRestart(t *testing.T) {
+	setup := func(s *server, db *sql.DB, title string, extraLocal bool) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO library (id, name, kind, source, root_cid, created_at) VALUES (1, 'J', 'jav', '115', 'cid-root', '2026-01-01T00:00:00Z')`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO work (id, kind, jav_number, title, year, created_at, updated_at) VALUES (10, 'jav', 'ABC-777', ?, 2020, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, title); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO media_file (library_id, work_id, size_bytes, relative_path, file_name, valid, created_at) VALUES (1, 10, 100, 'a/x.mp4', 'x.mp4', 1, '2026-01-01T00:00:00Z')`); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(s.dataDir, "images", "work_10"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.dataDir, "images", "work_10", "poster.jpg"), []byte("poster-v1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO image (id, kind, work_id, path, thumb_path, created_at) VALUES (1, 'poster', 10, 'images/work_10/poster.jpg', 'images/thumbs/1.jpg', '2026-01-01T00:00:00Z')`); err != nil {
+			t.Fatal(err)
+		}
+		if extraLocal {
+			if _, err := db.Exec(`INSERT INTO setting (key, value, updated_at) VALUES ('115.cookie', 'UID=local', '2026-01-01T00:00:00Z')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO job (type, status, created_at) VALUES ('scan', 'done', '2026-01-01T00:00:00Z')`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	src, srcDB := newTestServer(t)
+	src.dataDir = t.TempDir()
+	setup(src, srcDB, "w", false)
+	srcHTTP := httptest.NewServer(src.routes())
+	defer srcHTTP.Close()
+
+	dst, dstDB := newTestServer(t)
+	dst.dataDir = t.TempDir()
+	setup(dst, dstDB, "w", true)
+	rec := doRequest(dst.routes(), http.MethodPut, "/api/sync/config", `{"base_url":"`+srcHTTP.URL+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(dst.routes(), http.MethodPost, "/api/sync/run", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("run = %d %s", rec.Code, rec.Body.String())
+	}
+	out := decodeMap(t, rec)
+	if out["restart_required"] != false || out["unchanged"] != true {
+		t.Fatalf("unchanged sync response = %s", rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dst.dataDir, "tmp", syncIncomingName)); !os.IsNotExist(err) {
+		t.Fatalf("unchanged sync must not leave incoming archive: %v", err)
+	}
+
+	// A real change on the primary must still request apply/restart.
+	if _, err := srcDB.Exec(`UPDATE work SET title = 'w2' WHERE id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	rec = doRequest(dst.routes(), http.MethodPost, "/api/sync/run", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second run = %d %s", rec.Code, rec.Body.String())
+	}
+	out = decodeMap(t, rec)
+	if out["restart_required"] != true || out["unchanged"] != false {
+		t.Fatalf("changed sync response = %s", rec.Body.String())
+	}
+	if st, err := os.Stat(filepath.Join(dst.dataDir, "tmp", syncIncomingName)); err != nil || st.Size() == 0 {
+		t.Fatalf("changed sync must leave incoming archive: %v %v", st, err)
+	}
+}

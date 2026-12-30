@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
+import 'app_paths.dart';
 import 'app_shutdown.dart';
 import 'config.dart';
 import 'desktop_state.dart';
 import 'library_scope.dart';
-import 'models.dart';
+import 'playback_activity.dart';
 import 'pages/admin_nav.dart';
 import 'pages/admin_page.dart';
 import 'pages/folders_page.dart';
@@ -102,8 +104,6 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   late final AdminNavController _adminNav = AdminNavController();
   Future<void>? _closePrepareFuture;
   Timer? _boundsSaveTimer;
-  Timer? _autoSyncTimer;
-  bool _autoSyncSuspended = false;
   late final SyncController _syncController;
   bool _updateStartupHandled = false;
 
@@ -154,7 +154,6 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   void dispose() {
     AppShutdown.unregisterBackgroundStopper(_stopBackgroundForShutdown);
     _boundsSaveTimer?.cancel();
-    _autoSyncTimer?.cancel();
     _syncController.dispose();
     _shellNav.removeListener(_onShellNavChanged);
     _shellNav.dispose();
@@ -273,7 +272,6 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       scope.addListener(_onScopeChangedForStacks);
       if (widget.config.isStandalone) {
         _syncController.attach(api, restartLocalServer: _restartLocalServer);
-        _scheduleAutoSync();
       }
       unawaited(_processUpdateStartup());
     } catch (e) {
@@ -289,11 +287,26 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     }
   }
 
-  /// Standalone only: stop the bundled server, wait for the port to close,
-  /// respawn it (which applies a freshly pulled snapshot) and reload the app.
+  /// Standalone only: apply a manually pulled snapshot by restarting the
+  /// bundled server in place. Navigation stacks, the current tab and the
+  /// existing ApiClient/LibraryScope stay alive; only a mounted PlayerPanel
+  /// blocks the restart (a server stop would kill mpv's stream).
   Future<void> _restartLocalServer() async {
-    await AppShutdown.stopLocalServer();
-    _autoSyncSuspended = false;
+    if (PlaybackActivity.isActive) {
+      // Playback started while the manual sync was running. Keep the server
+      // and playback alive, and drop the staged snapshot so it isn't applied
+      // behind the user's back on the next launch. They can sync again after
+      // their video ends.
+      try {
+        final sep = Platform.pathSeparator;
+        final pending = File(
+          '${toolDataDir()}${sep}tmp${sep}sync-incoming.tar',
+        );
+        if (await pending.exists()) await pending.delete();
+      } catch (_) {}
+      throw ApiException(409, '正在播放视频，本次同步数据未应用；请退出播放后重新同步');
+    }
+    await AppShutdown.stopLocalServerForRestart();
     final probe = ApiClient(AppConfig.standaloneBase);
     try {
       for (var i = 0; i < 80; i++) {
@@ -303,69 +316,13 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     } finally {
       probe.close();
     }
+    await StandaloneServer.ensureStarted();
     if (!mounted) return;
-    _scope?.dispose();
-    _api?.close();
-    _api = null;
-    _scope = null;
-    _shellNav.resetStacks();
-    _adminNav.reset();
-    await _start();
-  }
-
-  void _scheduleAutoSync() {
-    if (_autoSyncSuspended) return;
-    _autoSyncTimer?.cancel();
-    _autoSyncTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => unawaited(_tryAutoSync()),
-    );
-    unawaited(_tryAutoSync());
-  }
-
-  bool _syncedRecently(String lastSyncAt) {
-    final t = DateTime.tryParse(lastSyncAt);
-    if (t == null) return false;
-    return DateTime.now().toUtc().difference(t.toUtc()).inMinutes.abs() < 10;
-  }
-
-  /// Standalone 启动后：已配置主后端地址、能 ping 通且短时间内没同步过
-  /// 就自动双向同步一次（完成后重启本地服务应用新数据）；不通则每分钟重试。
-  Future<void> _tryAutoSync() async {
     final api = _api;
-    if (api == null ||
-        _autoSyncSuspended ||
-        !mounted ||
-        _syncController.busy ||
-        _syncController.suppressAutoSync) {
-      return;
+    if (api != null && !await api.ping()) {
+      throw StateError('本地服务重启后无响应');
     }
-    ApiClient? probe;
-    try {
-      final st = await api.syncStatus();
-      if (_autoSyncSuspended ||
-          !mounted ||
-          _syncController.busy ||
-          _syncController.suppressAutoSync) {
-        return;
-      }
-      final base = asStr(st['base_url']);
-      if (base.isEmpty || st['running'] == true) return;
-      if (_syncedRecently(asStr(st['last_sync_at']))) return;
-      probe = ApiClient(base);
-      if (!await probe.ping()) return;
-      if (_autoSyncSuspended ||
-          !mounted ||
-          _syncController.busy ||
-          _syncController.suppressAutoSync) {
-        return;
-      }
-      await _syncController.runSync(manual: false);
-    } catch (_) {
-      // 连不上/同步失败：保持静默，下一分钟再试；设置页可手动同步看错误。
-    } finally {
-      probe?.close();
-    }
+    await _scope?.load();
   }
 
   // ---- 在线更新：同步互斥、关窗与启动结果 ----
@@ -383,45 +340,23 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     }
   }
 
-  /// Suspends auto-sync and refuses to start while a sync is running. Never
-  /// interrupts an in-flight sync. Returns false when an auto-sync is in
-  /// flight or the server reports a running sync (and restores auto-sync);
-  /// throws when the sync state cannot be read.
+  /// Refuses to start an update while a manual sync is running. Never
+  /// interrupts an in-flight sync; throws when the sync state cannot be read.
   Future<bool> _prepareForUpdate() async {
-    _autoSyncTimer?.cancel();
-    _autoSyncTimer = null;
-    _autoSyncSuspended = true;
-    if (_syncController.busy) {
-      _restoreAutoSync();
-      return false;
-    }
+    if (_syncController.busy) return false;
     final api = _api;
-    if (api == null) {
-      _restoreAutoSync();
-      return false;
-    }
+    if (api == null) return false;
     try {
       final st = await api.syncStatus();
-      if (st['running'] == true || _syncController.busy) {
-        _restoreAutoSync();
-        return false;
-      }
-      return true;
+      return st['running'] != true && !_syncController.busy;
     } catch (e) {
-      _restoreAutoSync();
       throw UpdateException('无法确认同步状态：${friendlyError(e)}');
     }
-  }
-
-  void _restoreAutoSync() {
-    _autoSyncSuspended = false;
-    if (mounted && widget.config.isStandalone) _scheduleAutoSync();
   }
 
   void _onCloseError(Object error) {
     if (!mounted) return;
     _updateController.notifyCloseFailed(error);
-    _restoreAutoSync();
     showSnack(context, '关闭窗口失败：${friendlyError(error)}');
   }
 
@@ -460,11 +395,8 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
   }
 
   Future<void> _stopBackgroundForShutdown() async {
-    _autoSyncTimer?.cancel();
-    _autoSyncTimer = null;
     _boundsSaveTimer?.cancel();
     _boundsSaveTimer = null;
-    _autoSyncSuspended = true;
     _syncController.detach();
     try {
       await _saveWindowBounds();
@@ -588,7 +520,6 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
     final updateHost = UpdateInstallHost(
       mode: widget.config.isStandalone ? 'standalone' : 'connect',
       prepareForUpdate: _prepareForUpdate,
-      restoreAutoSync: () async => _restoreAutoSync(),
       closeWindow: () => _closeWindowNow(),
       isSyncRunning: _isSyncRunning,
     );

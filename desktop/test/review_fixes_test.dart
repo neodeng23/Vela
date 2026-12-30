@@ -297,7 +297,7 @@ void main() {
     expect(saved['defaultSubtitleLanguage'], 'ja');
   });
 
-  test('SyncController 手动取消抑制自动重跑，手动 runSync 恢复', () async {
+  test('SyncController 取消后保持 canceled 状态，下一次手动 runSync 正常开始', () async {
     // 假同步后端：run 挂起直到 cancel 或手动 finish
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -353,26 +353,22 @@ void main() {
     addTearDown(c.dispose);
     c.attach(api, restartLocalServer: () async {});
     await c.refresh();
-    expect(c.suppressAutoSync, isFalse);
+    expect(c.canceled, isFalse);
 
-    final run1 = c.runSync(manual: false);
+    final run1 = c.runSync();
     while (!c.canCancel) {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
     await c.cancel();
     await run1;
     expect(c.canceled, isTrue);
-    expect(c.suppressAutoSync, isTrue);
     expect(runCalls, 1);
 
-    // 模拟 Shell 定时器语义：suppressAutoSync 为 true 时不应再触发（这里验证标志在 refresh 后保持）。
     await c.refresh();
-    expect(c.suppressAutoSync, isTrue);
+    expect(c.canceled, isTrue);
 
-    // 手动点「立即同步」（默认 manual: true）解除抑制并成功完成。
     autoFinish = true;
     await c.runSync();
-    expect(c.suppressAutoSync, isFalse);
     expect(c.canceled, isFalse);
     expect(runCalls, 2);
   });

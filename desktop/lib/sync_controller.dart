@@ -22,7 +22,6 @@ class SyncController extends ChangeNotifier {
   bool _active = false;
   bool _paused = false;
   bool _canceled = false;
-  bool _suppressAutoSync = false;
   bool _controlBusy = false;
   bool _cancelRequested = false;
 
@@ -53,9 +52,6 @@ class SyncController extends ChangeNotifier {
 
   /// 上一次同步已被取消，直到下一次运行开始前保持为 true。
   bool get canceled => _canceled;
-
-  /// 手动取消后本次会话内抑制自动同步；手动点「立即同步」或重启应用后恢复。
-  bool get suppressAutoSync => _suppressAutoSync;
 
   /// 暂停/继续/取消请求是否正在进行（或取消已受理、正在等 syncRun 收尾）。
   bool get controlBusy => _controlBusy || _cancelRequested;
@@ -176,12 +172,11 @@ class SyncController extends ChangeNotifier {
 
   /// Starts a sync, or joins the one already running. A 409 from the server
   /// means another caller (e.g. an older in-flight request) owns it: wait for
-  /// it to finish instead of surfacing "同步失败". [manual] is false for the
-  /// Shell timer auto-sync and does not lift a manual cancel suppression.
-  Future<void> runSync({bool manual = true}) {
+  /// it to finish instead of surfacing "同步失败". Only called from the
+  /// settings page's manual 「立即同步」 action.
+  Future<void> runSync() {
     final current = _activeRun;
     if (current != null) return current;
-    if (manual) _suppressAutoSync = false;
     late Future<void> future;
     future = _run().whenComplete(() {
       if (identical(_activeRun, future)) _activeRun = null;
@@ -255,10 +250,6 @@ class SyncController extends ChangeNotifier {
     try {
       final canceled = await api.syncCancel();
       if (_disposed) return;
-      if (canceled) {
-        // 用户手动取消被服务端受理：本次会话不再被定时自动同步立刻重拉。
-        _suppressAutoSync = true;
-      }
       if (canceled && run != null && identical(_activeRun, run)) {
         // 已受理：等 _run 收到取消响应并收尾，期间不再提供暂停/继续/取消。
         _cancelRequested = true;

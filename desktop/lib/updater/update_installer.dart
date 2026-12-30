@@ -21,7 +21,6 @@ class UpdateInstallHost {
   const UpdateInstallHost({
     required this.mode,
     required this.prepareForUpdate,
-    required this.restoreAutoSync,
     required this.closeWindow,
     required this.isSyncRunning,
   });
@@ -29,12 +28,8 @@ class UpdateInstallHost {
   /// `standalone` or `connect`.
   final String mode;
 
-  /// Suspends auto-sync and checks `syncStatus().running`; returns false when
-  /// a sync is in progress (and restores auto-sync in that case).
+  /// Checks `syncStatus().running`; returns false when a sync is in progress.
   final Future<bool> Function() prepareForUpdate;
-
-  /// Resumes auto-sync after a failed installation attempt.
-  final Future<void> Function() restoreAutoSync;
 
   /// Requests the normal window close (which stops the bundled server).
   final Future<void> Function() closeWindow;
@@ -122,11 +117,7 @@ class UpdateInstaller {
         await deleteIfExists(pendingPath);
       }
       // If the helper was started but the window could not be closed, the
-      // helper will time out (60s) and clean pending itself; resume auto-sync
-      // so the still-running client keeps working normally.
-      try {
-        await host.restoreAutoSync();
-      } catch (_) {}
+      // helper will time out (60s) and clean pending itself.
       if (e is UpdateException) rethrow;
       throw UpdateException('启动更新失败：$e');
     }

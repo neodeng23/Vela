@@ -1104,6 +1104,131 @@ func (s *server) downloadSyncArchive(ctx context.Context, base, dst string, ctl 
 	return n, nil
 }
 
+// quoteSQLiteIdent quotes a table/column identifier for the comparison SQL.
+func quoteSQLiteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// syncDBsEquivalent compares two SQLite files by table/column sets and row
+// contents (both directions of EXCEPT). Both inputs are expected to be cleaned
+// snapshots from the same schema; any structural difference reports "changed".
+func syncDBsEquivalent(localPath, snapPath string) (bool, error) {
+	db, err := sql.Open("sqlite", "file:"+localPath+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	escapedSnap := strings.ReplaceAll(snapPath, "'", "''")
+	if _, err := db.Exec("ATTACH DATABASE '" + escapedSnap + "' AS snap"); err != nil {
+		return false, err
+	}
+	listTables := func(schema string) ([]string, error) {
+		rows, err := db.Query("SELECT name FROM " + schema + ".sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+		}
+		return out, rows.Err()
+	}
+	listCols := func(schema, table string) ([]string, error) {
+		rows, err := db.Query("PRAGMA " + schema + ".table_info(" + quoteSQLiteIdent(table) + ")")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var cid int
+			var name, typ string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+		}
+		return out, rows.Err()
+	}
+	mainTables, err := listTables("main")
+	if err != nil {
+		return false, err
+	}
+	snapTables, err := listTables("snap")
+	if err != nil {
+		return false, err
+	}
+	if len(mainTables) != len(snapTables) {
+		return false, nil
+	}
+	for i := range mainTables {
+		if mainTables[i] != snapTables[i] {
+			return false, nil
+		}
+	}
+	for _, table := range mainTables {
+		mainCols, err := listCols("main", table)
+		if err != nil {
+			return false, err
+		}
+		snapCols, err := listCols("snap", table)
+		if err != nil {
+			return false, err
+		}
+		if len(mainCols) != len(snapCols) {
+			return false, nil
+		}
+		for i := range mainCols {
+			if mainCols[i] != snapCols[i] {
+				return false, nil
+			}
+		}
+		qt := quoteSQLiteIdent(table)
+		var diff int
+		q := "SELECT EXISTS(SELECT * FROM main." + qt + " EXCEPT SELECT * FROM snap." + qt + ")"
+		if err := db.QueryRow(q).Scan(&diff); err != nil {
+			return false, err
+		}
+		if diff != 0 {
+			return false, nil
+		}
+		q = "SELECT EXISTS(SELECT * FROM snap." + qt + " EXCEPT SELECT * FROM main." + qt + ")"
+		if err := db.QueryRow(q).Scan(&diff); err != nil {
+			return false, err
+		}
+		if diff != 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// syncSnapshotMatchesLocal checks whether applying [rebuiltPath] would change
+// the local database at all. It cleans a snapshot of the current local DB the
+// same way the primary cleans its export (dropping machine-local rows/derived
+// image paths), then compares table contents in both directions.
+func (s *server) syncSnapshotMatchesLocal(ctx context.Context, dataDir, rebuiltPath string) (bool, error) {
+	tmp := filepath.Join(dataDir, "tmp", "sync-local-check.db")
+	_ = os.Remove(tmp)
+	defer os.Remove(tmp)
+	escaped := strings.ReplaceAll(tmp, "'", "''")
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO '"+escaped+"'"); err != nil {
+		return false, err
+	}
+	if _, err := cleanSyncSnapshot(tmp); err != nil {
+		return false, err
+	}
+	return syncDBsEquivalent(tmp, rebuiltPath)
+}
+
 // runSync pushes local user-state to the primary backend, merges it there,
 // then downloads the merged snapshot for the next local server start. The
 // archive and the images are staged first: tmp/sync-incoming.tar only appears
@@ -1231,6 +1356,68 @@ func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) 
 		cleanup()
 		return nil, err
 	}
+	// Skip the restart when the pulled snapshot is semantically identical to
+	// this machine's current data (e.g. a sync that only pushed local progress
+	// or found no remote changes). Compare before entering the commit lock; a
+	// comparison failure falls through to the normal apply/restart path.
+	unchanged := false
+	if match, merr := s.syncSnapshotMatchesLocal(ctx, s.dataDir, rebuilt); merr != nil {
+		slog.Warn("sync snapshot compare failed; applying snapshot", "err", merr)
+	} else {
+		unchanged = match
+	}
+	if unchanged {
+		ctl.mu.Lock()
+		wasCanceled, ctxErr := ctl.canceled, ctx.Err()
+		if wasCanceled || ctxErr != nil {
+			ctl.mu.Unlock()
+			cleanup()
+			if wasCanceled {
+				return nil, errSyncCanceled
+			}
+			return nil, ctxErr
+		}
+		ctl.committing = true
+		ctl.paused = false
+		ctl.mu.Unlock()
+		ctl.signal()
+		s.setSyncProgress(syncProgressState{Phase: "saving"})
+		// Keep the manifest/baseline bookkeeping in step with the primary even
+		// though the local DB is already equivalent and needs no apply.
+		if err := s.writePrevSyncManifest(manifest); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("保存同步清单失败：%w", err)
+		}
+		basePath := filepath.Join(s.dataDir, syncBaselineName)
+		if err := copyFile(rebuilt, basePath+".tmp"); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("保存同步基线失败：%w", err)
+		}
+		if err := os.Rename(basePath+".tmp", basePath); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("保存同步基线失败：%w", err)
+		}
+		cleanup()
+		state.BaseURL = base
+		state.LastSyncAt = startBookmark
+		state.LastResult = "ok"
+		state.LastError = ""
+		state.LastBytes = n + imgBytes
+		state.LastImages = imgCount
+		if err := s.writeSyncState(state); err != nil {
+			return nil, fmt.Errorf("保存同步状态失败：%w", err)
+		}
+		slog.Info("sync snapshot unchanged; skipping local restart", "bytes", n,
+			"db_chunks_total", dbStats.TotalChunks, "db_chunks_fetched", dbStats.DownloadedChunks,
+			"images", imgCount)
+		return map[string]any{
+			"ok": true, "bytes": n + imgBytes, "restart_required": false, "unchanged": true,
+			"pushed_progress": len(req.Progress), "pushed_work_state": len(req.WorkState),
+			"images_fetched":  imgCount,
+			"db_chunks_total": dbStats.TotalChunks, "db_chunks_fetched": dbStats.DownloadedChunks,
+			"db_chunks_reused": dbStats.ReusedChunks, "db_chunks_bytes": dbStats.DownloadedBytes,
+		}, nil
+	}
 	// Commit section: enter under ctl.mu and set committing=true so cancelRun
 	// cannot succeed from here on. Only after this point do prev manifest,
 	// final tar and sync.json advance together (cancelRun refuses afterwards
@@ -1281,7 +1468,7 @@ func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) 
 		"db_chunks_reused", dbStats.ReusedChunks, "db_chunk_bytes", dbStats.DownloadedBytes,
 		"images", imgCount, "image_bytes", imgBytes)
 	return map[string]any{
-		"ok": true, "bytes": n + imgBytes, "restart_required": true,
+		"ok": true, "bytes": n + imgBytes, "restart_required": true, "unchanged": false,
 		"pushed_progress": len(req.Progress), "pushed_work_state": len(req.WorkState),
 		"images_fetched":  imgCount,
 		"db_chunks_total": dbStats.TotalChunks, "db_chunks_fetched": dbStats.DownloadedChunks,

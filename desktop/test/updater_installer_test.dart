@@ -50,7 +50,6 @@ class FakeHost {
   Object? closeError;
 
   int prepareCalls = 0;
-  int restoreCalls = 0;
   int closeCalls = 0;
   int isSyncCalls = 0;
 
@@ -60,9 +59,6 @@ class FakeHost {
       prepareCalls++;
       if (prepareError != null) throw prepareError!;
       return prepareResult;
-    },
-    restoreAutoSync: () async {
-      restoreCalls++;
     },
     closeWindow: () async {
       closeCalls++;
@@ -394,7 +390,6 @@ void main() {
       );
       expect(host.prepareCalls, 0);
       expect(host.closeCalls, 0);
-      expect(host.restoreCalls, 0);
       expect(await File(fx.pendingPath).exists(), isFalse);
       expect(await Directory(fx.runDir).exists(), isFalse);
     });
@@ -449,7 +444,6 @@ void main() {
         ),
       );
       expect(host.prepareCalls, 0);
-      expect(host.restoreCalls, 0);
       expect(await File(fx.pendingPath).exists(), isFalse);
       expect(await Directory(fx.runDir).exists(), isFalse);
     });
@@ -500,7 +494,7 @@ void main() {
       expect(await Directory(fx.runDir).exists(), isFalse);
     });
 
-    test('prepareForUpdate 返回 false：拒绝，不写 pending、不复制更新器，并恢复自动同步', () async {
+    test('prepareForUpdate 返回 false：拒绝，不写 pending、不复制更新器', () async {
       final fx = await _createFixture();
       final host = FakeHost()..prepareResult = false;
 
@@ -519,13 +513,12 @@ void main() {
         ),
       );
       expect(host.prepareCalls, 1);
-      expect(host.restoreCalls, 1);
       expect(host.closeCalls, 0);
       expect(await File(fx.pendingPath).exists(), isFalse);
       expect(await Directory(fx.runDir).exists(), isFalse);
     });
 
-    test('prepareForUpdate 抛异常：包装为启动更新失败，恢复自动同步，不写 pending', () async {
+    test('prepareForUpdate 抛异常：包装为启动更新失败，不写 pending', () async {
       final fx = await _createFixture();
       final host = FakeHost()..prepareError = StateError('boom');
 
@@ -544,7 +537,6 @@ void main() {
         ),
       );
       expect(host.prepareCalls, 1);
-      expect(host.restoreCalls, 1);
       expect(host.closeCalls, 0);
       expect(await File(fx.pendingPath).exists(), isFalse);
       expect(await Directory(fx.runDir).exists(), isFalse);
@@ -552,7 +544,7 @@ void main() {
   });
 
   group('UpdateInstaller.install 启动更新器', () {
-    test('更新器不是可执行文件：Process.start 失败后删除 pending、恢复自动同步、保留已复制的更新器', () async {
+    test('更新器不是可执行文件：Process.start 失败后删除 pending、保留已复制的更新器', () async {
       // 普通文本文件在 Windows 上不是有效 PE，Process.start 会抛 ProcessException。
       // 这是测试里不依赖真实 helper 就能覆盖到的“helper 启动失败”路径。
       final fx = await _createFixture(
@@ -577,7 +569,6 @@ void main() {
       );
 
       expect(host.prepareCalls, 1);
-      expect(host.restoreCalls, 1);
       expect(host.closeCalls, 0);
       // 更新器启动失败：pending 被清理，不会把上次更新卡死。
       expect(await File(fx.pendingPath).exists(), isFalse);
@@ -605,7 +596,7 @@ void main() {
       await target.writeAsString('old helper');
       // 在 Windows 上持有目标文件句柄，尝试模拟“更新器被占用”；
       // 若文件系统仍允许替换，则走 Process.start 失败分支。两条路径都必须
-      // 恢复自动同步、清理 pending 且不调用 closeWindow。
+      // 清理 pending 且不调用 closeWindow。
       RandomAccessFile? lock;
       if (Platform.isWindows) {
         lock = await target.open(mode: FileMode.append);
@@ -632,12 +623,11 @@ void main() {
         ),
       );
       expect(host.prepareCalls, 1);
-      expect(host.restoreCalls, 1);
       expect(host.closeCalls, 0);
       expect(await File(fx.pendingPath).exists(), isFalse);
     });
 
-    test('Process.start 成功后：写 pending、调用 closeWindow、不恢复自动同步', () async {
+    test('Process.start 成功后：写 pending、调用 closeWindow', () async {
       // 仅在 Windows 上可用系统自带的 where.exe 充当“可启动的更新器”替身：
       // 它只接收 `--plan <临时 pending 路径>` 并立即退出，不触碰任何真实安装。
       if (!Platform.isWindows) return;
@@ -659,7 +649,6 @@ void main() {
 
       expect(host.prepareCalls, 1);
       expect(host.closeCalls, 1);
-      expect(host.restoreCalls, 0);
       // 启动成功后 pending 保留给 helper 处理。
       final pending = await readJsonMap(fx.pendingPath);
       expect(pending, isNotNull);

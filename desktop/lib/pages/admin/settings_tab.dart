@@ -99,10 +99,11 @@ class _SettingsTabState extends State<_SettingsTab> {
   }
 }
 
-/// Standalone mode only: two-way sync with the primary Vela backend.
+/// Standalone mode only: manual two-way sync with the primary Vela backend.
 /// Push this machine's user state (progress / favorite / watched / rating /
 /// climax) back to the primary, then pull its merged snapshot (115 libraries,
-/// works, persons, tags, images) and restart the local server to apply it.
+/// works, persons, tags, images). If the snapshot actually changed, restart
+/// the local server in place to apply it (never automatically in background).
 class _SyncPullCard extends StatefulWidget {
   const _SyncPullCard({required this.api, required this.controller});
   final ApiClient api;
@@ -178,7 +179,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
       }
     }
     if (c.canceled) {
-      return '已取消同步（已下载图片已保留，下次只补剩余；本次运行不再自动重跑）· $lastText';
+      return '已取消同步（已下载图片已保留，下次只补剩余）· $lastText';
     }
     return lastText;
   }
@@ -224,6 +225,10 @@ class _SyncPullCardState extends State<_SyncPullCard> {
 
   Future<void> _sync() async {
     if (widget.controller.busy) return;
+    if (PlaybackActivity.isActive) {
+      setState(() => _error = '正在播放视频，请先退出播放后再同步');
+      return;
+    }
     final base = _ctrl.text.trim();
     if (base.isEmpty) {
       setState(() => _error = '请填写后端地址，例如 http://192.168.1.100:7788');
@@ -232,7 +237,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     final ok = await confirmAction(
       context,
       title: '与主后端同步',
-      message: '推送本机观看进度/收藏等，再拉取主端最新数据；完成后自动重启本地服务。继续？',
+      message: '推送本机观看进度/收藏等，再拉取主端最新数据；有新数据时重启本地服务应用（保持当前页面，不退回首页）。继续？',
       confirmLabel: '开始同步',
       destructive: false,
     );
@@ -267,7 +272,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
     final ok = await confirmAction(
       context,
       title: '取消同步',
-      message: '已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库，本次运行内也不会自动重新同步。确定取消？',
+      message: '已下载并校验的图片会保留且下次不会重下，不会应用半成品数据库。确定取消？',
       confirmLabel: '取消同步',
       destructive: true,
     );
@@ -303,7 +308,7 @@ class _SyncPullCardState extends State<_SyncPullCard> {
           ),
           const SizedBox(height: 4),
           const Text(
-            '推送本机观看进度/收藏等，再拉取主端最新数据；完成后自动重启本地服务。',
+            '仅在点击「立即同步」时执行，不会后台自动同步或探测主后端。推送本机观看进度/收藏等，再拉取主端最新数据；无数据变化时不重启本地服务。',
             style: TextStyle(fontSize: 12, color: VelaColors.muted),
           ),
           const SizedBox(height: 6),

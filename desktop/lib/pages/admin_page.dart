@@ -12,6 +12,7 @@ import '../models.dart';
 import '../shell_navigation.dart';
 import '../sync_controller.dart';
 import '../theme.dart';
+import '../playback_activity.dart';
 import '../widgets.dart';
 import 'admin_nav.dart';
 import 'entity_page.dart';

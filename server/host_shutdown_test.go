@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/neodeng23/Vela/core/model"
 )
 
 func TestListenAddr(t *testing.T) {
@@ -405,5 +407,133 @@ func TestRunServeShutdownCancelsPausedSync(t *testing.T) {
 	case <-runDone:
 	case <-time.After(3 * time.Second):
 		t.Fatal("syncRun client request did not return after shutdown")
+	}
+}
+
+// A playing client keeps a Range stream open; /api/shutdown must cancel the
+// stream immediately instead of waiting out the 5s HTTP drain timeout.
+func TestRunServeShutdownWhileStreamingIsFast(t *testing.T) {
+	port := 0
+	for attempt := 0; attempt < 20; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		l2, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p+1)))
+		if err != nil {
+			continue
+		}
+		_ = l2.Close()
+		port = p
+		break
+	}
+	if port == 0 {
+		t.Fatal("could not find a free port pair for HTTP and HTTPS")
+	}
+	t.Setenv("VELA_SHUTDOWN_TOKEN", "stream-shutdown-token")
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, os.Getenv(key))
+	}
+	dataDir := t.TempDir()
+	mediaDir := filepath.Join(dataDir, "media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bigPath := filepath.Join(mediaDir, "stream.mp4")
+	f, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(256 << 20); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	now := "2026-12-30T00:00:00Z"
+	db, _, err := model.Open(dbPath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','jav','local',?,?)`, mediaDir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := res.LastInsertId()
+	res, err = db.Exec(`INSERT INTO media_file (library_id, file_kind, size_bytes, mtime_ns, relative_path, file_name, match_status, valid, created_at)
+		VALUES (?, 'video', ?, ?, 'stream.mp4', 'stream.mp4', 'unmatched', 1, ?)`, libID, int64(256<<20), time.Now().UnixNano(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID, _ := res.LastInsertId()
+	_ = db.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- runServe(ctx, port, dataDir, "", "127.0.0.1") }()
+	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
+	probe := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	deadline := time.Now().Add(20 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		resp, err := probe.Get(baseURL + "/api/healthz")
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("server did not become ready")
+	}
+
+	// Open a local Range stream and read only one byte: the server fills the
+	// loopback buffer and blocks in ServeContent's Write.
+	streamClient := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	streamReq, err := http.NewRequest(http.MethodGet, baseURL+"/api/files/"+strconv.FormatInt(fileID, 10)+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamReq.Header.Set("Range", "bytes=0-")
+	streamResp, err := streamClient.Do(streamReq)
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	defer streamResp.Body.Close()
+	one := make([]byte, 1)
+	if _, err := io.ReadFull(streamResp.Body, one); err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	shutdownClient := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", nil)
+	shutReq.Header.Set("X-Vela-Shutdown-Token", "stream-shutdown-token")
+	start := time.Now()
+	shutResp, err := shutdownClient.Do(shutReq)
+	if err != nil {
+		t.Fatalf("shutdown request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	_ = shutResp.Body.Close()
+	if shutResp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown status = %d", shutResp.StatusCode)
+	}
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("runServe did not return within 2s while streaming")
+	}
+	if elapsed := time.Since(start); elapsed > 1*time.Second {
+		t.Fatalf("shutdown with active stream took %v, want <1s", elapsed)
 	}
 }

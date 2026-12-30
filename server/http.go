@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -44,6 +45,10 @@ type statusRecorder struct {
 	status int
 	bytes  int64
 }
+
+// Unwrap lets http.NewResponseController reach the underlying response writer
+// (e.g. SetWriteDeadline on server shutdown) through the logging wrapper.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
@@ -121,4 +126,44 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"version":      version,
 		"time":         time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// contextResponseWriter aborts writes once the request context is canceled.
+// http.ServeContent does not watch the request context itself, so wrapping its
+// writer is what makes local-file streaming stop promptly on server shutdown.
+type contextResponseWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+func (w *contextResponseWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *contextResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// cancelWritesOnDone interrupts a write currently blocked on a slow client
+// when the request context is canceled (server shutdown / client gone).
+func cancelWritesOnDone(w http.ResponseWriter, ctx context.Context) func() {
+	rc := http.NewResponseController(w)
+	stop := context.AfterFunc(ctx, func() {
+		_ = rc.SetWriteDeadline(time.Now())
+	})
+	return func() { stop() }
+}
+
+// serveContentContext is http.ServeContent with request-context cancellation.
+// It relies on a write deadline instead of wrapping the writer so the
+// net/http sendfile/ReadFrom fast path stays available for local files.
+func serveContentContext(w http.ResponseWriter, r *http.Request, name string, modtime time.Time, content io.ReadSeeker) {
+	stop := cancelWritesOnDone(w, r.Context())
+	defer stop()
+	http.ServeContent(w, r, name, modtime, content)
 }

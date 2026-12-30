@@ -270,6 +270,11 @@ func (s *server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	// Flush the 200 before canceling serveCtx: request contexts are derived
+	// from it, and we must not cancel our own response before it is sent.
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
 	if s.shutdown != nil {
 		go s.shutdown()
 	}
@@ -386,6 +391,9 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 		Addr:              listenAddr(host, port),
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return serveCtx
+		},
 	}
 	var httpsSrv *http.Server
 	if certFile, keyFile, caFile, terr := ensureTLS(dataDir); terr != nil {
@@ -395,6 +403,9 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 			Addr:              listenAddr(host, port+1),
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
+			BaseContext: func(net.Listener) context.Context {
+				return serveCtx
+			},
 		}
 		go func() {
 			if err := httpsSrv.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {

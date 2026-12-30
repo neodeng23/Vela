@@ -365,7 +365,7 @@ func (s *server) streamLocal(w http.ResponseWriter, r *http.Request, lib model.L
 	if ct := mime.TypeByExtension(filepath.Ext(f.FileName)); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	http.ServeContent(w, r, f.FileName, modTime, file)
+	serveContentContext(w, r, f.FileName, modTime, file)
 }
 
 // relaySpeedSample records bytes read from 115 for one file so the player can
@@ -455,6 +455,10 @@ func (s *server) handleStreamStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
+	ctx := r.Context()
+	stopWrites := cancelWritesOnDone(w, ctx)
+	defer stopWrites()
+	w = &contextResponseWriter{ResponseWriter: w, ctx: ctx}
 	pli := s.playback115()
 	if pli == nil {
 		writeError(w, http.StatusServiceUnavailable, "115 is not configured")
@@ -465,7 +469,6 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 		writeError(w, http.StatusBadGateway, "media file has no 115 pickcode")
 		return
 	}
-	ctx := r.Context()
 	release, err := s.relayGate.acquire(ctx, pickcode)
 	if err != nil {
 		return // client went away while queued
@@ -529,6 +532,9 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 64<<10)
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			s.noteRelayBytes(f.ID, n)
@@ -606,7 +612,7 @@ func (s *server) serveRemux(w http.ResponseWriter, r *http.Request, f model.Medi
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp4")
-	http.ServeContent(w, r, filepath.Base(target), st.ModTime(), file)
+	serveContentContext(w, r, filepath.Base(target), st.ModTime(), file)
 }
 
 // handleMediaHLS serves the VOD playlist and its on-demand 6-second segments.
@@ -833,7 +839,7 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeContent(w, r, name, st.ModTime(), file)
+	serveContentContext(w, r, name, st.ModTime(), file)
 }
 
 // cleanPlaybackCache removes remux/HLS cache entries older than maxAge at

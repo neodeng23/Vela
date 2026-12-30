@@ -85,6 +85,37 @@ type browserSession struct {
 	cmd    *exec.Cmd
 	port   int
 	client *http.Client
+	lock   *os.File
+}
+
+// lockProfile serialises browser use across goroutines and processes (the
+// profile dir cannot be opened by two Chrome instances at once).
+func (b *browserSession) lockProfile() error {
+	if b.lock != nil || b.DataDir == "" {
+		return nil
+	}
+	lockPath := filepath.Join(b.DataDir, "state", "browser.lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	if err := lockSlotFile(f); err != nil {
+		f.Close()
+		return err
+	}
+	b.lock = f
+	return nil
+}
+
+func (b *browserSession) releaseLock() {
+	if b.lock != nil {
+		_ = unlockSlotFile(b.lock)
+		_ = b.lock.Close()
+		b.lock = nil
+	}
 }
 
 // browserExe finds a Chrome/Edge binary on this machine.
@@ -185,8 +216,12 @@ func (b *browserSession) ensure(ctx context.Context) error {
 	if exe == "" {
 		return errBrowserUnavailable
 	}
+	if err := b.lockProfile(); err != nil {
+		return err
+	}
 	profile := filepath.Join(b.DataDir, "browser", "profile")
 	if err := os.MkdirAll(profile, 0o755); err != nil {
+		b.releaseLock()
 		return err
 	}
 	portFile := filepath.Join(profile, "DevToolsActivePort")
@@ -205,6 +240,7 @@ func (b *browserSession) ensure(ctx context.Context) error {
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
+		b.releaseLock()
 		return err
 	}
 	deadline := time.Now().Add(15 * time.Second)
@@ -221,6 +257,7 @@ func (b *browserSession) ensure(ctx context.Context) error {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
+			b.releaseLock()
 			return fmt.Errorf("browser: Chrome did not expose a debugging port")
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -234,6 +271,7 @@ func (b *browserSession) Close() {
 		_, _ = b.cmd.Process.Wait()
 		b.cmd = nil
 	}
+	b.releaseLock()
 }
 
 // cdpTarget is the /json/new response for a fresh tab.

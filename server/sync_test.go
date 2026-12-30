@@ -82,7 +82,7 @@ func TestSyncExportStripsLocalAndSecrets(t *testing.T) {
 	exec(`INSERT INTO image (id, kind, work_id, path, created_at) VALUES (3, 'poster', 10, 'images/work_10/poster.jpg', '2026-01-01T00:00:00Z')`)
 	exec(`INSERT INTO image (id, kind, work_id, path, created_at) VALUES (2, 'poster', 11, 'images/work_11/poster.jpg', '2026-01-01T00:00:00Z')`)
 
-	rec := doRequest(s.routes(), http.MethodGet, "/api/sync/export", "")
+	rec := doRequest(s.routes(), http.MethodPost, "/api/sync/export", `{}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export = %d %s", rec.Code, rec.Body.String())
 	}
@@ -96,13 +96,28 @@ func TestSyncExportStripsLocalAndSecrets(t *testing.T) {
 			t.Fatalf("images must not be in the export archive; found %s", name)
 		}
 	}
-	dbBytes, ok := entries["vela.db"]
-	if !ok || len(dbBytes) == 0 {
-		t.Fatalf("missing vela.db; entries: %v", keysOf(entries))
+	if _, ok := entries["vela.db"]; ok {
+		t.Fatalf("raw vela.db must not be in the chunked export archive")
 	}
 	var man syncManifest
 	if err := json.Unmarshal(entries["manifest.json"], &man); err != nil {
 		t.Fatalf("manifest: %v", err)
+	}
+	if len(man.DBChunks) == 0 || man.DBSHA256 == "" || man.DBSize <= 0 {
+		t.Fatalf("manifest missing db chunk metadata: %+v", man)
+	}
+	chunkEntries := 0
+	for name := range entries {
+		if strings.HasPrefix(name, syncDBChunkPrefix) {
+			chunkEntries++
+		}
+	}
+	if chunkEntries == 0 {
+		t.Fatalf("first export (empty known list) must include all db chunks")
+	}
+	dbBytes, _ := syncArchiveSnapshot(t, rec.Body.Bytes(), "")
+	if int64(len(dbBytes)) != man.DBSize {
+		t.Fatalf("reconstructed db size = %d, want %d", len(dbBytes), man.DBSize)
 	}
 	if man.SchemaVersion == 0 {
 		t.Fatalf("manifest schema_version missing: %+v", man)
@@ -204,6 +219,31 @@ func keysOf(m map[string][]byte) []string {
 	return out
 }
 
+// syncArchiveSnapshot parses manifest.json from an export tar archive and
+// reconstructs the full snapshot database from its chunks (reusing chunks in
+// baselinePath when provided).
+func syncArchiveSnapshot(t *testing.T, data []byte, baselinePath string) ([]byte, syncManifest) {
+	t.Helper()
+	entries := readTarEntries(t, data)
+	var man syncManifest
+	if err := json.Unmarshal(entries["manifest.json"], &man); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	tarPath := filepath.Join(t.TempDir(), "export.tar")
+	if err := os.WriteFile(tarPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "snap.db")
+	if _, err := reconstructSyncDB(tarPath, out, baselinePath, man); err != nil {
+		t.Fatalf("reconstructSyncDB: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, man
+}
+
 func TestImportSyncArchiveSwapsDataKeepsCookie(t *testing.T) {
 	// Build a snapshot db with a 115 library + work + file.
 	srcSrv, srcDB := newTestServer(t)
@@ -288,6 +328,25 @@ func TestImportSyncArchiveSwapsDataKeepsCookie(t *testing.T) {
 	var cookie string
 	if err := got.QueryRow(`SELECT value FROM setting WHERE key = '115.cookie'`).Scan(&cookie); err != nil || cookie != "UID=keep-me" {
 		t.Fatalf("cookie not preserved: %q %v", cookie, err)
+	}
+	// The clean snapshot is kept as the incremental-sync baseline; it must
+	// not include the local 115 cookie inserted into the live DB above.
+	basePath := filepath.Join(dataDir, syncBaselineName)
+	if st, err := os.Stat(basePath); err != nil || st.Size() == 0 {
+		t.Fatalf("sync baseline missing after import: %v %v", st, err)
+	}
+	baseDB, err := sql.Open("sqlite", "file:"+basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseSettings int
+	if err := baseDB.QueryRow(`SELECT count(*) FROM setting`).Scan(&baseSettings); err != nil {
+		baseDB.Close()
+		t.Fatal(err)
+	}
+	baseDB.Close()
+	if baseSettings != 0 {
+		t.Fatalf("baseline snapshot must stay clean (settings=%d)", baseSettings)
 	}
 	// images/ is merged in place by the puller, never rotated by the import.
 	if b, err := os.ReadFile(filepath.Join(dataDir, "images", "new.jpg")); err != nil || string(b) != "new.jpg" {

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -148,7 +149,7 @@ func TestSyncRunDropsStaleDerivativesAndVerifiesBytes(t *testing.T) {
 	if err := os.Chtimes(posterPath, whole, whole); err != nil {
 		t.Fatal(err)
 	}
-	rec = doRequest(src.routes(), http.MethodGet, "/api/sync/export", "")
+	rec = doRequest(src.routes(), http.MethodPost, "/api/sync/export", `{}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export = %d", rec.Code)
 	}
@@ -227,10 +228,19 @@ func sha1HexBytes(b []byte) string {
 // must fail cleanly and leave nothing for the next server start.
 func TestSyncRunRejectsCorruptSnapshotArchive(t *testing.T) {
 	badTar := filepath.Join(t.TempDir(), "bad.tar")
+	badDB := []byte("this is not sqlite")
+	sum := sha256.Sum256(badDB)
+	manJSON, _ := json.Marshal(syncManifest{
+		SchemaVersion: 6,
+		Images:        []syncImageEntry{{Path: "images/work_1/poster.jpg", Size: 9, SHA1: sha1Hex("poster-v1")}},
+		DBSize:        int64(len(badDB)),
+		DBSHA256:      hex.EncodeToString(sum[:]),
+		DBChunks:      []syncDBChunk{{Hash: syncChunkHash(badDB), Len: len(badDB)}},
+	})
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	_ = writeTarBytes(tw, "manifest.json", []byte(`{"schema_version":6,"images":[{"path":"images/work_1/poster.jpg","size":9,"sha1":"`+sha1Hex("poster-v1")+`"}]}`))
-	_ = writeTarBytes(tw, "vela.db", []byte("this is not sqlite"))
+	_ = writeTarBytes(tw, "manifest.json", manJSON)
+	_ = writeTarBytes(tw, syncDBChunkPrefix+syncChunkHash(badDB), badDB)
 	_ = tw.Close()
 	if err := os.WriteFile(badTar, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)

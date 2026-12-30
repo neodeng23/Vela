@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,11 +39,17 @@ import (
 // Local-storage libraries (source != 115) are dropped together with the works
 // that only existed there — their paths are meaningless on the other machine.
 //
-// Export streams a small tar (database + custom folder covers only):
+// Export streams a small tar (content-defined database delta + custom folder
+// covers only):
 //
-//	manifest.json   syncManifest (lists every original image with size + sha1)
-//	vela.db         cleaned VACUUM INTO snapshot
+//	manifest.json     syncManifest (images list + ordered db chunks + sha256)
+//	db-chunks/<hash> only chunks missing from the puller's baseline snapshot
 //	folder-covers/... custom folder cover files
+//
+// The cleaned VACUUM INTO snapshot is cut into content-defined chunks and the
+// puller sends the chunk hashes it already has; the archive omits those
+// chunks. The puller rebuilds the full database from its baseline file plus
+// the downloaded chunks and verifies size + sha256.
 //
 // Original images are NOT in the archive. The puller diffs the manifest
 // against the previous one it kept and fetches only new/changed originals via
@@ -77,6 +84,15 @@ type syncManifest struct {
 	CreatedAt     string           `json:"created_at"`
 	Counts        map[string]int   `json:"counts,omitempty"`
 	Images        []syncImageEntry `json:"images"`
+	DBSize        int64            `json:"db_size"`
+	DBSHA256      string           `json:"db_sha256"`
+	DBChunks      []syncDBChunk    `json:"db_chunks"`
+}
+
+// syncExportRequest carries the chunk hashes the puller already has in its
+// baseline snapshot; the primary omits those chunks from the export archive.
+type syncExportRequest struct {
+	Chunks []string `json:"chunks"`
 }
 
 // syncImageEntry identifies one original image file on the primary backend.
@@ -122,6 +138,26 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "data dir unavailable")
 		return
 	}
+	var req syncExportRequest
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if len(bytes.TrimSpace(body)) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid JSON body")
+				return
+			}
+		}
+	}
+	known := make(map[string]struct{}, len(req.Chunks))
+	for _, h := range req.Chunks {
+		if validSyncChunkHash(h) {
+			known[h] = struct{}{}
+		}
+	}
 	tmpDir := filepath.Join(s.dataDir, "tmp")
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -147,12 +183,20 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "image manifest: "+err.Error())
 		return
 	}
+	chunks, offsets, dbSHA, dbSize, err := syncSnapshotChunks(snap)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "snapshot chunks: "+err.Error())
+		return
+	}
 	manJSON, _ := json.Marshal(syncManifest{
 		Version:       version,
 		SchemaVersion: model.LatestSchemaVersion(),
 		CreatedAt:     model.Now(),
 		Counts:        counts,
 		Images:        images,
+		DBSize:        dbSize,
+		DBSHA256:      dbSHA,
+		DBChunks:      chunks,
 	})
 
 	// Build the archive in tmp first so the response has an exact
@@ -172,10 +216,45 @@ func (s *server) handleSyncExport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "export manifest: "+err.Error())
 		return
 	}
-	if err := writeTarFile(tw, snap, syncArchiveDB); err != nil {
-		_ = af.Close()
-		writeError(w, http.StatusInternalServerError, "export database: "+err.Error())
-		return
+	// Omit chunks the puller already has; dedupe repeated chunk contents
+	// (same hash can appear several times in the snapshot).
+	firstMissing := map[string]struct{}{}
+	var missing []int
+	for i, ch := range chunks {
+		if _, have := known[ch.Hash]; have {
+			continue
+		}
+		if _, seen := firstMissing[ch.Hash]; seen {
+			continue
+		}
+		firstMissing[ch.Hash] = struct{}{}
+		missing = append(missing, i)
+	}
+	if len(missing) > 0 {
+		sf, err := os.Open(snap)
+		if err != nil {
+			_ = af.Close()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		buf := make([]byte, syncChunkMax)
+		for _, i := range missing {
+			ch := chunks[i]
+			data := buf[:ch.Len]
+			if _, err := sf.ReadAt(data, offsets[i]); err != nil {
+				sf.Close()
+				_ = af.Close()
+				writeError(w, http.StatusInternalServerError, "export chunk: "+err.Error())
+				return
+			}
+			if err := writeTarBytes(tw, syncDBChunkPrefix+ch.Hash, data); err != nil {
+				sf.Close()
+				_ = af.Close()
+				writeError(w, http.StatusInternalServerError, "export chunk: "+err.Error())
+				return
+			}
+		}
+		sf.Close()
 	}
 	if err := writeTarTree(tw, filepath.Join(s.dataDir, "folder-covers"), "folder-covers"); err != nil {
 		_ = af.Close()
@@ -952,17 +1031,22 @@ FROM work`
 	return req, wrows.Err()
 }
 
-func (s *server) downloadSyncArchive(ctx context.Context, base, dst string, ctl *syncRunControl) (int64, error) {
+func (s *server) downloadSyncArchive(ctx context.Context, base, dst string, ctl *syncRunControl, known []string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
 	part := dst + ".part"
 	_ = os.Remove(part)
 	s.setSyncProgress(syncProgressState{Phase: "preparing"})
-	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/sync/export", nil)
+	body, err := json.Marshal(syncExportRequest{Chunks: known})
+	if err != nil {
+		return 0, err
+	}
+	ureq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/sync/export", bytes.NewReader(body))
 	if err != nil {
 		return 0, fmt.Errorf("base_url 无效：%w", err)
 	}
+	ureq.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(ureq)
 	if err != nil {
 		return 0, fmt.Errorf("拉取失败：%w", err)
@@ -1068,27 +1152,72 @@ func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) 
 	_ = os.Remove(work)
 	_ = os.Remove(work + ".part")
 	_ = os.Remove(final + ".failed")
+	if stale, err := filepath.Glob(filepath.Join(tmpDir, "sync-chunks-*.bin")); err == nil {
+		for _, f := range stale {
+			_ = os.Remove(f)
+		}
+	}
 	s.cleanStaleSyncPartFiles()
+	baselinePath := filepath.Join(s.dataDir, syncBaselineName)
+	known := s.syncBaselineChunks()
+	rebuilt := filepath.Join(tmpDir, "sync-rebuilt.db")
+	_ = os.Remove(rebuilt)
 	cleanup := func() {
 		_ = os.Remove(work)
 		_ = os.Remove(work + ".part")
+		_ = os.Remove(rebuilt)
+		_ = os.Remove(final + ".part")
 	}
-	n, err := s.downloadSyncArchive(ctx, base, work, ctl)
+	type pullResult struct {
+		bytes int64
+		man   syncManifest
+		stats syncDBReconstructStats
+	}
+	downloadAndRebuild := func(keys []string, useBaseline bool) (pullResult, error, bool) {
+		var res pullResult
+		n, derr := s.downloadSyncArchive(ctx, base, work, ctl, keys)
+		if derr != nil {
+			return res, derr, false
+		}
+		man, merr := readSyncManifestFromArchive(work)
+		if merr != nil {
+			return res, merr, false
+		}
+		baseForChunks := ""
+		if useBaseline {
+			baseForChunks = baselinePath
+		}
+		stats, rerr := reconstructSyncDB(work, rebuilt, baseForChunks, man)
+		if rerr != nil {
+			return res, rerr, true
+		}
+		if verr := validateSyncSnapshot(rebuilt); verr != nil {
+			return res, verr, true
+		}
+		return pullResult{bytes: n, man: man, stats: stats}, nil, false
+	}
+	pulled, err, badBase := downloadAndRebuild(known, len(known) > 0)
+	if err != nil && badBase && len(known) > 0 && ctx.Err() == nil {
+		// A missing/corrupt baseline can make the reconstructed snapshot fail
+		// verification; retry once with no baseline so the server sends every
+		// chunk. The running DB and baseline file are still untouched here.
+		slog.Warn("incremental sync database failed; retrying full snapshot", "err", err)
+		_ = os.Remove(work)
+		_ = os.Remove(work + ".part")
+		_ = os.Remove(rebuilt)
+		if werr := ctl.wait(ctx); werr != nil {
+			cleanup()
+			return nil, werr
+		}
+		pulled, err, _ = downloadAndRebuild(nil, false)
+	}
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	// Validate the snapshot now, before any image is written: a broken
-	// archive must not leave "old DB + new images" behind.
-	manifest, err := readSyncManifestFromArchive(work)
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	if err := validateSyncArchive(work); err != nil {
-		cleanup()
-		return nil, err
-	}
+	n := pulled.bytes
+	manifest := pulled.man
+	dbStats := pulled.stats
 	if err := ctl.wait(ctx); err != nil {
 		cleanup()
 		return nil, err
@@ -1122,14 +1251,20 @@ func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) 
 	ctl.signal()
 
 	s.setSyncProgress(syncProgressState{Phase: "saving"})
+	incomingPart := final + ".part"
+	if err := writeIncomingSyncArchive(work, rebuilt, incomingPart); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("打包同步快照失败：%w", err)
+	}
 	if err := s.writePrevSyncManifest(manifest); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("保存同步清单失败：%w", err)
 	}
-	if err := os.Rename(work, final); err != nil {
+	if err := os.Rename(incomingPart, final); err != nil {
 		cleanup()
 		return nil, err
 	}
+	cleanup()
 	state.BaseURL = base
 	state.LastSyncAt = startBookmark
 	state.LastResult = "ok"
@@ -1141,11 +1276,16 @@ func (s *server) runSync(ctx context.Context, base string, ctl *syncRunControl) 
 		// images; keep them so a later restart can apply a complete snapshot.
 		return nil, fmt.Errorf("保存同步状态失败：%w", err)
 	}
-	slog.Info("sync snapshot downloaded", "bytes", n, "images", imgCount, "image_bytes", imgBytes)
+	slog.Info("sync snapshot downloaded", "bytes", n,
+		"db_chunks_total", dbStats.TotalChunks, "db_chunks_fetched", dbStats.DownloadedChunks,
+		"db_chunks_reused", dbStats.ReusedChunks, "db_chunk_bytes", dbStats.DownloadedBytes,
+		"images", imgCount, "image_bytes", imgBytes)
 	return map[string]any{
 		"ok": true, "bytes": n + imgBytes, "restart_required": true,
 		"pushed_progress": len(req.Progress), "pushed_work_state": len(req.WorkState),
-		"images_fetched": imgCount,
+		"images_fetched":  imgCount,
+		"db_chunks_total": dbStats.TotalChunks, "db_chunks_fetched": dbStats.DownloadedChunks,
+		"db_chunks_reused": dbStats.ReusedChunks, "db_chunks_bytes": dbStats.DownloadedBytes,
 	}, nil
 }
 
@@ -1168,9 +1308,9 @@ func (s *server) cleanStaleSyncPartFiles() {
 
 // readSyncManifestFromArchive pulls manifest.json out of the downloaded
 // archive (first entry) without extracting anything to disk. A manifest
-// without the images list comes from a primary backend older than this
-// build; applying it would swap in a DB whose image files were never
-// fetched, so the pull is refused instead.
+// without the images list or database chunk list comes from a primary backend
+// older than this build; applying it would swap in an incomplete snapshot,
+// so the pull is refused instead.
 func readSyncManifestFromArchive(tarPath string) (syncManifest, error) {
 	var man syncManifest
 	f, err := os.Open(tarPath)
@@ -1199,6 +1339,9 @@ func readSyncManifestFromArchive(tarPath string) (syncManifest, error) {
 		}
 		if man.Images == nil {
 			return man, errors.New("主后端版本太旧（清单里没有图片列表），请先升级主后端再同步")
+		}
+		if man.DBChunks == nil {
+			return man, errors.New("主后端版本太旧（清单里没有数据库分块信息），请先升级主后端再同步")
 		}
 		return man, nil
 	}
@@ -1406,6 +1549,31 @@ func (s *server) downloadSyncImageBatch(ctx context.Context, base string, paths 
 			onFile(count, bytesWritten)
 		}
 	}
+}
+
+// syncBaselineChunks lists the content hashes of the clean snapshot last
+// applied on this machine (deduped, sorted). Missing/unreadable baseline
+// yields nil so the export sends every chunk and the pull rebuilds from
+// scratch.
+func (s *server) syncBaselineChunks() []string {
+	f, err := os.Open(filepath.Join(s.dataDir, syncBaselineName))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	seen := map[string]struct{}{}
+	if err := scanSyncChunks(f, func(_ int64, _ []byte, h string) error {
+		seen[h] = struct{}{}
+		return nil
+	}); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for h := range seen {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (s *server) prevSyncManifestPath() string {
@@ -1704,44 +1872,6 @@ func extractTar(tarPath, dest string) error {
 	}
 }
 
-// validateSyncArchive checks the vela.db inside a pulled archive without
-// extracting the whole tar: the DB entry is streamed to a temp file and
-// run through validateSyncSnapshot. Called during the pull (before any image
-// is written) and again by importSyncArchive at the next start.
-func validateSyncArchive(tarPath string) error {
-	f, err := os.Open(tarPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	tr := tar.NewReader(f)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return errors.New("归档里没有 vela.db")
-		}
-		if err != nil {
-			return err
-		}
-		if path.Clean(strings.TrimPrefix(hdr.Name, "./")) != syncArchiveDB || hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		tmp, err := os.CreateTemp(filepath.Dir(tarPath), "sync-validate-*.db")
-		if err != nil {
-			return err
-		}
-		tmpName := tmp.Name()
-		_, copyErr := io.Copy(tmp, tr)
-		closeErr := tmp.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(tmpName)
-			return errors.Join(copyErr, closeErr)
-		}
-		defer os.Remove(tmpName)
-		return validateSyncSnapshot(tmpName)
-	}
-}
-
 // importSyncArchive applies a pulled snapshot to dataDir: backup the current
 // database, replace vela.db / folder-covers, keep this machine's 115 cookie
 // (setting) — everything else comes from the snapshot. images/ is NOT touched
@@ -1800,6 +1930,20 @@ func importSyncArchive(dataDir, tarPath string) error {
 	}
 	if err := os.Rename(snapDB, dbPath); err != nil {
 		return err
+	}
+
+	// Keep the clean snapshot just applied as the incremental-sync baseline.
+	// Copy before the local 115 cookie is inserted below, and never point at
+	// the running vela.db (progress writes / lazy thumbnail columns mutate it).
+	basePath := filepath.Join(dataDir, syncBaselineName)
+	if err := copyFile(dbPath, basePath+".tmp"); err != nil {
+		slog.Warn("sync baseline copy failed; next sync downloads a full snapshot", "err", err)
+		_ = os.Remove(basePath)
+		_ = os.Remove(basePath + ".tmp")
+	} else if err := os.Rename(basePath+".tmp", basePath); err != nil {
+		slog.Warn("sync baseline rename failed; next sync downloads a full snapshot", "err", err)
+		_ = os.Remove(basePath + ".tmp")
+		_ = os.Remove(basePath)
 	}
 
 	for _, dir := range []string{"folder-covers"} {

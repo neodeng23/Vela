@@ -202,6 +202,9 @@ export type FolderFile = {
   duration_sec?: number
   series_title?: string
   episode_number?: number
+  size_bytes?: number
+  width?: number
+  height?: number
 }
 export type FolderBrowse = {
   library_id: number

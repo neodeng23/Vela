@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload, ZoomIn } from 'lucide-react'
 import {
   api,
   fmtDuration,
   type FolderBrowse,
   type FolderCoverCandidates,
   type FolderDir,
+  type FolderFile,
   type Tag,
+  type WorkFile,
   type WorkList,
 } from '../api'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
+import { fmtBytes } from '../format'
 import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
 import { TagFilterBar } from '../TagFilter'
 import { useSyncUrlQuery } from '../urlSync'
+import { ImageLightbox } from './ImageLightbox'
+import { RenameFileDialog } from './work/RenameFileDialog'
+import { MoveFileDialog } from './work/MoveFileDialog'
+import { DeleteFileDialog } from './work/DeleteFileDialog'
 
 function parseIdList(raw: string | null): number[] {
   if (!raw) return []
@@ -304,7 +311,7 @@ function FolderCard({
             {dir.name}
           </div>
           <div className="mt-0.5 text-[11px] text-dim">
-            {dir.work_count} 部作品 · {dir.count} 个文件
+            {dir.work_count > 0 ? `${dir.work_count} 部作品 · ${dir.count} 个文件` : `${dir.count} 个文件`}
           </div>
         </div>
       </button>
@@ -682,6 +689,8 @@ export default function FoldersPage() {
   const [path, setPath] = useState<string>(() => initial.get('path') || '')
   const folderScrollRestored = useRef(false)
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
+  const [imageFileId, setImageFileId] = useState<number | null>(null)
+  const [imageModal, setImageModal] = useState<{ kind: 'move' | 'rename' | 'delete'; file: FolderFile } | null>(null)
   const queryClient = useQueryClient()
   const activeLibs = filtered ? libraries.filter((l) => selected.includes(l.id)) : libraries
   const lib = activeLibs.find((l) => l.id === libId)
@@ -713,6 +722,37 @@ export default function FoldersPage() {
     queryFn: () => api<FolderBrowse>(`/api/libraries/${libId}/folders?path=${encodeURIComponent(path)}`),
   })
   const data = q.data
+  const imageFiles = (data?.files ?? []).filter((f) => f.kind === 'image')
+  const imageIndex = imageFileId == null ? -1 : imageFiles.findIndex((f) => f.file_id === imageFileId)
+  const lightboxFile = imageIndex >= 0 ? imageFiles[imageIndex] : null
+  const imageModalFile = imageModal?.file ?? null
+
+  useEffect(() => {
+    setImageFileId(null)
+    setImageModal(null)
+  }, [libId, path])
+  useEffect(() => {
+    if (imageFileId == null || !data) return
+    if (!data.files.some((f) => f.kind === 'image' && f.file_id === imageFileId)) setImageFileId(null)
+  }, [data, imageFileId])
+
+  const refreshFolder = () => {
+    void queryClient.invalidateQueries({ queryKey: ['folders', libId, path] })
+  }
+  const toWorkFile = (f: FolderFile): WorkFile => ({
+    id: f.file_id,
+    library_id: libId,
+    file_kind: 'image',
+    relative_path: f.relative_path,
+    file_name: f.file_name,
+    size_bytes: f.size_bytes ?? 0,
+    valid: 1,
+  })
+  const afterImageRemoved = (removedId: number) => {
+    const idx = imageFiles.findIndex((f) => f.file_id === removedId)
+    const next = imageFiles[idx + 1] ?? imageFiles[idx - 1]
+    setImageFileId(next ? next.file_id : null)
+  }
   // 文件夹模式的滚动恢复（返回时回到离开前的目录位置；按 库+路径 做签名校验）。
   const folderViewSig = `${libId}|${path}`
   useEffect(() => {
@@ -909,9 +949,53 @@ export default function FoldersPage() {
 
               {data.files.length > 0 ? (
                 <>
-                  <SectionTitle hint={`${data.files.length} 部影片`}>影片</SectionTitle>
+                  <SectionTitle hint={`${data.files.length} 个文件`}>媒体</SectionTitle>
                   <div className="poster-grid">
                     {data.files.map((f) => {
+                      if (f.kind === 'image') {
+                        const imgShape = f.cover_shape === 'portrait' ? 'portrait' : 'landscape'
+                        const meta = [f.width && f.height ? `${f.width}×${f.height}` : '', f.size_bytes ? fmtBytes(f.size_bytes) : '']
+                          .filter(Boolean)
+                          .join(' · ')
+                        return (
+                          <button
+                            key={f.file_id}
+                            type="button"
+                            onClick={() => setImageFileId(f.file_id)}
+                            className="group block min-w-0 content-vis text-left"
+                            title="点击放大查看"
+                          >
+                            <div className="relative overflow-hidden rounded-[4px] bg-surface2">
+                              {f.poster ? (
+                                <img
+                                  src={f.poster + '?w=300'}
+                                  alt={f.file_name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  data-shape={imgShape}
+                                  data-fit="contain"
+                                  className="poster-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                />
+                              ) : (
+                                <div data-shape={imgShape} className="poster-cover flex items-center justify-center bg-surface2 p-2 text-center text-xs text-dim">
+                                  {f.file_name}
+                                </div>
+                              )}
+                              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/20 group-hover:opacity-100">
+                                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white">
+                                  <ZoomIn className="h-5 w-5" />
+                                </span>
+                              </span>
+                            </div>
+                            <div className="mt-2 truncate text-[13px] font-medium leading-5 text-fg" title={f.file_name}>
+                              {f.title || f.file_name}
+                            </div>
+                            <div className="truncate text-xs text-muted" title={f.file_name}>
+                              {meta || f.file_name}
+                            </div>
+                          </button>
+                        )
+                      }
                       const shape = f.cover_shape === 'landscape' ? 'landscape' : 'portrait'
                       const displayTitle = f.series_title ? `${f.series_title} · ${f.title}` : f.title
                       return (
@@ -974,6 +1058,55 @@ export default function FoldersPage() {
             void queryClient.invalidateQueries({ queryKey: ['folders', libId, path] })
           }}
         />
+      ) : null}
+
+      {lightboxFile ? (
+        <ImageLightbox
+          files={imageFiles}
+          index={imageIndex}
+          keyboardEnabled={imageModal === null}
+          onIndexChange={(i) => setImageFileId(imageFiles[i]?.file_id ?? null)}
+          onClose={() => setImageFileId(null)}
+          onMove={(f) => setImageModal({ kind: 'move', file: f })}
+          onRename={(f) => setImageModal({ kind: 'rename', file: f })}
+          onDelete={(f) => setImageModal({ kind: 'delete', file: f })}
+        />
+      ) : null}
+
+      {imageModal && imageModalFile ? (
+        imageModal.kind === 'rename' ? (
+          <RenameFileDialog
+            file={toWorkFile(imageModalFile)}
+            onClose={() => setImageModal(null)}
+            onDone={() => {
+              setImageModal(null)
+              refreshFolder()
+            }}
+          />
+        ) : imageModal.kind === 'move' ? (
+          <MoveFileDialog
+            file={toWorkFile(imageModalFile)}
+            onClose={() => setImageModal(null)}
+            onDone={() => {
+              const removedId = imageModalFile.file_id
+              setImageModal(null)
+              afterImageRemoved(removedId)
+              refreshFolder()
+            }}
+          />
+        ) : (
+          <DeleteFileDialog
+            file={toWorkFile(imageModalFile)}
+            image
+            onClose={() => setImageModal(null)}
+            onDone={() => {
+              const removedId = imageModalFile.file_id
+              setImageModal(null)
+              afterImageRemoved(removedId)
+              refreshFolder()
+            }}
+          />
+        )
       ) : null}
     </div>
   )

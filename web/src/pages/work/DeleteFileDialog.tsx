@@ -6,10 +6,12 @@ import { Modal } from '../../Modal'
 
 export function DeleteFileDialog({
   file,
+  image = false,
   onClose,
   onDone,
 }: {
   file: WorkFile
+  image?: boolean
   onClose: () => void
   onDone: (res: { work_deleted?: boolean } | null) => void
 }) {
@@ -28,12 +30,14 @@ export function DeleteFileDialog({
     }
   }
   return (
-    <Modal open title="删除媒体文件" subtitle={file.relative_path} onClose={onClose} widthClass="max-w-md">
+    <Modal open title={image ? '删除图片' : '删除媒体文件'} subtitle={file.relative_path} onClose={onClose} widthClass="max-w-md">
       <div className="space-y-4">
         <div className="flex items-start gap-3 rounded-lg border border-red-500/25 bg-red-500/[0.06] p-3 text-xs leading-relaxed text-red-200">
           <Trash2 className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            将删除「{file.file_name}」（{fmtBytes(file.size_bytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录（含刮削资料、标签、封面）一并删除。
+            {image
+              ? `将删除「${file.file_name}」（${fmtBytes(file.size_bytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复。`
+              : `将删除「${file.file_name}」（${fmtBytes(file.size_bytes)}）。115 文件会进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录（含刮削资料、标签、封面）一并删除。`}
           </div>
         </div>
         {err ? <div className="text-xs text-red-300">{err}</div> : null}

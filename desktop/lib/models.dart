@@ -717,6 +717,9 @@ class FolderFile {
     this.durationSec = 0,
     this.seriesTitle = '',
     this.episodeNumber = 0,
+    this.sizeBytes = 0,
+    this.width = 0,
+    this.height = 0,
   });
 
   final int fileId;
@@ -732,9 +735,37 @@ class FolderFile {
   final int durationSec;
   final String seriesTitle;
   final int episodeNumber;
+  final int sizeBytes;
+  final int width;
+  final int height;
+
+  bool get isImage => kind == 'image';
 
   String get displayTitle =>
       seriesTitle.isNotEmpty ? '$seriesTitle · $title' : title;
+
+  FolderFile copyWith({
+    String? fileName,
+    String? title,
+    String? relativePath,
+  }) => FolderFile(
+    fileId: fileId,
+    workId: workId,
+    fileName: fileName ?? this.fileName,
+    title: title ?? this.title,
+    kind: kind,
+    relativePath: relativePath ?? this.relativePath,
+    posterId: posterId,
+    poster: poster,
+    coverShape: coverShape,
+    year: year,
+    durationSec: durationSec,
+    seriesTitle: seriesTitle,
+    episodeNumber: episodeNumber,
+    sizeBytes: sizeBytes,
+    width: width,
+    height: height,
+  );
 
   factory FolderFile.fromJson(Map<String, dynamic> j) => FolderFile(
     fileId: asInt(j['file_id']),
@@ -746,12 +777,15 @@ class FolderFile {
     posterId: asInt(j['poster_id']),
     poster: asStr(j['poster']),
     coverShape: asStr(j['cover_shape']).isEmpty
-        ? 'portrait'
+        ? (asStr(j['kind']) == 'image' ? 'landscape' : 'portrait')
         : asStr(j['cover_shape']),
     year: asInt(j['year']),
     durationSec: asInt(j['duration_sec']),
     seriesTitle: asStr(j['series_title']),
     episodeNumber: asInt(j['episode_number']),
+    sizeBytes: asInt(j['size_bytes']),
+    width: asInt(j['width']),
+    height: asInt(j['height']),
   );
 }
 

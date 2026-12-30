@@ -11,6 +11,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
+import 'folder_image_lightbox.dart';
 import 'series_page.dart';
 import '../tag_filter.dart';
 
@@ -491,13 +492,23 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {
-    final action = await _showCtxMenu(pos, const [
-      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
-      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
-    ]);
+    final items = f.isImage
+        ? const [
+            _CtxMenuItem('rename', '重命名', Icons.drive_file_rename_outline),
+            _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+            _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+          ]
+        : const [
+            _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
+            _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+            _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+          ];
+    final action = await _showCtxMenu(pos, items);
     if (!mounted || action == null) return;
     switch (action) {
+      case 'rename':
+        await _runCtxAction(() => _ctxRenameFile(f));
+        break;
       case 'scrape':
         await _runCtxAction(() => _ctxScrape(f.workId, f.displayTitle));
         break;
@@ -508,6 +519,30 @@ class _FoldersPageState extends State<FoldersPage> {
         await _runCtxAction(() => _ctxDeleteFile(f));
         break;
     }
+  }
+
+  Future<void> _openImageLightbox(FolderFile f) async {
+    final images = (_data?.files ?? const <FolderFile>[])
+        .where((x) => x.isImage)
+        .toList();
+    if (images.isEmpty) return;
+    await showAppDialog<void>(
+      context: context,
+      builder: (_) => FolderImageLightbox(
+        api: widget.api,
+        libraryId: _libId,
+        files: images,
+        initialFileId: f.fileId,
+        onChanged: () => unawaited(_refreshAfterMediaChange()),
+      ),
+    );
+  }
+
+  Future<void> _ctxRenameFile(FolderFile f) async {
+    final next = await showRenameFolderFileDialog(context, widget.api, f);
+    if (next == null || !mounted) return;
+    showSnack(context, '已重命名为「$next」');
+    await _refreshAfterMediaChange();
   }
 
   Future<void> _ctxScrape(int workId, String title) async {
@@ -577,9 +612,10 @@ class _FoldersPageState extends State<FoldersPage> {
   Future<void> _ctxDeleteFile(FolderFile f) async {
     final ok = await confirmAction(
       context,
-      title: '删除媒体文件',
-      message:
-          '将删除「${f.displayTitle}」。\n115 文件进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录一并删除。',
+      title: f.isImage ? '删除图片' : '删除媒体文件',
+      message: f.isImage
+          ? '将删除「${f.fileName}」。\n115 文件进入回收站，本地文件直接删除且不可恢复。'
+          : '将删除「${f.displayTitle}」。\n115 文件进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录一并删除。',
       confirmLabel: '删除',
       destructive: true,
     );
@@ -1041,7 +1077,7 @@ class _FoldersPageState extends State<FoldersPage> {
             ),
           ],
           if (_data!.files.isNotEmpty) ...[
-            SectionTitle('影片', hint: '${_data!.files.length} 部影片'),
+            SectionTitle('媒体', hint: '${_data!.files.length} 个文件'),
             LayoutBuilder(
               builder: (context, constraints) {
                 const spacing = 14.0;
@@ -1061,6 +1097,7 @@ class _FoldersPageState extends State<FoldersPage> {
                         child: _FolderFileCard(
                           api: widget.api,
                           file: f,
+                          onOpenImage: () => unawaited(_openImageLightbox(f)),
                           onWorkRemoved: () {
                             if (mounted) unawaited(_load(_path));
                           },
@@ -1634,7 +1671,9 @@ class _FolderCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${dir.workCount} 部作品 · ${dir.count} 个文件',
+                      dir.workCount > 0
+                          ? '${dir.workCount} 部作品 · ${dir.count} 个文件'
+                          : '${dir.count} 个文件',
                       style: const TextStyle(
                         fontSize: 11,
                         color: VelaColors.dim,
@@ -1655,19 +1694,30 @@ class _FolderFileCard extends StatelessWidget {
   const _FolderFileCard({
     required this.api,
     required this.file,
+    this.onOpenImage,
     this.onWorkRemoved,
     this.onSecondaryTapDown,
   });
   final ApiClient api;
   final FolderFile file;
+  final VoidCallback? onOpenImage;
   final VoidCallback? onWorkRemoved;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
   Widget build(BuildContext context) {
     final shape = file.coverShape == 'landscape' ? 3 / 2 : 2 / 3;
+    final sub = file.isImage
+        ? (file.width > 0 && file.height > 0
+              ? '${file.width}×${file.height}'
+              : '图片')
+        : file.fileName;
     return InkWell(
       onTap: () async {
+        if (file.isImage) {
+          onOpenImage?.call();
+          return;
+        }
         final removed = await Navigator.of(context).push<bool>(
           velaPageRoute<bool>(
             builder: (_) => WorkDetailPage(
@@ -1692,8 +1742,33 @@ class _FolderFileCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  VelaImage(api: api, url: file.poster, width: 300),
-                  if (file.durationSec > 0)
+                  VelaImage(
+                    api: api,
+                    url: file.poster,
+                    width: 300,
+                    fit: file.isImage ? BoxFit.contain : BoxFit.cover,
+                    placeholderIcon: file.isImage
+                        ? Icons.image_outlined
+                        : Icons.movie_outlined,
+                  ),
+                  if (file.isImage)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Icon(
+                          Icons.zoom_in,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                    )
+                  else if (file.durationSec > 0)
                     Positioned(
                       right: 6,
                       bottom: 6,
@@ -1721,13 +1796,13 @@ class _FolderFileCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            file.displayTitle,
+            file.isImage ? file.fileName : file.displayTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           Text(
-            file.fileName,
+            sub,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: VelaColors.muted),

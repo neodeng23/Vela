@@ -64,6 +64,8 @@ type server struct {
 	play          *c115.Client // playback client: same cookie, no scan pacing
 	relayGate     *keyedSemaphore
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
+	hlsMu         sync.Mutex
+	hlsRuns       map[string]*hlsSession // running ffmpeg segment session per cache dir
 
 	newQR func() qrProvider
 	// loginApp is the 115 client channel the QR login binds to. 115 allows
@@ -121,6 +123,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 		qrSessions:     map[string]*qrSession{},
 		relayGate:      newKeyedSemaphore(2),
 		hlsSourceGate:  newKeyedSemaphore(1),
+		hlsRuns:        map[string]*hlsSession{},
 		imageGen:       newKeyedSemaphore(1),
 		imageThumbGate: newKeyedSemaphore(imageThumbConcurrency),
 		serveCtx:       context.Background(),
@@ -448,6 +451,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 func (s *server) stopBackgroundWork() {
 	s.cancelSync()
 	s.cancelAllJobs()
+	s.cancelAllHLSSessions()
 	s.transMu.Lock()
 	t := s.trans
 	s.transMu.Unlock()

@@ -58,10 +58,22 @@ export function usePlan({
     }
   }, [])
 
+  const tracks = useQuery({
+    queryKey: ['tracks', fileId],
+    enabled: fileId > 0,
+    queryFn: () => api<Tracks>(`/api/files/${fileId}/tracks`),
+  })
+
+  // 只有图形字幕（burnable）会改变播放方案（plan?sub=<stream index> 烧录）。
+  // 文本字幕的切换不影响 src：不能进 plan 的 queryKey——换 key 会让 plan.data
+  // 瞬间 undefined → useHls 销毁重建 hls.js → 从 0 重播（实测过）。
+  const burnSub = useMemo(() => {
+    const picked = (tracks.data?.subtitles ?? []).find((t) => t.key === subKey)
+    return picked?.burnable ? (picked.index ?? 0) : 0
+  }, [tracks.data, subKey])
+
   const plan = useQuery({
-    // subKey 进 key：选中图形字幕（burnable）时 plan 带 sub=<stream index>，服务端
-    // 改走 HLS 烧录转码；在文本字幕之间切换时 src 不变、不会重新加载视频。
-    queryKey: ['plan', fileId, audio, forceTranscode, caps, subKey],
+    queryKey: ['plan', fileId, audio, forceTranscode, caps, burnSub],
     enabled: fileId > 0 && decodeSupport !== null,
     queryFn: () => {
       const qs = new URLSearchParams()
@@ -70,18 +82,11 @@ export function usePlan({
       if (caps.maxBitrate) qs.set('maxBitrate', String(caps.maxBitrate))
       if (caps.maxWidth) qs.set('maxWidth', String(caps.maxWidth))
       if (audio > 0) qs.set('audio', String(audio))
-      const picked = (tracks.data?.subtitles ?? []).find((t) => t.key === subKey)
-      if (picked?.burnable && picked.index) qs.set('sub', String(picked.index))
+      if (burnSub > 0) qs.set('sub', String(burnSub))
       if (forceTranscode) qs.set('force', 'transcode')
       return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
     },
     refetchInterval: (query) => (query.state.data?.processing ? 1000 : false),
-  })
-
-  const tracks = useQuery({
-    queryKey: ['tracks', fileId],
-    enabled: fileId > 0,
-    queryFn: () => api<Tracks>(`/api/files/${fileId}/tracks`),
   })
 
   const fallbackToTranscode = useCallback(() => {

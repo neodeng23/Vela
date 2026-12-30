@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,15 +228,21 @@ func SegmentAttempts(goos, videoCodec string, needScale bool) []SegmentAttempt {
 	return []SegmentAttempt{{Name: "libx264", Encoder: "libx264"}}
 }
 
-// SegmentArgs is one HLS segment encoded to MPEG-TS using the given attempt.
-// Output is always 8-bit H.264 + stereo 48k AAC, which Android/Safari MSE
-// decoders can play; 10-bit HEVC would otherwise become High 10 and 7.1 DTS
-// would become 8-channel AAC.
+// HLSSegmentArgs builds the ffmpeg command for a contiguous run of HLS
+// segments: re-encode from startSec for count*segSeconds of content using the
+// given attempt, writing seg_%05d.ts (starting at startIdx) into dir.
+//
+// One ffmpeg process produces a whole run instead of one process per segment:
+// every fresh ffmpeg pays a full HTTP Range seek through the relay (measured
+// 2.7s of a 3.5s 6s-segment on a 115 HEVC source) — a sequential run reads the
+// source once (36s of 1080p HEVC transcoded in ~6s). Output is always 8-bit
+// H.264 + stereo 48k AAC, which Android/Safari MSE decoders can play; 10-bit
+// HEVC would otherwise become High 10 and 7.1 DTS would become 8-channel AAC.
 //
 // subStream > 0 burns that embedded subtitle stream (bitmap PGS/DVD, which
 // cannot be converted to WebVTT) into the picture: ffmpeg decodes the subtitle
 // stream into overlay frames (sub2video) and composites them over the video.
-func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, attempt SegmentAttempt, subStream int) []string {
+func HLSSegmentArgs(input, dir string, segSeconds, startSec float64, startIdx, count, srcWidth, maxWidth int, maxBitrate int64, audioOrdinal int, attempt SegmentAttempt, subStream int) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
 	if attempt.HWAccel != "" {
 		args = append(args, "-hwaccel", attempt.HWAccel)
@@ -243,13 +250,13 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 			args = append(args, "-hwaccel_output_format", "cuda")
 		}
 	}
-	if start > 0 {
-		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
+	if startSec > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(startSec, 'f', 3, 64))
 	}
 	// -t before -i (input duration limit): with the output option ffmpeg kept
 	// reading far ahead through the 115 relay and one 6s segment took ~17s
 	// wall clock; as an input option the same segment encodes in ~2.3s.
-	args = append(args, "-t", strconv.FormatFloat(dur, 'f', 3, 64), "-i", input)
+	args = append(args, "-t", strconv.FormatFloat(segSeconds*float64(count), 'f', 3, 64), "-i", input)
 
 	needScale := maxWidth > 0 && srcWidth > maxWidth
 	scaleFilter := ""
@@ -331,12 +338,25 @@ func SegmentArgs(input, output string, start, dur float64, srcWidth, maxWidth in
 		}
 	}
 	// Keep every segment on the absolute movie timeline (segment N starts at
-	// N*6s). Without -output_ts_offset each TS restarts at ~0s, so hls.js
-	// appends segment 0 and then stalls forever at the 6s boundary waiting
-	// for a contiguous timestamp (the Xiaomi tablet symptom: plays 6s, freezes).
+	// N*segSeconds). Without -output_ts_offset each TS restarts at ~0s, so
+	// hls.js appends segment 0 and then stalls forever at the 6s boundary
+	// waiting for a contiguous timestamp (the Xiaomi tablet symptom: plays 6s,
+	// freezes).
 	args = append(args, "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
-		"-output_ts_offset", strconv.FormatFloat(start, 'f', 3, 64),
-		"-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", output)
+		"-output_ts_offset", strconv.FormatFloat(startSec, 'f', 3, 64),
+		"-muxdelay", "0", "-muxpreload", "0",
+		"-f", "hls",
+		"-hls_time", strconv.FormatFloat(segSeconds, 'f', 3, 64),
+		"-hls_list_size", "0",
+		// temp_file: write each segment to .tmp and rename when complete —
+		// the HTTP handler serves whatever file it finds, so a half-written
+		// segment from a cancelled session must never be visible.
+		"-hls_flags", "temp_file",
+		"-start_number", strconv.Itoa(startIdx),
+		"-hls_segment_filename", filepath.Join(dir, "seg_%05d.ts"),
+		// The server builds its own VOD playlist; this one is only a scratch
+		// output ffmpeg insists on and is deleted when the session ends.
+		filepath.Join(dir, "session.m3u8"))
 	return args
 }
 

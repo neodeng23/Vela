@@ -731,98 +731,20 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 	}
 	dir := filepath.Join(s.dataDir, "cache", "hls", dirName)
 	target := filepath.Join(dir, name)
-	cacheReady := func() bool {
-		st, err := os.Stat(target)
-		return err == nil && st.Size() > 0
-	}
-	if !cacheReady() {
-		input := s.mediaInput(f, lib)
-		m := s.transcodeManager()
-		key := "hls:" + target
-		genErr := func() error {
-			if lib.Source == "115" {
-				// A 115 direct link allows only 2 upstream connections (c=2) and
-				// one ffmpeg opens up to 2 HTTP Range connections by itself. If
-				// two ffmpeg processes read the same pickcode through relayGate(2)
-				// they deadlock waiting for each other's slots; serialize all
-				// ffmpeg reads of one 115 pickcode (like SakuraMedia's Semaphore(2)
-				// lease, but one reader per lease).
-				gateKey := f.Pickcode.String
-				if gateKey == "" {
-					gateKey = fmt.Sprintf("file:%d", f.ID)
-				}
-				release, aerr := s.hlsSourceGate.acquire(r.Context(), gateKey)
-				if aerr != nil {
-					return aerr
-				}
-				defer release()
-				if cacheReady() {
-					return nil
-				}
-			}
-			return m.Run(r.Context(), key, func(jobCtx context.Context) error {
-				if cacheReady() {
-					return nil
-				}
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					return err
-				}
-				tmp := target + ".tmp"
-				defer os.Remove(tmp)
-				srcWidth := int(f.Width.Int64)
-				needScale := maxWidth > 0 && srcWidth > maxWidth
-				attempts := transcode.HostSegmentAttempts(f.VideoCodec.String, needScale)
-				if subStream > 0 {
-					// Subtitle burn-in (sub2video overlay) runs on software
-					// frames: skip hardware-decoder attempts (with -t before -i
-					// software decode + VideoToolbox encode is ~2.9s/segment).
-					sw := attempts[:0]
-					for _, a := range attempts {
-						if a.HWAccel == "" {
-							sw = append(sw, a)
-						}
-					}
-					if len(sw) == 0 {
-						sw = []transcode.SegmentAttempt{{Encoder: "libx264"}}
-					}
-					attempts = sw
-				}
-				var lastErr error
-				for _, a := range attempts {
-					if jobCtx.Err() != nil {
-						return jobCtx.Err()
-					}
-					segCtx, segCancel := context.WithTimeout(jobCtx, transcode.SegmentTimeout)
-					segErr := m.Exec(segCtx, transcode.SegmentArgs(input, tmp, start, segDur, srcWidth, maxWidth, maxBitrate, audioOrd, a, subStream))
-					segCancel()
-					if segErr == nil {
-						lastErr = nil
-						break
-					}
-					os.Remove(tmp)
-					lastErr = segErr
-					if jobCtx.Err() != nil {
-						return jobCtx.Err()
-					}
-				}
-				if lastErr != nil {
-					return lastErr
-				}
-				if st, err := os.Stat(tmp); err != nil || st.Size() == 0 {
-					return fmt.Errorf("ffmpeg wrote no segment data")
-				}
-				if err := os.Rename(tmp, target); err != nil {
-					return err
-				}
-				prunePlaybackCache(s.dataDir, playbackCacheMaxBytes)
-				return nil
-			})
-		}()
-		if genErr != nil {
-			if r.Context().Err() != nil || errors.Is(genErr, context.Canceled) {
+	if !hlsSegmentReady(dir, idx) {
+		err := s.waitHLSSegment(r.Context(), f, lib, hlsSessionParams{
+			dir:        dir,
+			segCount:   int(math.Ceil(durSec / hlsSegmentSeconds)),
+			maxWidth:   maxWidth,
+			maxBitrate: maxBitrate,
+			audioOrd:   audioOrd,
+			subStream:  subStream,
+		}, idx)
+		if err != nil {
+			if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
 				return
 			}
-			writeError(w, http.StatusBadGateway, genErr.Error())
+			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
 	}

@@ -715,6 +715,31 @@ class ApiClient {
     );
   }
 
+  /// Deletes one folder (and everything below it) in a library.
+  Future<dynamic> deleteFolder(int libraryId, String path) => _request(
+    'POST',
+    '/api/libraries/$libraryId/folders/delete',
+    body: {'path': path},
+  );
+
+  /// Moves a folder into a target library folder (115 target_cid / local target_path).
+  Future<dynamic> moveFolder(
+    int libraryId,
+    String path, {
+    required int targetLibraryId,
+    String? targetCid,
+    String? targetPath,
+  }) => _request(
+    'POST',
+    '/api/libraries/$libraryId/folders/move',
+    body: {
+      'path': path,
+      'target_library_id': targetLibraryId,
+      if (targetCid != null) 'target_cid': targetCid,
+      if (targetPath != null) 'target_path': targetPath,
+    },
+  );
+
   Future<dynamic> batchWorks({
     required String action,
     required List<int> workIds,

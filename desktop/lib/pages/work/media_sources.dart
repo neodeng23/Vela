@@ -101,7 +101,18 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
           _smallBtn('移动到', () async {
             final ok = await showAppDialog<bool>(
               context: context,
-              builder: (_) => _MoveDialog(api: widget.api, file: f),
+              builder: (_) => MoveDialog(
+                api: widget.api,
+                sourceLibraryId: f.libraryId,
+                itemLabel: '${f.fileName} · ${formatBytes(f.sizeBytes)}',
+                onMove: (targetLib, targetCid, targetPath) =>
+                    widget.api.moveFile(
+                      f.id,
+                      targetLibraryId: targetLib,
+                      targetCid: targetCid,
+                      targetPath: targetPath,
+                    ),
+              ),
             );
             if (ok == true) widget.onChanged();
           }),

@@ -173,16 +173,35 @@ class _DeleteDialogState extends State<_DeleteDialog> {
   }
 }
 
-class _MoveDialog extends StatefulWidget {
-  const _MoveDialog({required this.api, required this.file});
+class MoveDialog extends StatefulWidget {
+  const MoveDialog({
+    super.key,
+    required this.api,
+    required this.sourceLibraryId,
+    required this.itemLabel,
+    required this.onMove,
+    this.title = '移动媒体文件',
+  });
+
   final ApiClient api;
-  final MediaFileRef file;
+  final int sourceLibraryId;
+  final String itemLabel;
+  final String title;
+
+  /// Performs the move to (targetLibraryId, targetCid, targetPath). Throwing
+  /// keeps the dialog open and shows the error inline.
+  final Future<void> Function(
+    int targetLibraryId,
+    String? targetCid,
+    String? targetPath,
+  )
+  onMove;
 
   @override
-  State<_MoveDialog> createState() => _MoveDialogState();
+  State<MoveDialog> createState() => _MoveDialogState();
 }
 
-class _MoveDialogState extends State<_MoveDialog> {
+class _MoveDialogState extends State<MoveDialog> {
   List<Library> _all = const [];
   int _targetId = 0;
   bool _loadingLibs = true;
@@ -198,7 +217,7 @@ class _MoveDialogState extends State<_MoveDialog> {
   @override
   void initState() {
     super.initState();
-    _targetId = widget.file.libraryId;
+    _targetId = widget.sourceLibraryId;
     _loadLibs();
   }
 
@@ -338,17 +357,9 @@ class _MoveDialogState extends State<_MoveDialog> {
     try {
       if (t.source == '115') {
         if (_cidStack.isEmpty) throw ApiException(0, '115 媒体库缺少 root_cid');
-        await widget.api.moveFile(
-          widget.file.id,
-          targetLibraryId: t.id,
-          targetCid: _cidStack.last.cid,
-        );
+        await widget.onMove(t.id, _cidStack.last.cid, null);
       } else {
-        await widget.api.moveFile(
-          widget.file.id,
-          targetLibraryId: t.id,
-          targetPath: _path,
-        );
+        await widget.onMove(t.id, null, _path);
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -361,7 +372,7 @@ class _MoveDialogState extends State<_MoveDialog> {
   @override
   Widget build(BuildContext context) {
     final sourceLib = _all
-        .where((l) => l.id == widget.file.libraryId)
+        .where((l) => l.id == widget.sourceLibraryId)
         .firstOrNull;
     final targets = sourceLib == null
         ? _all
@@ -383,7 +394,7 @@ class _MoveDialogState extends State<_MoveDialog> {
           ];
     return AlertDialog(
       backgroundColor: VelaColors.surface,
-      title: const Text('移动媒体文件', style: TextStyle(fontSize: 16)),
+      title: Text(widget.title, style: const TextStyle(fontSize: 16)),
       content: SizedBox(
         width: 560,
         child: _loadingLibs
@@ -396,7 +407,9 @@ class _MoveDialogState extends State<_MoveDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${widget.file.fileName} · ${formatBytes(widget.file.sizeBytes)}',
+                    widget.itemLabel,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 11,
                       color: VelaColors.muted,

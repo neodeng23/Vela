@@ -58,6 +58,7 @@ class _FoldersPageState extends State<FoldersPage> {
   final Set<int> _selectedIds = <int>{};
   bool _deleting = false;
   bool _moving = false;
+  bool _ctxBusy = false;
   int _targetLib = 0;
   LibraryScope? _boundScope;
   bool _started = false;
@@ -336,15 +337,17 @@ class _FoldersPageState extends State<FoldersPage> {
     _worksCtrl.load(reset: true);
   }
 
-  Future<void> _load(String path) async {
+  Future<void> _load(String path, {bool silent = false}) async {
     if (_libId == 0) return;
     final seq = ++_folderLoadSeq;
     final reqLibId = _libId;
     final pathChanged = path != _path;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final data = await widget.api.folders(reqLibId, path: path);
       if (!mounted || seq != _folderLoadSeq || reqLibId != _libId) return;
@@ -359,11 +362,333 @@ class _FoldersPageState extends State<FoldersPage> {
       }
     } catch (e) {
       if (!mounted || seq != _folderLoadSeq || reqLibId != _libId) return;
+      if (silent) return;
       setState(() {
         _error = friendlyError(e);
         _loading = false;
       });
     }
+  }
+
+  Future<void> _runCtxAction(Future<void> Function() action) async {
+    if (_ctxBusy) {
+      showSnack(context, '上一个操作还在进行中，请稍候');
+      return;
+    }
+    setState(() => _ctxBusy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _ctxBusy = false);
+    }
+  }
+
+  Future<void> _refreshAfterMediaChange() async {
+    if (_worksCtrl.libId != 0) {
+      await _worksCtrl.load(reset: true, silent: true);
+    }
+    if (mounted && !_worksMode) {
+      await _load(_path, silent: true);
+    }
+  }
+
+  Future<String?> _showCtxMenu(
+    Offset globalPos,
+    List<_CtxMenuItem> items,
+  ) async {
+    final overlayBox =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()
+            as RenderBox?;
+    if (overlayBox == null) return null;
+    final local = overlayBox.globalToLocal(globalPos);
+    final position = RelativeRect.fromLTRB(
+      local.dx,
+      local.dy,
+      overlayBox.size.width - local.dx,
+      overlayBox.size.height - local.dy,
+    );
+    const style = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w500,
+      color: VelaColors.fg,
+    );
+    const dangerColor = Color(0xFFFF8A80);
+    return showMenu<String>(
+      context: context,
+      position: position,
+      useRootNavigator: true,
+      color: VelaColors.surface2,
+      elevation: 12,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: VelaColors.border),
+      ),
+      constraints: const BoxConstraints(minWidth: 156),
+      items: [
+        for (final it in items)
+          PopupMenuItem<String>(
+            value: it.value,
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  it.icon,
+                  size: 17,
+                  color: it.danger ? dangerColor : VelaColors.muted,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  it.label,
+                  style: it.danger ? style.copyWith(color: dangerColor) : style,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _showWorkMenu(WorkCard w, Offset pos) async {
+    final action = await _showCtxMenu(pos, const [
+      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
+      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+    ]);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'scrape':
+        await _runCtxAction(() => _ctxScrape(w.id, w.title));
+        break;
+      case 'move':
+        await _runCtxAction(() => _ctxMoveWork(w));
+        break;
+      case 'delete':
+        await _runCtxAction(() => _ctxDeleteWork(w));
+        break;
+    }
+  }
+
+  Future<void> _showFolderMenu(FolderDir d, Offset pos) async {
+    final action = await _showCtxMenu(pos, const [
+      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
+      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+    ]);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'scrape':
+        showSnack(context, '文件夹暂不支持刮削，后续再完善');
+        break;
+      case 'move':
+        await _runCtxAction(() => _ctxMoveFolder(d));
+        break;
+      case 'delete':
+        await _runCtxAction(() => _ctxDeleteFolder(d));
+        break;
+    }
+  }
+
+  Future<void> _showFileMenu(FolderFile f, Offset pos) async {
+    final action = await _showCtxMenu(pos, const [
+      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
+      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+    ]);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'scrape':
+        await _runCtxAction(() => _ctxScrape(f.workId, f.displayTitle));
+        break;
+      case 'move':
+        await _runCtxAction(() => _ctxMoveFile(f));
+        break;
+      case 'delete':
+        await _runCtxAction(() => _ctxDeleteFile(f));
+        break;
+    }
+  }
+
+  Future<void> _ctxScrape(int workId, String title) async {
+    showSnack(context, '正在刮削「$title」…');
+    var ok = false;
+    String msg;
+    try {
+      final res = await widget.api.scrapeWork(workId);
+      final m = asMap(res);
+      final status = asStr(m['status']);
+      final sources = asMapList(m['sources'])
+          .map((s) {
+            final name = asStr(s['source']);
+            final st = asStr(s['status']);
+            final e = asStr(s['error']);
+            if (name.isEmpty) return '';
+            return e.isEmpty ? '$name: $st' : '$name: $st（$e）';
+          })
+          .where((e) => e.isNotEmpty)
+          .join('；');
+      if (status == 'ok') {
+        ok = true;
+        final n = m['fields'] is List ? (m['fields'] as List).length : 0;
+        msg = '刮削完成：更新 $n 个字段${sources.isEmpty ? '' : ' · $sources'}';
+      } else {
+        msg =
+            '刮削未生效：${status.isEmpty ? '未知状态' : status}${sources.isEmpty ? '' : ' · $sources'}';
+      }
+    } catch (e) {
+      msg = '刮削失败：${friendlyError(e)}';
+    }
+    if (!mounted) return;
+    showSnack(context, msg);
+    if (ok) await _refreshAfterMediaChange();
+  }
+
+  Future<void> _ctxDeleteWork(WorkCard w) async {
+    final ok = await confirmAction(
+      context,
+      title: '删除作品',
+      message: '将删除作品「${w.title}」的媒体文件。\n115 文件进入回收站，本地文件直接删除且不可恢复。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    var failed = 0;
+    try {
+      final res = await widget.api.batchWorks(
+        action: 'delete',
+        workIds: [w.id],
+      );
+      final map = asMap(res);
+      failed = asInt(map['failed']);
+      if (failed == 0 && map['results'] is List) {
+        for (final r in asMapList(map['results'])) {
+          if (!asBool(r['ok'])) failed++;
+        }
+      }
+    } catch (_) {
+      failed = 1;
+    }
+    if (!mounted) return;
+    showSnack(context, failed == 0 ? '已删除「${w.title}」' : '删除完成，$failed 项失败');
+    await _refreshAfterMediaChange();
+  }
+
+  Future<void> _ctxDeleteFile(FolderFile f) async {
+    final ok = await confirmAction(
+      context,
+      title: '删除媒体文件',
+      message:
+          '将删除「${f.displayTitle}」。\n115 文件进入回收站，本地文件直接删除且不可恢复；这是该作品最后一个文件时，作品记录一并删除。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await widget.api.deleteFile(f.fileId);
+      if (mounted) showSnack(context, '已删除「${f.displayTitle}」');
+    } catch (e) {
+      if (mounted) showSnack(context, '删除失败：${friendlyError(e)}');
+    }
+    await _refreshAfterMediaChange();
+  }
+
+  Future<void> _ctxDeleteFolder(FolderDir d) async {
+    final ok = await confirmAction(
+      context,
+      title: '删除文件夹',
+      message:
+          '将删除文件夹「${d.name}」及其中的全部文件（${d.count} 个）。\n115 进入回收站，本地文件夹直接删除且不可恢复。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      final res = await widget.api.deleteFolder(_libId, d.path);
+      if (!mounted) return;
+      final m = asMap(res);
+      showSnack(context, '已删除文件夹（${asInt(m['deleted_files'])} 个文件）');
+    } catch (e) {
+      if (mounted) showSnack(context, '删除文件夹失败：${friendlyError(e)}');
+    }
+    await _refreshAfterMediaChange();
+  }
+
+  Future<bool> _openMoveDialog({
+    required String title,
+    required String itemLabel,
+    required int sourceLibraryId,
+    required Future<void> Function(
+      int targetLib,
+      String? targetCid,
+      String? targetPath,
+    )
+    onMove,
+  }) async {
+    final ok = await showAppDialog<bool>(
+      context: context,
+      builder: (_) => MoveDialog(
+        api: widget.api,
+        title: title,
+        sourceLibraryId: sourceLibraryId,
+        itemLabel: itemLabel,
+        onMove: onMove,
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _ctxMoveWork(WorkCard w) async {
+    final moved = await _openMoveDialog(
+      title: '移动作品',
+      itemLabel: w.kind == 'series' ? '${w.title} · 剧集' : w.title,
+      sourceLibraryId: _libId,
+      onMove: (lib, cid, path) => widget.api.batchWorks(
+        action: 'move',
+        workIds: [w.id],
+        targetLibraryId: lib,
+        targetCid: cid,
+        targetPath: path,
+      ),
+    );
+    if (!moved || !mounted) return;
+    showSnack(context, '已移动「${w.title}」');
+    await _refreshAfterMediaChange();
+  }
+
+  Future<void> _ctxMoveFile(FolderFile f) async {
+    final moved = await _openMoveDialog(
+      title: '移动媒体文件',
+      itemLabel: f.displayTitle,
+      sourceLibraryId: _libId,
+      onMove: (lib, cid, path) => widget.api.moveFile(
+        f.fileId,
+        targetLibraryId: lib,
+        targetCid: cid,
+        targetPath: path,
+      ),
+    );
+    if (!moved || !mounted) return;
+    showSnack(context, '已移动「${f.displayTitle}」');
+    await _refreshAfterMediaChange();
+  }
+
+  Future<void> _ctxMoveFolder(FolderDir d) async {
+    final moved = await _openMoveDialog(
+      title: '移动文件夹',
+      itemLabel: '${d.name} · ${d.count} 个文件',
+      sourceLibraryId: _libId,
+      onMove: (lib, cid, path) => widget.api.moveFolder(
+        _libId,
+        d.path,
+        targetLibraryId: lib,
+        targetCid: cid,
+        targetPath: path,
+      ),
+    );
+    if (!moved || !mounted) return;
+    showSnack(context, '已移动文件夹「${d.name}」');
+    await _refreshAfterMediaChange();
   }
 
   void _goLib(int id) {
@@ -706,6 +1031,8 @@ class _FoldersPageState extends State<FoldersPage> {
                           dir: d,
                           onOpen: () => _load(d.path),
                           onEditCover: () => _editCover(d),
+                          onSecondaryTapDown: (details) =>
+                              _showFolderMenu(d, details.globalPosition),
                         ),
                       ),
                   ],
@@ -737,6 +1064,8 @@ class _FoldersPageState extends State<FoldersPage> {
                           onWorkRemoved: () {
                             if (mounted) unawaited(_load(_path));
                           },
+                          onSecondaryTapDown: (details) =>
+                              _showFileMenu(f, details.globalPosition),
                         ),
                       ),
                   ],
@@ -1021,6 +1350,8 @@ class _FoldersPageState extends State<FoldersPage> {
             selectedIds: _selectedIds,
             onLongPress: (item) =>
                 _toggleSelectItem(item, enterSelecting: true),
+            onSecondaryTapDown: (w, details) =>
+                _showWorkMenu(w, details.globalPosition),
             onTap: (w) {
               if (_selecting) {
                 _toggleSelectItem(w);
@@ -1174,136 +1505,147 @@ class _FolderCard extends StatelessWidget {
     required this.dir,
     required this.onOpen,
     required this.onEditCover,
+    this.onSecondaryTapDown,
   });
 
   final ApiClient api;
   final FolderDir dir;
   final VoidCallback onOpen;
   final VoidCallback onEditCover;
+  final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: VelaColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Stack(
-            children: [
-              InkWell(
-                onTap: onOpen,
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: dir.cover.isNotEmpty
-                      ? VelaImage(api: api, url: dir.cover)
-                      : Container(
-                          color: VelaColors.surface2,
-                          alignment: Alignment.center,
-                          child: Icon(
-                            Icons.folder_open,
-                            size: 40,
-                            color: VelaColors.accent.withValues(alpha: 0.6),
+    return GestureDetector(
+      onSecondaryTapDown: onSecondaryTapDown,
+      child: Container(
+        decoration: BoxDecoration(
+          color: VelaColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Stack(
+              children: [
+                InkWell(
+                  onTap: onOpen,
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: dir.cover.isNotEmpty
+                        ? VelaImage(api: api, url: dir.cover)
+                        : Container(
+                            color: VelaColors.surface2,
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.folder_open,
+                              size: 40,
+                              color: VelaColors.accent.withValues(alpha: 0.6),
+                            ),
                           ),
-                        ),
-                ),
-              ),
-              Positioned(
-                left: 8,
-                top: 8,
-                child: Container(
-                  padding: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(
-                    Icons.folder,
-                    size: 16,
-                    color: VelaColors.accent,
                   ),
                 ),
-              ),
-              Positioned(
-                right: 8,
-                bottom: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    '${dir.count} 个文件',
-                    style: const TextStyle(fontSize: 11, color: VelaColors.fg),
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Icon(
+                      Icons.folder,
+                      size: 16,
+                      color: VelaColors.accent,
+                    ),
                   ),
                 ),
-              ),
-              Positioned(
-                right: 8,
-                top: 8,
-                child: InkWell(
-                  onTap: onEditCover,
-                  borderRadius: BorderRadius.circular(999),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
+                      horizontal: 6,
+                      vertical: 2,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.7),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: Colors.white24),
+                      borderRadius: BorderRadius.circular(4),
                     ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.image, size: 12, color: Colors.white),
-                        SizedBox(width: 3),
-                        Text(
-                          '封面',
-                          style: TextStyle(fontSize: 10, color: Colors.white),
-                        ),
-                      ],
+                    child: Text(
+                      '${dir.count} 个文件',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: VelaColors.fg,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          InkWell(
-            onTap: onOpen,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    dir.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: InkWell(
+                    onTap: onEditCover,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.image, size: 12, color: Colors.white),
+                          SizedBox(width: 3),
+                          Text(
+                            '封面',
+                            style: TextStyle(fontSize: 10, color: Colors.white),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${dir.workCount} 部作品 · ${dir.count} 个文件',
-                    style: const TextStyle(fontSize: 11, color: VelaColors.dim),
-                  ),
-                ],
+                ),
+              ],
+            ),
+            InkWell(
+              onTap: onOpen,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      dir.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${dir.workCount} 部作品 · ${dir.count} 个文件',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: VelaColors.dim,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1314,10 +1656,12 @@ class _FolderFileCard extends StatelessWidget {
     required this.api,
     required this.file,
     this.onWorkRemoved,
+    this.onSecondaryTapDown,
   });
   final ApiClient api;
   final FolderFile file;
   final VoidCallback? onWorkRemoved;
+  final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
   Widget build(BuildContext context) {
@@ -1336,6 +1680,7 @@ class _FolderFileCard extends StatelessWidget {
         // 作品被删（返回 true）→ 重拉当前目录，别留一个点进去就 404 的卡片。
         if (removed == true) onWorkRemoved?.call();
       },
+      onSecondaryTapDown: onSecondaryTapDown,
       borderRadius: BorderRadius.circular(4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2071,4 +2416,12 @@ class _ContentWorksController extends ChangeNotifier {
     query = q;
     load(reset: true);
   }
+}
+
+class _CtxMenuItem {
+  const _CtxMenuItem(this.value, this.label, this.icon, {this.danger = false});
+  final String value;
+  final String label;
+  final IconData icon;
+  final bool danger;
 }

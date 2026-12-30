@@ -1,0 +1,360 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vela_desktop/api.dart';
+import 'package:vela_desktop/desktop_state.dart';
+import 'package:vela_desktop/library_scope.dart';
+import 'package:vela_desktop/pages/folders_page.dart';
+import 'package:vela_desktop/theme.dart';
+
+Map<String, dynamic> _libJson(int id, String name, String kind) => {
+  'id': id,
+  'name': name,
+  'kind': kind,
+  'source': 'local',
+  'video_count': 10,
+  'matched_count': 10,
+  'unmatched_count': 0,
+  'root_cid': '',
+  'root_path': '/tmp/vela-ctx-test',
+  'scan_settings': <String, dynamic>{},
+  'region': '',
+};
+
+Map<String, dynamic> _cardJson(int id, String title) => {
+  'id': id,
+  'kind': 'movie',
+  'title': title,
+  'year': 2025,
+  'jav_number': '',
+  'rating': 0,
+  'duration_sec': 3600,
+  'cover_shape': 'portrait',
+  'poster_id': 0,
+  'poster': '',
+  'position_sec': 0,
+  'progress_duration': 0,
+  'finished': false,
+};
+
+class _MockState {
+  final List<Map<String, dynamic>> scrapeCalls = [];
+  final List<Map<String, dynamic>> batchCalls = [];
+  final List<Map<String, dynamic>> folderDeleteCalls = [];
+  final List<Map<String, dynamic>> folderMoveCalls = [];
+  int worksRequests = 0;
+  int folderRequests = 0;
+
+  Future<void> handle(HttpRequest req) async {
+    final path = req.uri.path;
+    final query = req.uri.queryParameters;
+    String body = '';
+    if (req.method != 'GET') {
+      body = await utf8.decoder.bind(req).join();
+    }
+    Object? payload;
+    try {
+      if (req.method == 'GET' && path == '/api/libraries') {
+        payload = {
+          'items': [_libJson(8, '影视', 'movie')],
+        };
+      } else if (req.method == 'GET' && path == '/api/works') {
+        worksRequests++;
+        payload = {
+          'items': [_cardJson(101, '片A')],
+          'total': 1,
+          'page': 1,
+          'limit': 120,
+        };
+      } else if (req.method == 'POST' && path == '/api/works/101/scrape') {
+        scrapeCalls.add(
+          body.isEmpty
+              ? {}
+              : Map<String, dynamic>.from(jsonDecode(body) as Map),
+        );
+        payload = {
+          'status': 'ok',
+          'fields': ['title', 'poster'],
+          'sources': [
+            {'source': 'tmdb', 'status': 'ok'},
+          ],
+        };
+      } else if (req.method == 'POST' && path == '/api/works/batch') {
+        batchCalls.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        payload = {
+          'ok': true,
+          'failed': 0,
+          'results': [
+            {'work_id': 101, 'ok': true},
+          ],
+        };
+      } else if (req.method == 'GET' && path == '/api/libraries/8/folders') {
+        folderRequests++;
+        payload = {
+          'library_id': 8,
+          'library_name': '影视',
+          'path': query['path'] ?? '',
+          'segments': <dynamic>[],
+          'dirs': [
+            {
+              'name': '剧集A',
+              'path': '剧集A',
+              'count': 2,
+              'work_count': 1,
+              'cover': '',
+              'cover_mode': '',
+              'cover_work_id': 0,
+            },
+          ],
+          'files': [
+            {
+              'file_id': 11,
+              'work_id': 101,
+              'file_name': 'a.mp4',
+              'title': '文件A',
+              'kind': 'movie',
+              'relative_path': 'a.mp4',
+              'poster_id': 0,
+              'poster': '',
+              'cover_shape': 'portrait',
+              'year': 2025,
+              'duration_sec': 3600,
+              'series_title': '',
+              'episode_number': 0,
+            },
+          ],
+        };
+      } else if (req.method == 'POST' &&
+          path == '/api/libraries/8/folders/delete') {
+        folderDeleteCalls.add(
+          Map<String, dynamic>.from(jsonDecode(body) as Map),
+        );
+        payload = {'ok': true, 'deleted_files': 2, 'deleted_works': 1};
+      } else if (req.method == 'POST' &&
+          path == '/api/libraries/8/folders/move') {
+        folderMoveCalls.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+        payload = {
+          'ok': true,
+          'moved_files': 2,
+          'library_id': 8,
+          'relative_path': '剧集A',
+        };
+      } else if (req.method == 'GET' && path == '/api/fs/browse') {
+        payload = {'dirs': <dynamic>[]};
+      } else if (req.method == 'GET' && path == '/api/tags') {
+        payload = {'items': <dynamic>[]};
+      } else if (req.method == 'GET' && path == '/api/libraries/8/categories') {
+        payload = {'items': <dynamic>[]};
+      } else if (req.method == 'GET' && path.startsWith('/image/')) {
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+        return;
+      } else if (req.method != 'GET') {
+        payload = {'ok': true};
+      } else {
+        payload = {'items': <dynamic>[]};
+      }
+      final bytes = utf8.encode(jsonEncode(payload));
+      req.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..headers.contentLength = bytes.length
+        ..add(bytes);
+      await req.response.close();
+    } catch (_) {
+      try {
+        await req.response.close();
+      } catch (_) {}
+    }
+  }
+}
+
+Future<void> _pumpReal(WidgetTester tester, int ms) async {
+  final end = DateTime.now().add(Duration(milliseconds: ms));
+  while (DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    await tester.pump(const Duration(milliseconds: 40));
+  }
+  await tester.pump();
+}
+
+Future<void> _waitUntil(
+  WidgetTester tester,
+  bool Function() cond, {
+  int timeoutMs = 8000,
+}) async {
+  final end = DateTime.now().add(Duration(milliseconds: timeoutMs));
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump();
+    if (cond()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+  }
+  await tester.pump();
+}
+
+Future<void> _openFoldersPage(WidgetTester tester, _MockState mock) async {
+  final dir = Directory.systemTemp.createTempSync('vela_ctx_menu_test_');
+  DesktopStateStore.debugPathOverride =
+      '${dir.path}${Platform.pathSeparator}desktop_state.json';
+  addTearDown(() {
+    DesktopStateStore.debugPathOverride = null;
+    try {
+      dir.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen(mock.handle, onError: (_) {});
+  addTearDown(() => server.close(force: true));
+  final api = ApiClient('http://127.0.0.1:${server.port}');
+  addTearDown(api.close);
+  final scope = LibraryScope(api);
+  await scope.load();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildVelaTheme(),
+      home: Scaffold(
+        body: FoldersPage(api: api, scope: scope),
+      ),
+    ),
+  );
+  await _waitUntil(tester, () => find.text('片A').evaluate().isNotEmpty);
+  await _pumpReal(tester, 300);
+}
+
+Future<void> _rightClick(WidgetTester tester, Finder finder) async {
+  await tester.tap(
+    finder,
+    buttons: kSecondaryButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(() {
+    HttpOverrides.global = null;
+  });
+
+  testWidgets('作品卡片右键：菜单样式齐全，刮削直接走默认接口不弹窗', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+
+      await _rightClick(tester, find.text('片A'));
+      expect(find.text('刮削'), findsOneWidget);
+      expect(find.text('移动'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
+      await tester.tap(find.text('刮削'));
+      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
+
+      expect(mock.scrapeCalls, hasLength(1));
+      expect(mock.scrapeCalls.first, isEmpty);
+      expect(find.textContaining('刮削完成'), findsOneWidget);
+      expect(find.text('刮削'), findsNothing, reason: '默认刮削不弹刮削面板');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
+  testWidgets('作品卡片右键删除：确认后走批量删除接口并刷新', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+      final before = mock.worksRequests;
+
+      await _rightClick(tester, find.text('片A'));
+      await tester.tap(find.text('删除'));
+      await _pumpReal(tester, 300);
+      expect(find.text('删除作品'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await _waitUntil(tester, () => mock.batchCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
+
+      expect(mock.batchCalls.first['action'], 'delete');
+      expect(mock.batchCalls.first['work_ids'], [101]);
+      expect(mock.worksRequests, greaterThan(before));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
+  testWidgets('文件夹右键：刮削提示不支持；删除/移动走文件夹接口', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+
+      await tester.tap(find.text('文件夹').first);
+      await _waitUntil(tester, () => find.text('剧集A').evaluate().isNotEmpty);
+      await _pumpReal(tester, 300);
+
+      // 文件夹刮削：只提示，不调接口。
+      await _rightClick(tester, find.text('剧集A'));
+      await tester.tap(find.text('刮削'));
+      await _pumpReal(tester, 300);
+      expect(find.textContaining('文件夹暂不支持'), findsOneWidget);
+      expect(mock.scrapeCalls, isEmpty);
+
+      // 文件夹删除：确认后调文件夹删除接口。
+      await _rightClick(tester, find.text('剧集A'));
+      await tester.tap(find.text('删除'));
+      await _pumpReal(tester, 300);
+      expect(find.text('删除文件夹'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await _waitUntil(tester, () => mock.folderDeleteCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
+      expect(mock.folderDeleteCalls.first['path'], '剧集A');
+
+      // 文件夹移动：复用移动弹窗，提交后调文件夹移动接口。
+      await _rightClick(tester, find.text('剧集A'));
+      await tester.tap(find.text('移动'));
+      await _pumpReal(tester, 500);
+      expect(find.text('移动文件夹'), findsOneWidget);
+      expect(find.textContaining('剧集A · 2 个文件'), findsOneWidget);
+      await _waitUntil(tester, () => find.text('移动到此处').evaluate().isNotEmpty);
+      await tester.tap(find.text('移动到此处'));
+      await _waitUntil(tester, () => mock.folderMoveCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
+      expect(mock.folderMoveCalls.first['path'], '剧集A');
+      expect(mock.folderMoveCalls.first['target_library_id'], 8);
+      expect(mock.folderMoveCalls.first['target_path'], '');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
+  testWidgets('文件夹内单个媒体右键：刮削/删除走单文件接口', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+
+      await tester.tap(find.text('文件夹').first);
+      await _waitUntil(tester, () => find.text('文件A').evaluate().isNotEmpty);
+      await _pumpReal(tester, 300);
+
+      await _rightClick(tester, find.text('文件A'));
+      await tester.tap(find.text('刮削'));
+      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
+      await _pumpReal(tester, 300);
+      expect(mock.scrapeCalls, hasLength(1));
+
+      await _rightClick(tester, find.text('文件A'));
+      await tester.tap(find.text('删除'));
+      await _pumpReal(tester, 300);
+      expect(find.text('删除媒体文件'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+}

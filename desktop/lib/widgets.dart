@@ -180,6 +180,7 @@ class PosterCard extends StatelessWidget {
     required this.onTap,
     this.shape,
     this.onLongPress,
+    this.onSecondaryTapDown,
     this.selecting = false,
     this.selected = false,
   });
@@ -189,6 +190,7 @@ class PosterCard extends StatelessWidget {
   final VoidCallback onTap;
   final String? shape;
   final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
   final bool selecting;
   final bool selected;
 
@@ -210,6 +212,7 @@ class PosterCard extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
+      onSecondaryTapDown: onSecondaryTapDown,
       borderRadius: BorderRadius.circular(4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -372,6 +375,7 @@ class PosterGridSliver extends StatelessWidget {
     required this.onTap,
     this.padding = EdgeInsets.zero,
     this.onLongPress,
+    this.onSecondaryTapDown,
     this.selecting = false,
     this.selectedIds = const <int>{},
   });
@@ -381,6 +385,8 @@ class PosterGridSliver extends StatelessWidget {
   final void Function(WorkCard item) onTap;
   final EdgeInsets padding;
   final void Function(WorkCard item)? onLongPress;
+  final void Function(WorkCard item, TapDownDetails details)?
+  onSecondaryTapDown;
   final bool selecting;
   final Set<int> selectedIds;
 
@@ -430,6 +436,9 @@ class PosterGridSliver extends StatelessWidget {
                             onLongPress: onLongPress == null
                                 ? null
                                 : () => onLongPress!(chunk[c]),
+                            onSecondaryTapDown: onSecondaryTapDown == null
+                                ? null
+                                : (d) => onSecondaryTapDown!(chunk[c], d),
                           )
                         : const SizedBox.shrink(),
                   ),

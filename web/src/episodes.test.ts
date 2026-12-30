@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SeriesDetail } from './api'
-import { flattenSeriesEpisodes, nextEpisodeAfter } from './episodes'
+import { episodeNeighbors, flattenSeriesEpisodes, nextEpisodeAfter, previousEpisodeBefore } from './episodes'
 
 const series = {
   id: 1,
@@ -32,5 +32,17 @@ describe('episodes', () => {
     expect(nextEpisodeAfter(series, 21)).toBeNull()
     expect(nextEpisodeAfter(series, 999)).toBeNull()
     expect(nextEpisodeAfter(undefined, 11)).toBeNull()
+  })
+
+  it('finds previous/next episode and count across seasons', () => {
+    expect(previousEpisodeBefore(series, 11)).toBeNull()
+    expect(previousEpisodeBefore(series, 12)?.episode.id).toBe(11)
+    expect(previousEpisodeBefore(series, 21)).toMatchObject({ seasonIndex: 0, episode: { id: 12 } })
+    expect(previousEpisodeBefore(series, 999)).toBeNull()
+    expect(episodeNeighbors(series, 12)).toMatchObject({
+      prev: { episode: { id: 11 } },
+      next: { seasonIndex: 1, episode: { id: 21 } },
+      count: 3,
+    })
   })
 })

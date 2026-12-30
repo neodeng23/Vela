@@ -36,11 +36,15 @@ class WorkDetailPage extends StatefulWidget {
     required this.api,
     required this.workId,
     required this.title,
+    this.autoplay = false,
   });
 
   final ApiClient api;
   final int workId;
   final String title;
+
+  /// Only set when moving to the adjacent episode from an active player.
+  final bool autoplay;
 
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
@@ -52,10 +56,12 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   bool _loading = true;
   String? _error;
   WorkDetail? _detail;
+  SeriesDetail? _seriesDetail;
   MediaFileRef? _activeFile;
   bool _editing = false;
   bool _descExpanded = false;
   bool _redirecting = false;
+  bool _autoplayConsumed = false;
 
   @override
   void initState() {
@@ -106,12 +112,32 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         final updated = d.files.where((f) => f.id == nextActive!.id).toList();
         nextActive = updated.isEmpty ? null : updated.first;
       }
+      if (nextActive == null && widget.autoplay && !_autoplayConsumed) {
+        nextActive = d.files
+            .where((f) => f.valid != 0 && f.fileKind == 'video')
+            .firstOrNull;
+        _autoplayConsumed = true;
+      }
       setState(() {
         _detail = d;
         _activeFile = nextActive;
         _error = null;
         _loading = false;
       });
+      if (d.kind == 'episode' && d.seriesId > 0) {
+        final wantId = d.id;
+        unawaited(
+          widget.api
+              .series(d.seriesId)
+              .then((s) {
+                if (!mounted || _detail?.id != wantId) return;
+                setState(() => _seriesDetail = s);
+              })
+              .catchError((Object _) {}),
+        );
+      } else {
+        _seriesDetail = null;
+      }
       final trackTarget =
           nextActive ??
           d.files
@@ -169,6 +195,19 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     if (mounted) _load(silent: true);
   }
 
+  void _openEpisode(SeriesEpisode ep) {
+    Navigator.of(context).pushReplacement(
+      velaPageRoute<void>(
+        builder: (_) => WorkDetailPage(
+          api: widget.api,
+          workId: ep.id,
+          title: ep.title,
+          autoplay: true,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return _loading
@@ -208,6 +247,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         .where((f) => f.valid != 0 && f.fileKind == 'video')
         .toList();
     final videos = d.files.where((f) => f.fileKind == 'video').toList();
+    final series = d.kind == 'episode' && d.seriesId > 0 ? _seriesDetail : null;
+    final prevEp = series == null ? null : previousEpisodeBefore(series, d.id);
+    final nextEp = series == null ? null : nextEpisodeAfter(series, d.id);
+    final epCount =
+        series?.seasons
+            .expand((s) => s.episodes)
+            .where((e) => e.id > 0)
+            .length ??
+        0;
     final resume = _resumePosition(d);
     final seen = <int>{};
     final persons = d.persons.where((p) => seen.add(p.id)).toList();
@@ -341,6 +389,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   files: d.files
                       .where((f) => f.valid != 0 && f.fileKind == 'video')
                       .toList(),
+                  episodeNav: epCount > 1,
+                  onPrevEpisode: prevEp == null
+                      ? null
+                      : () => _openEpisode(prevEp.episode),
+                  onNextEpisode: nextEp == null
+                      ? null
+                      : () => _openEpisode(nextEp.episode),
                   trackSelection: _trackSelection,
                   onSwitchFile: (f) {
                     setState(() => _activeFile = f);

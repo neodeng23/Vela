@@ -31,6 +31,9 @@ class PlayerPanel extends StatefulWidget {
     this.files = const [],
     this.onSwitchFile,
     this.onEnded,
+    this.episodeNav = false,
+    this.onPrevEpisode,
+    this.onNextEpisode,
     required this.trackSelection,
   });
 
@@ -43,6 +46,11 @@ class PlayerPanel extends StatefulWidget {
 
   /// Fired once when the current media reaches its end (auto-next hook).
   final VoidCallback? onEnded;
+
+  /// 剧集播放时显示上一集/下一集按钮（null 表示到头，按钮置灰）。
+  final bool episodeNav;
+  final VoidCallback? onPrevEpisode;
+  final VoidCallback? onNextEpisode;
 
   /// 详情卡片与播放器共用的音轨/字幕选择状态。
   final TrackSelection trackSelection;
@@ -894,12 +902,26 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                         final next = widget.files[_discIndex - 1];
                         widget.onSwitchFile?.call(next);
                       }, enabled: _discIndex > 0),
+                    if (widget.episodeNav)
+                      _controlButton(
+                        Icons.chevron_left,
+                        '上一集',
+                        widget.onPrevEpisode ?? () {},
+                        enabled: widget.onPrevEpisode != null,
+                      ),
                     _controlButton(
                       _playing ? Icons.pause : Icons.play_arrow,
                       _playing ? '暂停（空格）' : '播放（空格）',
                       () => unawaited(_togglePlay()),
                       size: 26,
                     ),
+                    if (widget.episodeNav)
+                      _controlButton(
+                        Icons.chevron_right,
+                        '下一集',
+                        widget.onNextEpisode ?? () {},
+                        enabled: widget.onNextEpisode != null,
+                      ),
                     if (widget.files.length > 1 && widget.onSwitchFile != null)
                       _controlButton(
                         Icons.skip_next,

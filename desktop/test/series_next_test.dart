@@ -40,4 +40,21 @@ void main() {
     expect(nextEpisodeAfter(d, 21), isNull);
     expect(nextEpisodeAfter(d, 999), isNull);
   });
+
+  test(
+    'previousEpisodeBefore walks episodes across seasons and skips id 0',
+    () {
+      final d = _series();
+      expect(previousEpisodeBefore(d, 11), isNull);
+      final prev = previousEpisodeBefore(d, 12);
+      expect(prev?.episode.id, 11);
+      expect(prev?.seasonIndex, 0);
+
+      final cross = previousEpisodeBefore(d, 21);
+      expect(cross?.episode.id, 12);
+      expect(cross?.seasonIndex, 0);
+
+      expect(previousEpisodeBefore(d, 999), isNull);
+    },
+  );
 }

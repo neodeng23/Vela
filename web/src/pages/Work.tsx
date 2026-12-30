@@ -6,7 +6,7 @@ import { api, type SeriesDetail, type WorkDetail, type WorkList } from '../api'
 import { ScrapeDialog } from '../Scrape'
 import { EmptyState, PosterGrid, PosterGridSkeleton, SectionTitle } from '../components'
 import PlayerPanel from './Player'
-import { nextEpisodeAfter } from '../episodes'
+import { episodeNeighbors } from '../episodes'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAppBack } from '../useAppBack'
@@ -178,13 +178,23 @@ export function WorkPage() {
   if (detail.error) return <div className="py-8 text-sm text-red-400">加载失败：{String(detail.error)}</div>
   const w = detail.data!
   const videos = files.filter((f) => f.file_kind === 'video')
-  const nextEpisode = isEpisode ? nextEpisodeAfter(series.data, w.id) : null
-  const handleEnded = () => {
+  const neighbors = isEpisode ? episodeNeighbors(series.data, w.id) : null
+  const prevEpisode = neighbors?.prev ?? null
+  const nextEpisode = neighbors?.next ?? null
+  const hasEpisodeNav = isEpisode && (neighbors?.count ?? 0) > 1
+  const playEpisode = (pos: { episode: { id: number } } | null) => {
+    if (!pos) return
     void qc.invalidateQueries({ queryKey: ['work', workId] })
     if (w.series_id) void qc.invalidateQueries({ queryKey: ['series', w.series_id] })
+    navigate({ href: `/work/${pos.episode.id}?autoplay=1` })
+  }
+  const handleEnded = () => {
     if (autoNext && nextEpisode) {
-      navigate({ href: `/work/${nextEpisode.episode.id}?autoplay=1` })
+      playEpisode(nextEpisode)
+      return
     }
+    void qc.invalidateQueries({ queryKey: ['work', workId] })
+    if (w.series_id) void qc.invalidateQueries({ queryKey: ['series', w.series_id] })
   }
   const openPlayer = (fileId?: number) => {
     setEditing(false)
@@ -278,7 +288,15 @@ export function WorkPage() {
               <X className="h-3.5 w-3.5" /> 收起播放器
             </button>
           </div>
-          <PlayerPanel workId={String(w.id)} initialFileId={playerFileId} onClose={closePlayer} onEnded={handleEnded} />
+          <PlayerPanel
+            workId={String(w.id)}
+            initialFileId={playerFileId}
+            onClose={closePlayer}
+            onEnded={handleEnded}
+            episodeNav={hasEpisodeNav}
+            onPrevEpisode={prevEpisode ? () => playEpisode(prevEpisode) : undefined}
+            onNextEpisode={nextEpisode ? () => playEpisode(nextEpisode) : undefined}
+          />
         </section>
       ) : null}
       <WorkHero work={w} videos={videos} editing={editing} onToggleEdit={() => setEditing((v) => !v)} onPlay={openPlayer} />

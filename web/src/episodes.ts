@@ -23,3 +23,31 @@ export function nextEpisodeAfter(series: SeriesDetail | undefined, currentId: nu
   if (idx < 0 || idx + 1 >= all.length) return null
   return all[idx + 1]
 }
+
+export type EpisodeNeighbors = {
+  prev: EpisodePosition | null
+  next: EpisodePosition | null
+  count: number
+}
+
+/** Previous/next episode in season order, plus total playable episode count. */
+export function episodeNeighbors(
+  series: SeriesDetail | undefined,
+  currentId: number,
+): EpisodeNeighbors {
+  const all = flattenSeriesEpisodes(series)
+  const idx = all.findIndex((p) => p.episode.id === currentId)
+  if (idx < 0) return { prev: null, next: null, count: all.length }
+  return {
+    prev: idx > 0 ? all[idx - 1] : null,
+    next: idx + 1 < all.length ? all[idx + 1] : null,
+    count: all.length,
+  }
+}
+
+export function previousEpisodeBefore(
+  series: SeriesDetail | undefined,
+  currentId: number,
+): EpisodePosition | null {
+  return episodeNeighbors(series, currentId).prev
+}

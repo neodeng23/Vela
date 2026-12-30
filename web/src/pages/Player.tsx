@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ChevronLeft, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { fmtClock } from '../api'
 import { patchPlayPrefs } from '../prefs'
 import { useMonitorFullscreen } from '../fullscreen'
@@ -18,7 +18,7 @@ import { useWebFullscreen } from './player/useWebFullscreen'
 import { useScreenshot } from './player/useScreenshot'
 import { useGestures } from './player/useGestures'
 
-export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void }) {
+export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded, episodeNav = false, onPrevEpisode, onNextEpisode }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void; episodeNav?: boolean; onPrevEpisode?: () => void; onNextEpisode?: () => void }) {
   const refs = usePlayerRefs()
   const { videoRef, containerRef, prefsRef } = refs
   const onEndedRef = useRef(onEnded)
@@ -339,9 +339,33 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
                     <SkipBack className="h-4.5 w-4.5" />
                   </button>
                 ) : null}
+                {episodeNav ? (
+                  <button
+                    type="button"
+                    onClick={onPrevEpisode}
+                    disabled={!onPrevEpisode}
+                    title="上一集"
+                    aria-label="上一集"
+                    className={`${ctlBtn} disabled:opacity-30`}
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                ) : null}
                 <button type="button" onClick={togglePlay} title="播放/暂停 (空格)" aria-label={playing ? '暂停' : '播放'} className={ctlBtn}>
                   {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
                 </button>
+                {episodeNav ? (
+                  <button
+                    type="button"
+                    onClick={onNextEpisode}
+                    disabled={!onNextEpisode}
+                    title="下一集"
+                    aria-label="下一集"
+                    className={`${ctlBtn} disabled:opacity-30`}
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                ) : null}
                 {hasDiscs ? (
                   <button
                     type="button"

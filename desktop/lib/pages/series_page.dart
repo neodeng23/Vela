@@ -81,10 +81,14 @@ class _SeriesPageState extends State<SeriesPage> {
     final next = d == null ? null : nextEpisodeAfter(d, ep.id);
     unawaited(_load(silent: true));
     if (!_autoNext || next == null) return;
-    if (next.seasonIndex != _seasonIdx) {
-      setState(() => _seasonIdx = next.seasonIndex);
+    _playEpisodeAt(next);
+  }
+
+  void _playEpisodeAt(({SeriesEpisode episode, int seasonIndex}) pos) {
+    if (pos.seasonIndex != _seasonIdx) {
+      setState(() => _seasonIdx = pos.seasonIndex);
     }
-    unawaited(_playEpisode(next.episode));
+    unawaited(_playEpisode(pos.episode));
   }
 
   @override
@@ -349,6 +353,19 @@ class _SeriesPageState extends State<SeriesPage> {
         const SizedBox(height: 6),
         Builder(
           builder: (context) {
+            final series = _detail;
+            final prevEp = series == null
+                ? null
+                : previousEpisodeBefore(series, ep.id);
+            final nextEp = series == null
+                ? null
+                : nextEpisodeAfter(series, ep.id);
+            final epCount =
+                series?.seasons
+                    .expand((s) => s.episodes)
+                    .where((e) => e.id > 0)
+                    .length ??
+                0;
             final panel = PlayerPanel(
               key: ValueKey(file.id),
               api: widget.api,
@@ -358,6 +375,13 @@ class _SeriesPageState extends State<SeriesPage> {
               files: playable,
               trackSelection: ts,
               onEnded: _handleEpisodeEnded,
+              episodeNav: epCount > 1,
+              onPrevEpisode: prevEp == null
+                  ? null
+                  : () => _playEpisodeAt(prevEp),
+              onNextEpisode: nextEp == null
+                  ? null
+                  : () => _playEpisodeAt(nextEp),
               onSwitchFile: (next) {
                 setState(() => _playingFile = next);
                 unawaited(ts.setFile(next.id, progress: d.progress));
@@ -822,6 +846,22 @@ class _EpisodeRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The episode preceding [episodeId] across the series' seasons in order.
+({SeriesEpisode episode, int seasonIndex})? previousEpisodeBefore(
+  SeriesDetail d,
+  int episodeId,
+) {
+  ({SeriesEpisode episode, int seasonIndex})? prev;
+  for (var si = 0; si < d.seasons.length; si++) {
+    for (final ep in d.seasons[si].episodes) {
+      if (ep.id <= 0) continue;
+      if (ep.id == episodeId) return prev;
+      prev = (episode: ep, seasonIndex: si);
+    }
+  }
+  return null;
 }
 
 /// The episode following [episodeId] across the series' seasons in order.

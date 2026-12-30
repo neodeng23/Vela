@@ -801,85 +801,73 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: DragToMoveArea(
-              child: Row(
-                children: [
-                  const SizedBox(width: 16),
-                  const Text(
-                    'VELA',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 2.5,
-                      color: VelaColors.fg,
-                    ),
-                  ),
-                  SizedBox(width: canPop ? 6 : 24),
-                  if (canPop) VelaBackButton(onPressed: onBack),
-                  SizedBox(width: canPop ? 4 : 0),
-                  if (onTab != null)
-                    for (var i = 0; i < _tabs.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: InkWell(
-                          key: shellTabButtonKey(i),
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: () => onTab!(i),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tab == i
-                                  ? VelaColors.surface2
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _tabs[i].$1,
-                                  size: 17,
-                                  color: tab == i
-                                      ? VelaColors.fg
-                                      : VelaColors.muted,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  _tabs[i].$2,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: tab == i
-                                        ? VelaColors.fg
-                                        : VelaColors.muted,
-                                    fontWeight: tab == i
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                  if (subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Text(
-                        subtitle!,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: VelaColors.dim,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+          const SizedBox(width: 16),
+          const Text(
+            'VELA',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 2.5,
+              color: VelaColors.fg,
             ),
           ),
+          SizedBox(width: canPop ? 6 : 24),
+          if (canPop) VelaBackButton(onPressed: onBack),
+          SizedBox(width: canPop ? 4 : 0),
+          if (onTab != null)
+            for (var i = 0; i < _tabs.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: InkWell(
+                  key: shellTabButtonKey(i),
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => onTab!(i),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tab == i
+                          ? VelaColors.surface2
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _tabs[i].$1,
+                          size: 17,
+                          color: tab == i ? VelaColors.fg : VelaColors.muted,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _tabs[i].$2,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: tab == i ? VelaColors.fg : VelaColors.muted,
+                            fontWeight: tab == i
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          if (subtitle != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(
+                subtitle!,
+                style: const TextStyle(fontSize: 12, color: VelaColors.dim),
+              ),
+            ),
+          // 仅空白区域承接窗口拖动/双击最大化：DragToMoveArea 带 onDoubleTap，
+          // 放按钮的子级会让单击等待双击超时（约 300ms）才触发。
+          const Expanded(child: DragToMoveArea(child: SizedBox.expand())),
           const WindowControls(),
         ],
       ),

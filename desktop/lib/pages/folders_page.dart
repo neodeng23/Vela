@@ -377,16 +377,21 @@ class _FoldersPageState extends State<FoldersPage> {
     _syncWorksController();
   }
 
-  void _openWork(WorkCard w) {
+  Future<void> _openWork(WorkCard w) async {
     // 返回时不刷新列表：随机种子已固定，重拉会换一批影片、也丢滚动位置。
     // 剧集卡进剧集详情页：剧集作品本身没有媒体源。
-    Navigator.of(context).push(
-      velaPageRoute<void>(
+    final removed = await Navigator.of(context).push<bool>(
+      velaPageRoute<bool>(
         builder: (_) => w.isSeries
             ? SeriesPage(api: widget.api, seriesId: w.id, title: w.title)
             : WorkDetailPage(api: widget.api, workId: w.id, title: w.title),
       ),
     );
+    // 详情页里作品被删除（或改名到无作品）会带 true 返回：静默重拉当前页，
+    // 保留排序/随机种子/滚动位置，只让已删卡片消失。
+    if (removed == true && mounted && _worksMode) {
+      await _worksCtrl.load(reset: true, silent: true);
+    }
   }
 
   @override
@@ -726,7 +731,13 @@ class _FoldersPageState extends State<FoldersPage> {
                     for (final f in _data!.files)
                       SizedBox(
                         width: width,
-                        child: _FolderFileCard(api: widget.api, file: f),
+                        child: _FolderFileCard(
+                          api: widget.api,
+                          file: f,
+                          onWorkRemoved: () {
+                            if (mounted) unawaited(_load(_path));
+                          },
+                        ),
                       ),
                   ],
                 );
@@ -1299,17 +1310,22 @@ class _FolderCard extends StatelessWidget {
 }
 
 class _FolderFileCard extends StatelessWidget {
-  const _FolderFileCard({required this.api, required this.file});
+  const _FolderFileCard({
+    required this.api,
+    required this.file,
+    this.onWorkRemoved,
+  });
   final ApiClient api;
   final FolderFile file;
+  final VoidCallback? onWorkRemoved;
 
   @override
   Widget build(BuildContext context) {
     final shape = file.coverShape == 'landscape' ? 3 / 2 : 2 / 3;
     return InkWell(
-      onTap: () {
-        Navigator.of(context).push(
-          velaPageRoute<void>(
+      onTap: () async {
+        final removed = await Navigator.of(context).push<bool>(
+          velaPageRoute<bool>(
             builder: (_) => WorkDetailPage(
               api: api,
               workId: file.workId,
@@ -1317,6 +1333,8 @@ class _FolderFileCard extends StatelessWidget {
             ),
           ),
         );
+        // 作品被删（返回 true）→ 重拉当前目录，别留一个点进去就 404 的卡片。
+        if (removed == true) onWorkRemoved?.call();
       },
       borderRadius: BorderRadius.circular(4),
       child: Column(
@@ -1935,14 +1953,16 @@ class _ContentWorksController extends ChangeNotifier {
     }
   }
 
-  Future<void> load({bool reset = false}) async {
+  Future<void> load({bool reset = false, bool silent = false}) async {
     if (libId == 0 || _disposed) return;
     if (reset) {
-      loading = true;
-      loadingMore = false;
-      error = null;
-      page = 1;
-      _notify();
+      if (!silent) {
+        loading = true;
+        loadingMore = false;
+        error = null;
+        page = 1;
+        _notify();
+      }
     } else {
       if (loading || loadingMore || !hasMore) return;
       loadingMore = true;
@@ -1978,12 +1998,15 @@ class _ContentWorksController extends ChangeNotifier {
       hasMore = items.length < data.total;
       loading = false;
       loadingMore = false;
+      error = null;
       _notify();
     } catch (e) {
       if (_disposed || seq != _loadSeq) return;
+      loadingMore = false;
+      // 静默刷新失败就保留原列表，不把整页切到错误态。
+      if (reset && silent) return;
       error = '$e';
       loading = false;
-      loadingMore = false;
       _notify();
     }
   }

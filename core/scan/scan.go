@@ -144,7 +144,7 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 	if lib.Source == "115" {
 		snaps, err = s.snapshot115(ctx, lib, existing, progress)
 	} else {
-		snaps, err = s.snapshotLocal(ctx, lib)
+		snaps, err = s.snapshotLocal(ctx, lib, progress)
 	}
 	msListing := time.Since(listingStart).Milliseconds()
 	if err != nil {

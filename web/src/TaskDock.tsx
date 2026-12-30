@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react'
 import { api, type Job, type Library } from './api'
-import { finishedJobsBetween, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressBadge, jobProgressInfo } from './jobProgress'
 import { useNowTick } from './useNow'
 import { JobProgressBar, jobStatus, jobSummary, jobTitle } from './pages/admin/jobDisplay'
 
@@ -148,7 +148,7 @@ export function TaskDock() {
     const hasActive = active.length > 0
     const title = hasActive
       ? active.length === 1
-        ? `${jobTitle(firstActive, libraries)}${firstActiveInfo!.pct !== null ? ` ${firstActiveInfo!.pct}%` : ' · 进行中'}`
+        ? `${jobTitle(firstActive, libraries)} · ${jobProgressBadge(firstActiveInfo!)}`
         : `${active.length} 个任务运行中`
       : firstRecent
         ? `${jobTitle(firstRecent, libraries)} · ${firstRecentMeta!.label}`
@@ -224,7 +224,7 @@ export function TaskDock() {
                 <div className="flex items-center gap-2 text-xs">
                   <span className="min-w-0 flex-1 truncate font-medium text-fg">{jobTitle(job, libraries)}</span>
                   <span className="shrink-0 font-mono text-[11px] text-muted">
-                    {info.indeterminate ? '进行中' : `${info.pct ?? 0}%`}
+                    {jobProgressBadge(info)}
                   </span>
                   <button
                     type="button"

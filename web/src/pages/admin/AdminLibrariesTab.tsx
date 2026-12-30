@@ -5,7 +5,7 @@ import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine, Sp
 import { api, type Job, type Library } from '../../api'
 import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint, progressPct } from './shared'
 import { JobProgressBar } from './jobDisplay'
-import { jobProgressInfo } from '../../jobProgress'
+import { jobProgressInfo, jobProgressBadge } from '../../jobProgress'
 
 const KIND_LABELS: Record<string, string> = {
   jav: 'JAV 有码',
@@ -278,7 +278,7 @@ function ActiveJobRow({ job }: { job: Job }) {
           {info.label}{info.detail ? ` · ${info.detail}` : ''}
         </span>
         <span className="shrink-0 font-mono text-[11px] text-muted">
-          {info.indeterminate ? '进行中' : `${info.pct ?? 0}%`}
+          {jobProgressBadge(info)}
         </span>
       </div>
       <JobProgressBar job={job} className="mt-1.5 h-1.5" />

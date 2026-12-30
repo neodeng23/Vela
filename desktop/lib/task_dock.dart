@@ -266,7 +266,7 @@ class _TaskDockState extends State<TaskDock> {
       final info = jobProgressInfo(first);
       final title = hasActive
           ? (_active.length == 1
-                ? '${jobTitleLine(first, _libs)}${info.pct != null ? ' ${info.pct!.round()}%' : ' · 进行中'}'
+                ? '${jobTitleLine(first, _libs)} · ${jobProgressBadge(info)}'
                 : '${_active.length} 个任务运行中')
           : '${jobTitleLine(first, _libs)} · ${recentMeta!.label}';
       return MouseRegion(
@@ -490,7 +490,7 @@ class _TaskDockState extends State<TaskDock> {
   Widget _activeJobRow(Map<String, dynamic> job) {
     final id = asInt(job['id']);
     final info = jobProgressInfo(job);
-    final pctText = info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%';
+    final pctText = jobProgressBadge(info);
     final elapsed = jobElapsedText(job);
     final sub = [
       info.label,

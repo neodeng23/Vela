@@ -322,9 +322,10 @@ type fakeDir115 struct {
 }
 
 type fakeC115 struct {
-	files   map[string]c115.Entry
-	dirs    map[string]fakeDir115
-	missing map[string]bool
+	files    map[string]c115.Entry
+	dirs     map[string]fakeDir115
+	missing  map[string]bool
+	dirCalls int
 }
 
 func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry) error, onPage func(offset, total int)) error {
@@ -345,6 +346,7 @@ func (f *fakeC115) WalkFiles(ctx context.Context, cid string, fn func(c115.Entry
 }
 
 func (f *fakeC115) CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error) {
+	f.dirCalls++
 	d, ok := f.dirs[cid]
 	if !ok {
 		return "", nil, &c115.Error{Kind: c115.KindNotFound, Msg: "dir not found"}
@@ -627,14 +629,23 @@ func TestScanProgressPhasesAndTimings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	var listing []string
+	var listing, dirs []string
 	for _, ev := range events {
-		if ev.Phase == "listing" {
+		switch ev.Phase {
+		case "listing":
 			listing = append(listing, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
+		case "dirs":
+			dirs = append(dirs, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
 		}
 	}
 	if len(listing) != 3 || listing[0] != "1/3" || listing[1] != "2/3" || listing[2] != "3/3" {
 		t.Fatalf("listing progress = %v, want [1/3 2/3 3/3]", listing)
+	}
+	if len(dirs) != 2 || dirs[0] != "0/1" || dirs[1] != "1/1" {
+		t.Fatalf("dirs progress = %v, want [0/1 1/1]", dirs)
+	}
+	if fake.dirCalls != 1 {
+		t.Fatalf("CategoryPath calls = %d, want 1", fake.dirCalls)
 	}
 	raw, _ := json.Marshal(st)
 	for _, key := range []string{"ms_listing", "ms_confirm", "ms_process"} {
@@ -654,14 +665,20 @@ func TestScanProgressPhasesAndTimings(t *testing.T) {
 	if st.Vanished != 3 {
 		t.Fatalf("vanished = %d, want 3", st.Vanished)
 	}
-	var confirming []string
+	var confirming, dirs2 []string
 	for _, ev := range events {
-		if ev.Phase == "confirming" {
+		switch ev.Phase {
+		case "confirming":
 			confirming = append(confirming, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
+		case "dirs":
+			dirs2 = append(dirs2, strconv.Itoa(ev.Done)+"/"+strconv.Itoa(ev.Total))
 		}
 	}
 	if len(confirming) != 3 || confirming[0] != "1/3" || confirming[1] != "2/3" || confirming[2] != "3/3" {
 		t.Fatalf("confirming progress = %v, want [1/3 2/3 3/3]", confirming)
+	}
+	if len(dirs2) != 0 {
+		t.Fatalf("second scan should reuse dir cache, got dirs progress %v", dirs2)
 	}
 }
 

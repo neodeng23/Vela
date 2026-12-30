@@ -49,6 +49,26 @@ void main() {
     expect(listing.indeterminate, isFalse);
     expect(listing.pct, 50);
     expect(listing.label, '正在列出文件 1150/2300');
+    expect(listing.stageText, '阶段 1/4');
+
+    final listingLocal = jobProgressInfo(
+      job(
+        'scan',
+        'running',
+        detail: {'phase': 'listing', 'done': 400, 'total': 0},
+      ),
+    );
+    expect(listingLocal.indeterminate, isTrue);
+    expect(listingLocal.label, '正在列出文件（已发现 400 个）');
+
+    final dirs = jobProgressInfo(
+      job('scan', 'running', detail: {'phase': 'dirs', 'done': 3, 'total': 12}),
+    );
+    expect(dirs.indeterminate, isFalse);
+    expect(dirs.pct, 25);
+    expect(dirs.label, '正在解析目录 3/12');
+    expect(dirs.stageText, '阶段 2/4');
+    expect(jobProgressBadge(dirs), '阶段 2/4');
 
     final confirming = jobProgressInfo(
       job(

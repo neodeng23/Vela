@@ -12,6 +12,7 @@ class JobProgressInfo {
     required this.indeterminate,
     required this.label,
     required this.detail,
+    this.stageText,
   });
 
   /// 0-100, or null when the total is unknown (indeterminate bar).
@@ -19,6 +20,42 @@ class JobProgressInfo {
   final bool indeterminate;
   final String label;
   final String detail;
+
+  /// Scan only: stage badge such as "阶段 2/4"; replaces a global % while active.
+  final String? stageText;
+
+  JobProgressInfo withStage(String? stage) => JobProgressInfo(
+    pct: pct,
+    indeterminate: indeterminate,
+    label: label,
+    detail: detail,
+    stageText: stage,
+  );
+}
+
+/// Active scan stages: listing -> dirs -> confirm/reconcile -> process tasks.
+String? _scanStageText(String phase) {
+  switch (phase) {
+    case 'listing':
+      return '阶段 1/4';
+    case 'dirs':
+      return '阶段 2/4';
+    case 'confirming':
+    case 'starting':
+      return '阶段 3/4';
+    case 'videos':
+    case 'probe_retry':
+    case 'files':
+      return '阶段 4/4';
+    default:
+      return null;
+  }
+}
+
+/// Badge text beside an active task: scan shows its stage, others show %/status.
+String jobProgressBadge(JobProgressInfo info) {
+  if (info.stageText != null) return info.stageText!;
+  return info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%';
 }
 
 bool isActiveJob(Map<String, dynamic> job) {
@@ -96,7 +133,7 @@ String _scrapeStats(Map<String, dynamic> d, {required bool includeZeros}) {
   return parts.join(' · ');
 }
 
-JobProgressInfo jobProgressInfo(Map<String, dynamic> job) {
+JobProgressInfo _jobProgressInfoBase(Map<String, dynamic> job) {
   final d = asMap(job['detail']);
   final phase = asStr(d['phase']);
   final done = _optInt(d['done']);
@@ -128,10 +165,34 @@ JobProgressInfo jobProgressInfo(Map<String, dynamic> job) {
           detail: '',
         );
       }
+      if (done != null && done > 0) {
+        return JobProgressInfo(
+          pct: null,
+          indeterminate: true,
+          label: '正在列出文件（已发现 $done 个）',
+          detail: '',
+        );
+      }
       return const JobProgressInfo(
         pct: null,
         indeterminate: true,
         label: '正在列出文件…',
+        detail: '',
+      );
+    }
+    if (phase == 'dirs') {
+      if (pct != null) {
+        return JobProgressInfo(
+          pct: pct,
+          indeterminate: false,
+          label: '正在解析目录$doneTotal',
+          detail: '',
+        );
+      }
+      return const JobProgressInfo(
+        pct: null,
+        indeterminate: true,
+        label: '正在解析目录…',
         detail: '',
       );
     }
@@ -354,4 +415,12 @@ String jobElapsedText(Map<String, dynamic> job, {DateTime? now}) {
       : DateTime.tryParse(finishedRaw)?.toUtc();
   final end = finished ?? (now ?? DateTime.now()).toUtc();
   return formatElapsed(end.difference(start).inSeconds);
+}
+
+JobProgressInfo jobProgressInfo(Map<String, dynamic> job) {
+  final info = _jobProgressInfoBase(job);
+  if (asStr(job['type']) != 'scan' || !isActiveJob(job)) return info;
+  final phase = asStr(asMap(job['detail'])['phase']);
+  final stage = _scanStageText(phase);
+  return stage == null ? info : info.withStage(stage);
 }

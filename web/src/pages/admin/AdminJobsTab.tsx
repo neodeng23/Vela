@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
 import { jobStatus, jobTitle, jobSummary, JobProgressBar } from './jobDisplay'
-import { jobElapsedText, jobProgressInfo } from '../../jobProgress'
+import { jobElapsedText, jobProgressInfo, jobProgressBadge } from '../../jobProgress'
 import { useNowTick } from '../../useNow'
 import { panel, btn, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
@@ -95,7 +95,7 @@ export function JobsTab() {
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="font-mono text-sm tabular-nums">
-                      {info.indeterminate ? <span className="text-[11px] font-sans text-muted">进行中</span> : `${info.pct ?? 0}%`}
+                      {<span className="text-[11px] font-sans text-muted">{jobProgressBadge(info)}</span>}
                     </div>
                     <div className="mt-0.5 text-[10px] text-dim">{j.created_at.replace('T', ' ').slice(5, 16)}</div>
                   </div>

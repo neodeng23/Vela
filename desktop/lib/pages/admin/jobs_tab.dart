@@ -307,7 +307,7 @@ class _JobsTabState extends State<_JobsTab> {
               VelaTag(status),
               const SizedBox(width: 8),
               Text(
-                info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%',
+                jobProgressBadge(info),
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
               ),
             ],

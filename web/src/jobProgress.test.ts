@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { finishedJobsBetween, formatElapsed, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, formatElapsed, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressBadge, jobProgressInfo } from './jobProgress'
 
 describe('jobProgressInfo', () => {
   it('shows indeterminate progress while scan is preparing/listing without a total', () => {
@@ -15,8 +15,16 @@ describe('jobProgressInfo', () => {
 
   it('reports real percentage for scan listing/confirming/processing', () => {
     const listing = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'listing', done: 1150, total: 2300 } })
-    expect(listing).toMatchObject({ pct: 50, indeterminate: false })
+    expect(listing).toMatchObject({ pct: 50, indeterminate: false, stageText: '阶段 1/4' })
     expect(listing.label).toBe('正在列出文件 1150/2300')
+
+    const listingLocal = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'listing', done: 400, total: 0 } })
+    expect(listingLocal).toMatchObject({ pct: null, indeterminate: true })
+    expect(listingLocal.label).toBe('正在列出文件（已发现 400 个）')
+
+    const dirs = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'dirs', done: 12, total: 298 } })
+    expect(dirs).toMatchObject({ pct: 4, indeterminate: false, stageText: '阶段 2/4' })
+    expect(dirs.label).toBe('正在解析目录 12/298')
 
     const confirming = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'confirming', done: 2, total: 6 } })
     expect(confirming).toMatchObject({ pct: 33, indeterminate: false })
@@ -98,5 +106,12 @@ describe('jobProgressInfo', () => {
   it('polls TaskDock fast only while a job is active', () => {
     expect(jobPollIntervalMs(true)).toBe(2000)
     expect(jobPollIntervalMs(false)).toBe(30000)
+  })
+
+  it('shows scan stage badge instead of global percentage while active', () => {
+    const info = jobProgressInfo({ type: 'scan', status: 'running', detail: { phase: 'dirs', done: 3, total: 12 } })
+    expect(jobProgressBadge(info)).toBe('阶段 2/4')
+    const scrape = jobProgressInfo({ type: 'scrape', status: 'running', detail: { phase: 'scraping', done: 1, total: 4 } })
+    expect(jobProgressBadge(scrape)).toBe('25%')
   })
 })

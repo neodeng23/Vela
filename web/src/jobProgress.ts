@@ -12,6 +12,8 @@ export type JobProgressInfo = {
   indeterminate: boolean
   label: string
   detail: string
+  /** Scan only: stage badge such as "阶段 2/4"; replaces a global % while active. */
+  stageText?: string
 }
 
 function clampPct(done: unknown, total: unknown): number | null {
@@ -52,23 +54,44 @@ export function jobProgressInfo(job: JobLike): JobProgressInfo {
   const doneTotal = pct !== null && done !== null && total !== null ? ` ${done}/${total}` : ''
 
   if (job.type === 'scan') {
+    // Scan runs several qualitatively different stages; a single percentage
+    // would jump back to 0 on each new stage and mislead. Keep the bar on the
+    // current phase and show the stage badge instead of a global %.
+    const stageOf = (p: string): string | undefined => {
+      if (p === 'listing') return '阶段 1/4'
+      if (p === 'dirs') return '阶段 2/4'
+      if (p === 'confirming' || p === 'starting') return '阶段 3/4'
+      if (p === 'videos' || p === 'probe_retry' || p === 'files') return '阶段 4/4'
+      return undefined
+    }
+    const withStage = (info: Omit<JobProgressInfo, 'stageText'>): JobProgressInfo => ({
+      ...info,
+      stageText: stageOf(phase),
+    })
     if (phase === 'listing') {
-      if (pct !== null) return { pct, indeterminate: false, label: `正在列出文件${doneTotal}`, detail: '' }
-      return { pct: null, indeterminate: true, label: '正在列出文件…', detail: '' }
+      if (pct !== null) return withStage({ pct, indeterminate: false, label: `正在列出文件${doneTotal}`, detail: '' })
+      if (done !== null && done > 0) {
+        return withStage({ pct: null, indeterminate: true, label: `正在列出文件（已发现 ${done} 个）`, detail: '' })
+      }
+      return withStage({ pct: null, indeterminate: true, label: '正在列出文件…', detail: '' })
+    }
+    if (phase === 'dirs') {
+      if (pct !== null) return withStage({ pct, indeterminate: false, label: `正在解析目录${doneTotal}`, detail: '' })
+      return withStage({ pct: null, indeterminate: true, label: '正在解析目录…', detail: '' })
     }
     if (phase === 'confirming') {
-      if (pct !== null) return { pct, indeterminate: false, label: `正在确认消失文件${doneTotal}`, detail: '' }
-      return { pct: null, indeterminate: true, label: '正在确认消失文件…', detail: '' }
+      if (pct !== null) return withStage({ pct, indeterminate: false, label: `正在确认消失文件${doneTotal}`, detail: '' })
+      return withStage({ pct: null, indeterminate: true, label: '正在确认消失文件…', detail: '' })
     }
     if (phase === 'videos' || phase === 'probe_retry' || phase === 'files') {
       const label = phase === 'videos' ? '处理视频' : phase === 'probe_retry' ? '重试探测' : '处理附属文件'
-      if (pct !== null) return { pct, indeterminate: false, label: `${label}${doneTotal}`, detail: '' }
-      return { pct: null, indeterminate: true, label: `${label}…`, detail: '' }
+      if (pct !== null) return withStage({ pct, indeterminate: false, label: `${label}${doneTotal}`, detail: '' })
+      return withStage({ pct: null, indeterminate: true, label: `${label}…`, detail: '' })
     }
     // starting / unknown phase: total known after reconciliation is real progress;
     // total 0 means still enumerating/reconciling -> indeterminate.
-    if (pct !== null) return { pct, indeterminate: false, label: `准备扫描${doneTotal}`, detail: '' }
-    return { pct: null, indeterminate: true, label: '正在准备扫描…', detail: '' }
+    if (pct !== null) return withStage({ pct, indeterminate: false, label: `准备扫描${doneTotal}`, detail: '' })
+    return withStage({ pct: null, indeterminate: true, label: '正在准备扫描…', detail: '' })
   }
 
   if (job.type === 'scrape') {
@@ -170,4 +193,10 @@ export const IDLE_JOB_POLL_MS = 30000
 /** TaskDock poll cadence: 2s while a job is active, 30s idle (actions invalidate immediately). */
 export function jobPollIntervalMs(hasActive: boolean): number {
   return hasActive ? ACTIVE_JOB_POLL_MS : IDLE_JOB_POLL_MS
+}
+
+/** Badge text beside an active task: scan shows its stage, others show %/status. */
+export function jobProgressBadge(info: JobProgressInfo): string {
+  if (info.stageText) return info.stageText
+  return info.indeterminate ? '进行中' : `${info.pct ?? 0}%`
 }

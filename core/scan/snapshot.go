@@ -92,10 +92,13 @@ func needsProbeRetry(row model.ListMediaFilesByLibraryRow, now time.Time) bool {
 
 // ---- snapshots -------------------------------------------------------------
 
-func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library) ([]snapFile, error) {
+func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library, progress func(Progress)) ([]snapFile, error) {
 	root := lib.RootPath.String
 	if root == "" {
 		return nil, errors.New("scan: local library has no root_path")
+	}
+	if progress != nil {
+		progress(Progress{Phase: "listing", Done: 0, Total: 0})
 	}
 	fi, err := os.Stat(root)
 	if err != nil {
@@ -113,6 +116,9 @@ func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library) ([]snapF
 		}
 		if d.IsDir() {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		name := d.Name()
 		if strings.HasPrefix(name, "._") || name == ".DS_Store" {
@@ -140,10 +146,16 @@ func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library) ([]snapF
 			Kind:         kind,
 			DirParts:     dirPartsOf(rel),
 		})
+		if progress != nil && len(out)%200 == 0 {
+			progress(Progress{Phase: "listing", Done: len(out), Total: 0})
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scan: walk %s: %w", root, err)
+	}
+	if progress != nil {
+		progress(Progress{Phase: "listing", Done: len(out), Total: 0})
 	}
 	return out, nil
 }
@@ -166,26 +178,26 @@ func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing [
 		return nil, fmt.Errorf("scan: list 115 library %s: %w", lib.Name, err)
 	}
 
+	// Existing rows already tell us parent cid -> folder parts. Seed the cache
+	// for every scan (not only presence-only scans): otherwise a normal scan
+	// resolves every known folder again via /category/get, which on a
+	// 298-folder 115 library costs ~14 minutes under the 115 limiter. Only
+	// genuinely new folders need a network lookup.
 	dirCache := map[string][]string{}
-	if s.SkipProbe {
-		// Presence pass: existing rows already tell us parent cid -> folder
-		// parts. Only new directories need a /category/get lookup, which keeps
-		// the 115 API call count tiny (one WalkFiles call series per library).
-		for _, row := range existing {
-			if row.ParentCid.Valid && row.ParentCid.String != "" {
-				if _, ok := dirCache[row.ParentCid.String]; !ok {
-					dirCache[row.ParentCid.String] = dirPartsOf(row.RelativePath)
-				}
+	for _, row := range existing {
+		if row.ParentCid.Valid && row.ParentCid.String != "" {
+			if _, ok := dirCache[row.ParentCid.String]; !ok {
+				dirCache[row.ParentCid.String] = dirPartsOf(row.RelativePath)
 			}
 		}
 	}
-	dirParts := func(cid string) ([]string, error) {
-		if v, ok := dirCache[cid]; ok {
-			return v, nil
+	resolveDir := func(cid string) error {
+		if _, ok := dirCache[cid]; ok {
+			return nil
 		}
 		name, anc, err := s.C115.CategoryPath(ctx, cid)
 		if err != nil {
-			return nil, fmt.Errorf("scan: resolve 115 dir %s: %w", cid, err)
+			return fmt.Errorf("scan: resolve 115 dir %s: %w", cid, err)
 		}
 		chain := make([]c115.PathNode, 0, len(anc)+1)
 		chain = append(chain, anc...)
@@ -204,19 +216,46 @@ func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing [
 			}
 		}
 		dirCache[cid] = parts
-		return parts, nil
+		return nil
 	}
 
-	out := make([]snapFile, 0, len(entries))
+	type listedFile struct {
+		entry c115.Entry
+		kind  string
+	}
+	relevant := make([]listedFile, 0, len(entries))
+	var pendingDirs []string
+	seenDir := map[string]bool{}
 	for _, e := range entries {
 		kind := fileKind(e.Name)
 		if kind == "" {
 			continue
 		}
-		parts, err := dirParts(e.ParentID)
-		if err != nil {
+		relevant = append(relevant, listedFile{entry: e, kind: kind})
+		if _, ok := dirCache[e.ParentID]; !ok && !seenDir[e.ParentID] {
+			seenDir[e.ParentID] = true
+			pendingDirs = append(pendingDirs, e.ParentID)
+		}
+	}
+	if len(pendingDirs) > 0 && progress != nil {
+		progress(Progress{Phase: "dirs", Done: 0, Total: len(pendingDirs)})
+	}
+	for i, cid := range pendingDirs {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := resolveDir(cid); err != nil {
+			return nil, err
+		}
+		if progress != nil {
+			progress(Progress{Phase: "dirs", Done: i + 1, Total: len(pendingDirs)})
+		}
+	}
+
+	out := make([]snapFile, 0, len(relevant))
+	for _, f := range relevant {
+		e := f.entry
+		parts := dirCache[e.ParentID]
 		rel := e.Name
 		if len(parts) > 0 {
 			rel = strings.Join(parts, "/") + "/" + e.Name
@@ -230,7 +269,7 @@ func (s *Scanner) snapshot115(ctx context.Context, lib model.Library, existing [
 			RelativePath: rel,
 			FileName:     e.Name,
 			Size:         e.Size,
-			Kind:         kind,
+			Kind:         f.kind,
 			DirParts:     parts,
 		})
 	}

@@ -819,7 +819,7 @@ class _ActiveJobRow extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(
-              info.indeterminate ? '进行中' : '${info.pct?.round() ?? 0}%',
+              jobProgressBadge(info),
               style: const TextStyle(
                 fontSize: 11,
                 fontFamily: 'monospace',

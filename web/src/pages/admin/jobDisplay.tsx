@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-react'
 import type { Job, Library } from '../../api'
-import { jobProgressInfo } from '../../jobProgress'
+import { jobProgressBadge, jobProgressInfo } from '../../jobProgress'
 import type { Icon } from './shared'
 
 export function jobStatus(status: string): { label: string; cls: string; Icon: Icon; spin?: boolean } {
@@ -103,7 +103,7 @@ export function JobMini({ job, libraries }: { job: Job; libraries: Library[] }) 
           <span className="text-dim">#{job.id}</span> {jobTitle(job, libraries)}
           {info.label ? <span className="ml-2 text-muted">{info.label}</span> : null}
         </span>
-        <span className="shrink-0 text-dim">{info.indeterminate ? '进行中' : `${info.pct ?? 0}%`}</span>
+        <span className="shrink-0 text-dim">{jobProgressBadge(info)}</span>
       </div>
       <div className="mt-1.5 pl-6">
         <JobProgressBar job={job} className="h-1" />

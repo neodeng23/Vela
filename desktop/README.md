@@ -25,10 +25,20 @@ desktop/
 │   ├── app_paths.dart     工具目录/data 路径（平台可执行文件同级）
 │   ├── config.dart        模式/地址（<工具目录>\vela-data\desktop.json，纯文件 JSON）
 │   ├── standalone.dart    启动/停止随包 vela-server.exe（stop 等待自身拉起的 server 退出；ownsServer）
-│   ├── shell.dart         无边框顶栏 + 首页/搜索/设置 tab + 关窗清理 + 同步互斥/结果提示/启动握手
+│   ├── sync_controller.dart 独立模式同步：同一时间一个同步，跨页面保留进度，轮询 /api/sync/status，暂停/继续/取消
+│   ├── app_shutdown.dart  统一的优雅停机事务（关窗 / 在线更新 / 切模式 / 重启本地服务共用）
+│   ├── shell.dart         无边框顶栏 + 首页/内容/搜索/管理/设置 5 个 tab + 关窗清理 + 同步互斥/结果提示/启动握手
 │   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope
-│   ├── widgets.dart       窗口按钮、海报网格、常用组件
+│   ├── route_observer.dart 每个 Navigator 独立的 RouteObserver（离开详情页自动暂停播放）
+│   ├── library_scope.dart 媒体库显示开关（对齐 web 侧栏：单击开关 / 双击只看 / 全部显示 / 全不选）
+│   ├── widgets.dart       窗口按钮、海报网格、常用组件、showAppDialog、文字选区
 │   ├── track_selection.dart 详情卡片与播放器共用的音轨/字幕选择状态
+│   ├── player_prefs.dart  播放偏好（vela-data\player_prefs.json，对齐 web prefs.ts）
+│   ├── resume.dart        续播判定（>10s 且剩余 >30s 才提示，对齐 web resume.ts）
+│   ├── desktop_state.dart 界面持久状态（vela-data\desktop_state.json）；json_file_store.dart 为原子 JSON 读写通道
+│   ├── job_progress.dart  后台任务进度文案（对齐 web jobProgress.ts）；task_dock.dart 右下角任务浮窗
+│   ├── tag_filter.dart    内容页 / 演员页共用标签筛选条（无码破解固定第一，两行折叠）
+│   ├── file_picker.dart   系统原生文件选择（封面上传 / 头像上传）
 │   ├── updater/           在线更新（v0.0.2）
 │   │   ├── app_version.dart        版本解析与当前版本读取
 │   │   ├── update_manifest.dart    latest.json 校验（字段/URL/size/SHA-256/notes 上限）
@@ -42,12 +52,17 @@ desktop/
 │   └── pages/
 │       ├── setup_page.dart    首次启动：连接后端 / 独立模式
 │       ├── home_page.dart     继续观看 + 媒体库 + 最近添加
-│       ├── folders_page.dart  统一库/内容浏览（影片/文件夹模式、排序筛选、库内搜索、批量管理）
-│       ├── admin_page.dart    管理控制台子页容器（导航由壳左栏槽位提供）
+│       ├── folders_page.dart  统一库/内容浏览（影片/文件夹模式、排序筛选、库内搜索、批量管理、收藏/已看三态）
+│       ├── folder_image_lightbox.dart 文件夹视图的图片灯箱（方向键切换、右侧移动/重命名/删除）
+│       ├── entity_page.dart   演员页（作品列表带库过滤与标签筛选条）
+│       ├── series_page.dart   剧集详情（分季 tab、分集、内嵌播放器 + 自动连播下一集）
 │       ├── search_page.dart   搜索标题 / 编号
-│       ├── work_page.dart     详情 + 媒体源文件 + 字幕/音轨选择
-│       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存）
+│       ├── work_page.dart     详情 + 媒体源文件 + 字幕/音轨选择 + 编辑/刮削/手改字段（pages/work/ 下按 part 拆分）
+│       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存 + 音轨/字幕菜单 + 倍速 + 窗口全屏 + 多碟切换）
+│       ├── admin_page.dart    管理控制台子页容器；pages/admin/ 下 13 个 tab（概览/媒体库/未匹配/重复/整理/无效/演员/标签/任务/刮削源/115 账号/设置/日志）
+│       ├── admin_nav.dart     管理区导航（4 组 13 项，壳左栏与 AdminPage 共用，对齐 web Admin NAV）
 │       ├── settings_page.dart 模式/地址切换、打开管理区/VR 页、嵌入「更新」区
+│       ├── settings_playback_page.dart 播放设置（字幕外观、记住/默认音轨与字幕）
 │       └── settings_update_section.dart 设置页「更新」区（当前版本/检查/下载/立即更新/上次结果/发布页）
 └── windows/               Windows runner（无边框窗口：WM_NCCALCSIZE）+ vela_libmpv.cmake（自动恢复完整版 libmpv）
 ```

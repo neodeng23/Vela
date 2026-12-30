@@ -35,8 +35,7 @@ Vela/
 ├── updater/   Go 更新器（vela-updater.exe）：更新包校验、程序替换、回滚与恢复
 ├── web/       React + Vite 浏览端与管理控制台
 ├── desktop/   Flutter Windows 桌面客户端（media_kit / libmpv）
-├── deploy/    部署辅助文件
-└── docs/     需求与说明文档
+└── docs/     需求与发布说明文档
 ```
 
 ## 服务端：构建与运行
@@ -181,7 +180,7 @@ v0.0.1 目录里没有包清单 `package-manifest.json` 和 `vela-updater.exe`�
 
 ```powershell
 # 在仓库根目录：构建内置后端与更新器（发布包需要 bin\vela-server.exe 与 bin\vela-updater.exe）
-go build -ldflags "-X main.version=0.0.2" -o bin\vela-server.exe .\server
+go build -ldflags "-X main.version=0.0.3" -o bin\vela-server.exe .\server
 go build -ldflags "-s -w -H=windowsgui" -o bin\vela-updater.exe .\updater
 
 cd desktop
@@ -192,7 +191,7 @@ flutter build windows --release
 # 本地运行独立模式时，把 bin\vela-server.exe、bin\vela-updater.exe 与可选的 ffmpeg.exe/ffprobe.exe 放进该目录
 
 cd ..
-# 打包发布（在仓库根目录；生成 dist\Vela-0.0.2-windows-x64\、zip、latest.json、SHA256SUMS.txt，不上传；打印发布命令前会校验本地 tag v0.0.2 指向 HEAD，不满足时只给出安全步骤）
+# 打包发布（在仓库根目录；-Version 默认取 desktop/pubspec.yaml，生成 dist\Vela-<版本>-windows-x64\、zip、latest.json、SHA256SUMS.txt，不上传；打印发布命令前会校验本地 tag v<版本> 指向 HEAD，不满足时只给出安全步骤）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package_release.ps1
 ```
 

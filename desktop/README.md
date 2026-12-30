@@ -58,11 +58,11 @@ desktop/
 
 ```powershell
 # 仓库根目录：构建内置后端与更新器
-go build -ldflags "-X main.version=0.0.2" -o bin\vela-server.exe .\server
+go build -ldflags "-X main.version=<版本>" -o bin\vela-server.exe .\server
 go build -ldflags "-s -w -H=windowsgui" -o bin\vela-updater.exe .\updater
 go test ./updater/...
 go vet ./updater/...
-# 备选：make build-win VERSION=0.0.2 / make build-updater-win / make test / make vet
+# 备选：make build-win VERSION=<版本> / make build-updater-win / make test / make vet
 
 cd desktop
 flutter pub get
@@ -75,13 +75,13 @@ flutter build windows --release
 
 首次构建或 `flutter clean` 后，`flutter build windows --release` 会在配置阶段自动下载并校验完整版 `libmpv-2.dll`（约 31MB，需要访问 GitHub；逻辑见 `windows/vela_libmpv.cmake` 与 `windows/LIBMPV.md`），下载或校验失败会直接让构建失败，不会退回 media_kit 自带的裁剪版。
 
-`vela-updater.exe` 是 GUI 子系统（`-H=windowsgui`），运行时不弹控制台窗口；`vela-server.exe --version` 输出 `vela-server <version>`（版本由 `-ldflags "-X main.version=..."` 注入，发布时为 `0.0.2`）。仓库根 `go.work` 包含 `./core`、`./server`、`./updater`；`Makefile` 的 `build-updater-win` 及 `test`/`test-race`/`vet` 覆盖更新器（Windows 进程/互斥量测试需在 Windows 上运行）。
+`vela-updater.exe` 是 GUI 子系统（`-H=windowsgui`），运行时不弹控制台窗口；`vela-server.exe --version` 输出 `vela-server <version>`（版本由 `-ldflags "-X main.version=..."` 注入，须与 `desktop/pubspec.yaml` 的 semver 一致）。仓库根 `go.work` 包含 `./core`、`./server`、`./updater`；`Makefile` 的 `build-updater-win` 及 `test`/`test-race`/`vet` 覆盖更新器（Windows 进程/互斥量测试需在 Windows 上运行）。
 
 ### 准备独立模式文件
 
 本地直接运行 `Release\` 时，把下面的文件复制到 `Release\` 目录（和 `vela.exe` 同目录）：
 
-- `vela-server.exe`：仓库根目录 `go build -ldflags "-X main.version=0.0.2" -o bin\vela-server.exe .\server`
+- `vela-server.exe`：仓库根目录 `go build -ldflags "-X main.version=<版本>" -o bin\vela-server.exe .\server`
 - `vela-updater.exe`：仓库根目录 `go build -ldflags "-s -w -H=windowsgui" -o bin\vela-updater.exe .\updater`（v0.0.2 起必须随包；客户端更新时复制到 `vela-data\updates\run\` 再拉起）
 - `ffmpeg.exe`：Windows 版 ffmpeg（`vela-server.exe` 通过 PATH / 同目录查找 ffmpeg，客户端启动时会把
   `vela.exe` 所在目录加进子进程 PATH，用于 probe 与转码；没有 ffmpeg 时直放/remux 不受影响）
@@ -91,22 +91,22 @@ flutter build windows --release
 
 注意：`ffmpeg.exe`、`ffprobe.exe`、`bin\` 是**用户自备**文件/目录，发布 zip 不包含它们。`Release\` 顶层出现 `bin\`、`ffmpeg.exe`、`ffprobe.exe` 时打包脚本警告并排除（`bin\` 是 updater 保护的 PATH 辅助目录，`Release\` 有它不报错但绝不打包；装配后的 manifest/zip 自检仍会拒绝任何顶层 `bin` 路径）；`Release\` 顶层若出现 `vela-data\`，打包脚本会直接报错（不要用跑过的 Release 目录直接打包，先把运行数据移走）；`Release\` 里的 `package-manifest.json`/`README.md` 不会作为发布内容（由脚本重新生成/从仓库根复制）。
 
-## 更新器与发布（v0.0.2）
+## 更新器与发布
 
 ### 组成与产物
 
 ```
 仓库根
 ├── updater/                       Go 更新器模块（独立 go.mod；--plan / --recover / --rollback）
-├── bin/vela-server.exe            内置后端产物（不入库；--version 输出 `vela-server 0.0.2`）
+├── bin/vela-server.exe            内置后端产物（不入库；--version 输出 `vela-server <版本>`）
 ├── bin/vela-updater.exe           更新器产物（不入库；-H=windowsgui，随发布包分发）
-├── docs/release-notes/v0.0.2.md   发布正文 + latest.json 的 notes 来源
+├── docs/release-notes/v<版本>.md  发布正文 + latest.json 的 notes 来源
 └── desktop/
     ├── scripts/package_release.ps1  本地打包脚本（见下）
     └── lib/updater/                 客户端更新逻辑（见「代码结构」）
 ```
 
-发布包（`dist\Vela-0.0.2-windows-x64\`）在 Flutter `Release\` 的基础上：从 `bin\` 取 `vela-server.exe`、`vela-updater.exe`，从仓库根取 `README.md`，并生成 `package-manifest.json`；不含 `vela-data\`、`bin\`、`ffmpeg.exe`、`ffprobe.exe`。
+发布包（`dist\Vela-<版本>-windows-x64\`）在 Flutter `Release\` 的基础上：从 `bin\` 取 `vela-server.exe`、`vela-updater.exe`，从仓库根取 `README.md`，并生成 `package-manifest.json`；不含 `vela-data\`、`bin\`、`ffmpeg.exe`、`ffprobe.exe`。
 
 ### 互斥量（每个安装目录一把）
 
@@ -165,7 +165,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package_re
 
 # 显式参数（-NotesFile / -OutDir 的相对路径按仓库根解析）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package_release.ps1 `
-  -Version 0.0.2 -NotesFile docs\release-notes\v0.0.2.md -OutDir dist
+  -Version <版本> -NotesFile docs\release-notes\v<版本>.md -OutDir dist
 ```
 
 前置：已构建 `bin\vela-server.exe`、`bin\vela-updater.exe` 与 `desktop\build\windows\x64\runner\Release\`；已写好 `docs\release-notes\v<Version>.md` 与根 `README.md`。脚本**不运行测试、不访问网络、不上传/发布；只读检查本地 git tag 与 HEAD（不联网、不执行 `git push`/`gh`）**；`-OutDir` 不能位于 `Release\` 目录内。
@@ -190,28 +190,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package_re
 
 脚本只打印后续人工发布命令与 Web UI 提示，不执行 `git push`/`gh`。打印前做只读本地 tag 检查（不联网；工作区脏只给 WARN，信息性）：
 
-- 本地 `refs/tags/v0.0.2` 存在且 `v0.0.2^{commit} == HEAD`：才打印下面的可直接执行命令（带 `--verify-tag`）；并提示 origin 未被联系、`--verify-tag` 只保证远端 tag 存在，不保证指向 HEAD。
-- tag 缺失/指向其他提交/git 不可用：只打印 WARN 与安全步骤（确认 HEAD → 建 tag → `git rev-parse "v0.0.2^{commit}"` 校验 → `git push origin v0.0.2` → 再对已存在 tag 用 `--verify-tag` 建 draft）；**不打印可直接执行的 `gh release create`**。明确禁止让 gh/GitHub 从默认分支自动建 tag；已推送的错误 tag 不得强移，应重建发布或升版本。
+- 本地 `refs/tags/v<版本>` 存在且 `v<版本>^{commit} == HEAD`：才打印下面的可直接执行命令（带 `--verify-tag`）；并提示 origin 未被联系、`--verify-tag` 只保证远端 tag 存在，不保证指向 HEAD。
+- tag 缺失/指向其他提交/git 不可用：只打印 WARN 与安全步骤（确认 HEAD → 建 tag → `git rev-parse "v<版本>^{commit}"` 校验 → `git push origin v<版本>` → 再对已存在 tag 用 `--verify-tag` 建 draft）；**不打印可直接执行的 `gh release create`**。明确禁止让 gh/GitHub 从默认分支自动建 tag；已推送的错误 tag 不得强移，应重建发布或升版本。
 
 ```powershell
 # 1) tag 必须指向发布 commit（脚本不创建/不推送 tag；需先完成上面的本地 tag 校验）
-git push origin v0.0.2
+git push origin v<版本>
 # 2) 有 gh 时：先建 draft，上传 zip 与 latest.json 两个资产，核对/冒烟后再发布
-gh release create v0.0.2 --verify-tag --draft --title "Vela 0.0.2 (Windows x64)" --notes-file docs\release-notes\v0.0.2.md
-gh release upload v0.0.2 dist\Vela-0.0.2-windows-x64.zip dist\latest.json
-gh release edit v0.0.2 --draft=false
+gh release create v<版本> --verify-tag --draft --title "Vela <版本> (Windows x64)" --notes-file docs\release-notes\v<版本>.md
+gh release upload v<版本> dist\Vela-<版本>-windows-x64.zip dist\latest.json
+gh release edit v<版本> --draft=false
 ```
 
-没有 `gh`（当前打包机未安装）时用 GitHub Web UI：打开 `https://github.com/neodeng23/Vela/releases/new`，**选择已推送的既有 tag `v0.0.2`**（不要让 GitHub 自动新建 tag）建 **draft**，标题与正文取发布说明，把 zip 与 `latest.json` 上传到同一个 Release，核对资产名/size/digest 并冒烟后再发布。`latest` 指针只在发布时移动；`zip` 与 `latest.json` 必须都上传完再发布；已发布资产不覆盖，每次发布升版本。发布前人工执行 `git ls-remote --tags origin refs/tags/v0.0.2` 并与本地 `git rev-parse "v0.0.2^{commit}"` 对照（脚本不联网核对 origin）。
+没有 `gh`（当前打包机未安装）时用 GitHub Web UI：打开 `https://github.com/neodeng23/Vela/releases/new`，**选择已推送的既有 tag `v<版本>`**（不要让 GitHub 自动新建 tag）建 **draft**，标题与正文取发布说明，把 zip 与 `latest.json` 上传到同一个 Release，核对资产名/size/digest 并冒烟后再发布。`latest` 指针只在发布时移动；`zip` 与 `latest.json` 必须都上传完再发布；已发布资产不覆盖，每次发布升版本。发布前人工执行 `git ls-remote --tags origin refs/tags/v<版本>` 并与本地 `git rev-parse "v<版本>^{commit}"` 对照（脚本不联网核对 origin）。
 
 ## 验证状态与已知限制
 
-- 已在 macOS 上用 Flutter 3.47.2 跑过 `flutter pub get`、`flutter analyze`（0 issue）、`flutter test`（4/4，模型/地址解析），并用 `ApiClient` 对真后端做过冒烟（库/列表/详情/plan 解析）。
-- （早期状态）Windows 编译需在 Windows PC 上做（macOS 主机不能 `flutter build windows`）；首次编译已于 2026-12-25 通过，GUI/播放实跑仍待 neo。
 - 窗口关闭时若独立模式的 server 是本客户端拉起的，会随客户端一起结束（`onWindowClose`）。
 - **2026-12-25 Windows PC 首次 Windows 编译通过**：`flutter build windows --release` 67.4s exit 0（Flutter 3.47.2 + VS BuildTools 2022 17.14 + Win10 SDK 10.0.26100）；产物及 `vela-server.exe`/`ffmpeg.exe`/`ffprobe.exe` 已放到 `D:\Vela\output`（vela.exe sha256 `16fcd700…9acecf`；vela-server.exe 由 Mac 交叉编译，含 Windows 文件锁实现 `core/scrape/slot_lock_windows.go`）。
-- 播放器用 media_kit 自带控件；顶栏已接音轨/字幕切换菜单（`player.stream.tracks` → `setAudioTrack`/`setSubtitleTrack`），外挂字幕未接；桌面端管理区仍在浏览器 `/admin`。
-- Windows 上的 GUI 实际运行（连 Mac 后端 / 独立模式拉起 `vela-server.exe` / 播放）待 neo 在 Windows PC 上实跑验证。
 - **2026-12-25 晚重编（`69cbb88`）**：去掉 shared_preferences，配置落 `<exe dir>\vela-data\desktop.json`；runner `main.cpp` 把 TMP/TEMP/TMPDIR 指到 `<exe dir>\vela-data\tmp`；独立模式 `--data`/日志也在 `vela-data`。Windows PC：`flutter pub get` / analyze 0 issue / test 5/5 / `flutter build windows --release` 34.0s exit 0；`vela.exe` sha256 `406804C4…52E2F` 已复制到 `D:\Vela\output`。`vela-server.exe`（69cbb88）不传 `--data` 实测在 `D:\Vela\output\vela-data` 建 vela.db/tmp，`C:\Users\...\AppData\Roaming\Vela` 不存在。文档监听已删除（手动扫描 + 定时扫描），Gfriends 索引预置在 `D:\Vela\output\vela-data\gfriends\gfriends-filetree.json`，缺失时自动从 GitHub 下载。GUI 仍未实跑。
 - **2026-12-28 升级 Flutter 3.50.4（修复播放器点击进度条跳播闪退）**：根因是 Flutter 3.47.2 在 pushed route 中的 Slider 序列化出孤儿语义节点，引擎 `ui::AXTree::Unserialize` 拒绝更新后无障碍树冻结，后续 reparenting 更新在 `AccessibilityBridge::CreateRemoveReparentedNodesUpdate` 空指针崩溃（上游 flutter/flutter#190357；修复 PR #193372，CP-stable #198077，已进入 3.50.3+）。改为 Flutter 3.50.4（Dart 3.14.4）构建，`pubspec.yaml` 约束与构建前置同步提升到 3.50.4+；`pubspec.lock` 随 SDK 更新 `test_api 0.7.14` 并新增传递依赖 `listen 1.0.1`，`windows/flutter/generated_plugin*` 由工具重新生成。验证：`flutter analyze` 仅 20 条 `material.dart` 弃用 info（无 error/warning）、`flutter test` 12/12 通过、`flutter build windows --release` 108.5s 成功；UIA 对照：3.47.2 打开播放器后语义树冻结（无 Slider/控制按钮），3.50.4 立即出现进度/音量 Slider 与控制按钮，真实鼠标点击进度条中点跳到 54:24（服务端 progress 更新为 3264s、stream-stats 持续拉流），又分别点击 10%/80%/45%（10:54 / 1:27:00 / 48:33）均正常，进程无崩溃、无新 dump；收起/重开播放器语义树正常刷新。残留风险：更进一步的嵌套 reparenting 修复（flutter/flutter#195448）目前只在 master，3.50.4 未包含；窗口全屏/全屏（OverlayPortal 重挂载）路径本次未完成有效验证。本次仅改代码与记录，未更新发布目录产物。
 - **2026-12-28 窗口全屏保留顶栏**：播放器「窗口全屏」（W/按钮）的 OverlayPortal 由 `Positioned.fill` 改为从 `velaTopBarHeight`（48）起铺到窗口底部，顶栏（VELA/导航/最小化/最大化/关闭）保持可见可点，播放器仍盖住侧栏与详情页；「全屏」（F）仍为整窗 + OS 全屏。验证：`flutter analyze` 仅原有 20 条 `material.dart` 弃用 info、`flutter test` 12/12 通过、`flutter build windows --release` 91.6s 成功；临时 widget 测试（真实 PlayerPanel + 根 OverlayPortal，按 W 进入窗口全屏）断言退出胶囊位于顶栏下方且顶栏仍可点击，通过后已删除；真实 exe 的鼠标点按未验证（CUA 授权超时）。本次仅改代码与记录，未更新发布目录产物。
@@ -235,4 +231,4 @@ gh release edit v0.0.2 --draft=false
 | `flutter analyze`（Flutter 3.50.4 / Dart 3.14.4，本机 `F:\flutter`） | `21 issues found`，全部为既有的 `material.dart` 弃用 info（20 条既有 + `test/ui_probe_test.dart` 1 条），**0 error / 0 warning**；新增 `settings_update_section.dart` 的 material info 已用 `// ignore: deprecated_member_use` 抑制，基线维持 21 |
 | `flutter test`（全量） | `00:09 +193: All tests passed!`：既有 12 个 + 更新器相关 181 个（version 10、manifest 20、service 40、installer 18、handshake/controller 72、settings widget 20、mutex 契约 1）。测试使用本地 `HttpServer(127.0.0.1:0)`、临时目录与注入的 `freeSpace`，不访问外网/真实安装目录/真实 helper |
 | `flutter build windows --release` | exit 0，37.6s，`√ Built build\windows\x64\runner\Release\vela.exe`；`vela.exe` `ProductVersion=0.0.2+2`、`FileVersion=0.0.2+2`；`libmpv-2.dll` 实测 `121,627,648` 字节、SHA-256 `cd99c0f06abd0090a4d216f24755aefa2d7cc594b623959dce961dc52333cd46`（完整版）；本次构建后用最终代码重新打包，上表哈希为最终产物 |
-| 复制目录 E2E、v0.0.1 手动升级、真实 GUI 启动/握手/回滚/超时、真实 GitHub 下载链路（302/Range/206/续传/哈希）、draft 上传与发布后验证 | **未执行**：按设计 §7.4、§9.3 在发布机/发布前执行；具体步骤与验收见 `docs/design-windows-online-upgrade.md`。当前 `dist\` 仅为本地打包产物，未上传、未发布 |
+| 复制目录 E2E、v0.0.1 手动升级、真实 GUI 启动/握手/回滚/超时、真实 GitHub 下载链路（302/Range/206/续传/哈希）、draft 上传与发布后验证 | **未执行**：在发布机/发布前执行；步骤与验收按 `desktop/scripts/package_release.ps1` 打印的提示与上面「发布打包」节。当前 `dist\` 仅为本地打包产物，未上传、未发布 |

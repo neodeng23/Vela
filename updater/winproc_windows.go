@@ -256,6 +256,10 @@ func killLocalLoop(appDir string, includeVela bool) error {
 	return nil
 }
 
+// Used by platformWaitParentExit; overridable in tests to simulate a failed
+// QueryFullProcessImageName.
+var processImagePathForExitWait = processImagePathFromHandle
+
 func platformWaitParentExit(appDir string, parentPID int, timeout time.Duration) (bool, string) {
 	h, err := windows.OpenProcess(synchronizeAccess|processQueryLimitedInformation, false, uint32(parentPID))
 	if err != nil {
@@ -269,15 +273,17 @@ func platformWaitParentExit(appDir string, parentPID int, timeout time.Duration)
 		return false, fmt.Sprintf("无法打开父进程 PID %d（%v），按仍在运行处理", parentPID, err)
 	}
 	defer windows.CloseHandle(h)
-	image, ok := processImagePathFromHandle(h)
-	if !ok {
-		return false, "无法读取父进程镜像路径，无法确认它是本安装目录的 vela.exe，按仍在运行处理"
-	}
-	want := filepath.Join(appDir, appExeName)
-	if !samePath(image, want) {
+	image, imageOK := processImagePathForExitWait(h)
+	if imageOK && !samePath(image, filepath.Join(appDir, appExeName)) {
 		// PID was reused by an unrelated process: the client itself exited.
 		return true, ""
 	}
+	// A just-exited process whose kernel object is not released yet can still
+	// be opened by PID, but QueryFullProcessImageName fails on it (for example
+	// Win32 error 31). Do not treat that as "still running" immediately: wait
+	// on the handle we already hold (it is bound to that process object, so
+	// PID reuse cannot confuse it). Signaled = exited; timeout = cannot confirm
+	// the image is still running, stay conservative and do not replace files.
 	ms := uint32(timeout / time.Millisecond)
 	if ms > 0x7fffffff {
 		ms = 0x7fffffff
@@ -290,6 +296,9 @@ func platformWaitParentExit(appDir string, parentPID int, timeout time.Duration)
 		return true, ""
 	}
 	if ev == uint32(windows.WAIT_TIMEOUT) {
+		if !imageOK {
+			return false, "无法读取父进程镜像路径，等待其退出超时，无法确认它是本安装目录的 vela.exe，按仍在运行处理"
+		}
 		return false, "等待父进程退出超时"
 	}
 	return false, fmt.Sprintf("等待父进程退出返回未知状态 %d", ev)

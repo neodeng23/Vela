@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestDescendants(t *testing.T) {
@@ -254,6 +256,65 @@ func TestPlatformWaitParentExitTimeoutThenExit(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func TestPlatformWaitParentExitImageQueryFailureWaitsThenExit(t *testing.T) {
+	orig := processImagePathForExitWait
+	processImagePathForExitWait = func(windows.Handle) (string, bool) { return "", false }
+	t.Cleanup(func() { processImagePathForExitWait = orig })
+
+	appDir := t.TempDir()
+	helper := startTestVelaProcess(t, appDir)
+	pid := helper.Process.Pid
+
+	// 镜像路径读不到但进程还活着：必须等到超时并按「仍在运行」保守返回，
+	// 不能像旧逻辑那样立刻放弃（旧逻辑会在几毫秒内返回）。
+	start := time.Now()
+	exited, reason := platformWaitParentExit(appDir, pid, 250*time.Millisecond)
+	if exited {
+		t.Fatalf("platformWaitParentExit = exited, want still running (reason %q)", reason)
+	}
+	if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
+		t.Errorf("platformWaitParentExit returned after %s, expected to wait for the timeout", elapsed)
+	}
+	if !strings.Contains(reason, "超时") || !strings.Contains(reason, "镜像") {
+		t.Errorf("platformWaitParentExit reason = %q, want image/timeout detail", reason)
+	}
+
+	// 镜像路径读不到但进程随后退出：句柄收到信号即判定已退出。
+	timer := time.AfterFunc(100*time.Millisecond, func() { _ = helper.Process.Kill() })
+	defer timer.Stop()
+	start = time.Now()
+	exited, reason = platformWaitParentExit(appDir, pid, 3*time.Second)
+	if !exited {
+		t.Fatalf("platformWaitParentExit after image-query failure + exit = exited=false reason=%q", reason)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("platformWaitParentExit took %s after process exit, want prompt signaled return", elapsed)
+	}
+}
+
+func TestPlatformWaitParentExitImageQueryFailureZombieCountsExited(t *testing.T) {
+	orig := processImagePathForExitWait
+	processImagePathForExitWait = func(windows.Handle) (string, bool) { return "", false }
+	t.Cleanup(func() { processImagePathForExitWait = orig })
+
+	appDir := t.TempDir()
+	helper := startTestVelaProcess(t, appDir)
+	pid := helper.Process.Pid
+	if err := helper.Process.Kill(); err != nil {
+		t.Fatalf("kill helper: %v", err)
+	}
+	// Intentionally do NOT reap with Wait(): on Windows the process object stays
+	// around briefly after exit, which is the window where OpenProcess still
+	// succeeds but QueryFullProcessImageName fails. Even if the object has
+	// already been released (OpenProcess -> ERROR_INVALID_PARAMETER) the answer
+	// is still "exited", so this test is deterministic either way.
+	exited, reason := platformWaitParentExit(appDir, pid, 2*time.Second)
+	if !exited {
+		t.Fatalf("platformWaitParentExit after kill + image-query failure = exited=false reason=%q", reason)
+	}
+	_, _ = helper.Process.Wait()
 }
 
 func TestPlatformWaitParentExitNonexistentPID(t *testing.T) {

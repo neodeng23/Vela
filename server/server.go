@@ -40,6 +40,13 @@ type files115 interface {
 	CategoryPath(ctx context.Context, cid string) (string, []c115.PathNode, error)
 }
 
+// directURLer is the subset of the 115 client the playback relay needs to
+// resolve CDN links (a test seam like client115 / files115).
+type directURLer interface {
+	DirectURL(ctx context.Context, pickcode string) (*c115.DirectURL, error)
+	InvalidateDirect(pickcode string)
+}
+
 // qrProvider is the QR login flow the HTTP handlers drive.
 type qrProvider interface {
 	Start(ctx context.Context) (*c115.QRSession, error)
@@ -61,7 +68,7 @@ type server struct {
 	mu            sync.RWMutex
 	cli           client115    // nil = no 115 cookie configured
 	fs            files115     // file operations client (same cookie)
-	play          *c115.Client // playback client: same cookie, no scan pacing
+	play          directURLer  // playback client: same cookie, no scan pacing
 	relayGate     *keyedSemaphore
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 	hlsMu         sync.Mutex
@@ -106,6 +113,9 @@ type server struct {
 
 	speedMu     sync.Mutex
 	relaySpeeds map[int64][]relaySpeedSample
+
+	upstreamMu    sync.Mutex
+	upstreamErrAt map[int64]time.Time // last 115 link failure per media file
 
 	syncMu      sync.Mutex
 	syncCtlMu   sync.Mutex
@@ -336,7 +346,7 @@ func (s *server) files115() files115 {
 	return s.fs
 }
 
-func (s *server) playback115() *c115.Client {
+func (s *server) playback115() directURLer {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.play

@@ -9,14 +9,21 @@ import 'task_wake.dart';
 
 /// Error returned by the Vela server (or a transport failure wrapped by it).
 class ApiException implements Exception {
-  ApiException(this.status, this.message);
+  ApiException(this.status, this.message, {this.code});
 
   final int status;
   final String message;
 
+  /// 服务端错误响应里的机器可读 code（如 115_unavailable）。
+  final String? code;
+
   @override
   String toString() => message;
 }
+
+/// 115 服务暂时异常：服务端回 503 + code=115_unavailable，客户端弹窗并自动重试。
+bool isUpstreamUnavailableError(Object e) =>
+    e is ApiException && e.status == 503 && e.code == '115_unavailable';
 
 String friendlyError(Object e) {
   if (e is ApiException) return e.message;
@@ -102,7 +109,10 @@ class ApiClient {
       final msg = decoded is Map && decoded['error'] != null
           ? decoded['error'].toString()
           : 'HTTP ${resp.statusCode}';
-      throw ApiException(resp.statusCode, msg);
+      final code = decoded is Map && decoded['code'] != null
+          ? decoded['code'].toString()
+          : null;
+      throw ApiException(resp.statusCode, msg, code: code);
     }
     return decoded;
   }

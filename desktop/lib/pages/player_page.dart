@@ -70,6 +70,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   bool _windowFullscreen = false;
   Timer? _progressTimer;
   Timer? _retryTimer;
+  Timer? _upstreamRetryTimer;
+  bool _upstreamDialogShowing = false;
+  BuildContext? _upstreamDialogCtx;
+  bool _planLoading = false;
   Timer? _shareTimer;
   Timer? _resumeTimer;
   Timer? _promptTimer;
@@ -334,6 +338,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _hostRoute = null;
     _speedTimer?.cancel();
     _retryTimer?.cancel();
+    _upstreamRetryTimer?.cancel();
     _progressTimer?.cancel();
     _shareTimer?.cancel();
     _resumeTimer?.cancel();
@@ -429,10 +434,25 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     Duration? resumeAt,
     bool preserveResume = false,
   }) async {
+    if (_disposed || _planLoading) return;
+    _planLoading = true;
+    try {
+      await _loadPlanOnce(resumeAt: resumeAt, preserveResume: preserveResume);
+    } finally {
+      _planLoading = false;
+    }
+  }
+
+  Future<void> _loadPlanOnce({
+    Duration? resumeAt,
+    bool preserveResume = false,
+  }) async {
     if (_disposed) return;
     setState(() {
       _error = null;
-      _status = '正在向服务器获取播放方案…';
+      _status = _upstreamRetryTimer != null
+          ? '115 服务暂时异常，稍后自动重试…'
+          : '正在向服务器获取播放方案…';
     });
     try {
       // 桌面客户端自带 mpv：直接要原始码流（native=1），不做服务端转码/降质，
@@ -481,14 +501,71 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         _bumpControls();
       }
       if (mounted) setState(() {});
+      _clearUpstreamUnavailable();
     } catch (e) {
-      if (!_disposed) {
-        setState(() {
-          _error = friendlyError(e);
-          _status = '';
-        });
+      if (_disposed) return;
+      if (isUpstreamUnavailableError(e)) {
+        _handleUpstreamUnavailable();
+        return;
       }
+      setState(() {
+        _error = friendlyError(e);
+        _status = '';
+      });
     }
+  }
+
+  /// 115 服务暂时异常（/plan 返回 503 + code=115_unavailable）：弹窗提示一次，
+  /// 后台每 5 秒自动重试 _loadPlan；115 恢复后清掉弹窗照常开播。
+  void _handleUpstreamUnavailable() {
+    if (_disposed) return;
+    setState(() {
+      _error = null;
+      _status = '115 服务暂时异常，稍后自动重试…';
+    });
+    _upstreamRetryTimer ??= Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _loadPlan(),
+    );
+    _showUpstreamDialog();
+  }
+
+  void _showUpstreamDialog() {
+    if (_upstreamDialogShowing || _disposed || !mounted) return;
+    _upstreamDialogShowing = true;
+    showAppDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        _upstreamDialogCtx = dialogContext;
+        return AlertDialog(
+          backgroundColor: VelaColors.surface,
+          title: const Text('115 服务暂时异常', style: TextStyle(fontSize: 16)),
+          content: const SizedBox(
+            width: 380,
+            child: Text(
+              '115 暂时无法提供播放链接，稍后会自动重试。',
+              style: TextStyle(fontSize: 13, color: VelaColors.muted),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('知道了'),
+            ),
+          ],
+        );
+      },
+    ).whenComplete(() {
+      _upstreamDialogShowing = false;
+      _upstreamDialogCtx = null;
+    });
+  }
+
+  void _clearUpstreamUnavailable() {
+    _upstreamRetryTimer?.cancel();
+    _upstreamRetryTimer = null;
+    final ctx = _upstreamDialogCtx;
+    if (ctx != null && ctx.mounted) Navigator.of(ctx).pop();
   }
 
   void _maybeShowResumePrompt(int durationSec) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Camera, ChevronLeft, ChevronRight, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { fmtClock } from '../api'
 import { patchPlayPrefs } from '../prefs'
+import { Modal } from '../Modal'
 import { useMonitorFullscreen } from '../fullscreen'
 import { usePlayerRefs } from './player/usePlayerRefs'
 import { useWorkFiles } from './player/useWorkFiles'
@@ -34,6 +35,8 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
   const [subKey, setSubKey] = useState('off')
   const [forceTranscode, setForceTranscode] = useState(false)
   const [error, setError] = useState('')
+  const [streamUpstreamDown, setStreamUpstreamDown] = useState(false)
+  const [upstreamDismissed, setUpstreamDismissed] = useState(false)
   const [notice, setNotice] = useState('')
   const [playing, setPlaying] = useState(false)
   const [current, setCurrent] = useState(0)
@@ -57,7 +60,7 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
     setDuration,
     setNotice,
   })
-  const { touch, tablet, plan, tracks, fallbackToTranscode, retryWithTranscode } = usePlan({
+  const { touch, tablet, plan, tracks, fallbackToTranscode, retryWithTranscode, upstreamDown: planUpstreamDown } = usePlan({
     fileId,
     audio,
     subKey,
@@ -66,7 +69,13 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
     setError,
     refs,
   })
-  useHls({ plan, fallbackToTranscode, setError, refs })
+  useHls({ plan, fallbackToTranscode, setError, setUpstreamDown: setStreamUpstreamDown, refs })
+  // 115 服务暂时异常：plan 返回 503（还没有方案时）或播放中的分片/直放流 503。
+  // 弹窗提示，后台每 5 秒自动重试；成功后弹窗自动关。
+  const upstreamDown = (planUpstreamDown && !plan.data) || streamUpstreamDown
+  useEffect(() => {
+    if (!upstreamDown) setUpstreamDismissed(false)
+  }, [upstreamDown])
   usePlaybackDiag({ fileId, plan: plan.data, refs })
   const { speedText } = useStreamStats({ fileId, playing })
   const { selectableSubtitles, unsupportedSubtitles, nativeSubtitleTracks, burnSub, audioTracks, onSelectAudio, onSelectSubtitle } = useSubtitles({
@@ -254,6 +263,21 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
               <button onClick={retryWithTranscode} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg">
                 强制转码重试
               </button>
+            </div>
+          ) : null}
+
+          {plan.error && !upstreamDown ? (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-fg">
+              <div className="text-red-400">获取播放方案失败：{(plan.error as Error).message}</div>
+              <button type="button" onClick={() => void plan.refetch()} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-muted hover:text-fg">
+                重试
+              </button>
+            </div>
+          ) : null}
+
+          {upstreamDown && upstreamDismissed ? (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/60 px-6 text-center text-sm text-fg">
+              115 服务暂时异常，正在自动重试…
             </div>
           ) : null}
 
@@ -501,6 +525,26 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
           ) : null}
         </div>
       </div>
+
+      <Modal
+        open={upstreamDown && !upstreamDismissed}
+        title="115 服务暂时异常"
+        onClose={() => setUpstreamDismissed(true)}
+        widthClass="max-w-md"
+      >
+        <div className="space-y-4 text-sm text-muted">
+          <p>115 暂时无法提供播放链接，稍后会自动重试。</p>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setUpstreamDismissed(true)}
+              className="h-9 rounded-full border border-white/15 px-4 text-xs text-fg transition-colors hover:bg-white/[0.06]"
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {plan.data ? (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">

@@ -265,10 +265,18 @@ export type Routing = {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
+}
+
+// isUpstreamUnavailable: the server answered 503 + code=115_unavailable —
+// 115 is temporarily unable to hand out a play link; retry later.
+export function isUpstreamUnavailable(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 503 && err.code === '115_unavailable'
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -277,13 +285,15 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers })
   if (!res.ok) {
     let msg = `HTTP ${res.status}`
+    let code: string | undefined
     try {
       const data = await res.json()
       if (data && typeof data.error === 'string') msg = data.error
+      if (data && typeof data.code === 'string') code = data.code
     } catch {
       /* keep status text */
     }
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, code)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

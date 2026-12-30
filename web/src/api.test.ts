@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { fmtClock } from './api'
+import { ApiError, fmtClock, isUpstreamUnavailable } from './api'
+
+describe('isUpstreamUnavailable', () => {
+  it('matches 503 with code=115_unavailable', () => {
+    expect(isUpstreamUnavailable(new ApiError(503, '115 服务暂时异常，请稍后重试', '115_unavailable'))).toBe(true)
+  })
+  it('rejects other errors', () => {
+    expect(isUpstreamUnavailable(new ApiError(503, '115 is not configured'))).toBe(false)
+    expect(isUpstreamUnavailable(new ApiError(502, 'x', '115_unavailable'))).toBe(false)
+    expect(isUpstreamUnavailable(new Error('boom'))).toBe(false)
+    expect(isUpstreamUnavailable(null)).toBe(false)
+  })
+})
 
 describe('fmtClock', () => {
   it('formats short durations', () => {

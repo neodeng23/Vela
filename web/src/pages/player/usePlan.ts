@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, type Plan, type Tracks } from '../../api'
+import { api, isUpstreamUnavailable, type Plan, type Tracks } from '../../api'
 import { probeBrowserDecode, useDeviceProfile } from '../../device'
 import type { PlayerRefs } from './usePlayerRefs'
 
@@ -86,8 +86,18 @@ export function usePlan({
       if (forceTranscode) qs.set('force', 'transcode')
       return api<Plan>(`/api/files/${fileId}/plan?` + qs.toString())
     },
-    refetchInterval: (query) => (query.state.data?.processing ? 1000 : false),
+    // 115 服务暂时异常（503 + code=115_unavailable）不是真正的失败：不重试
+    // （立即进入 error 态弹窗提示），由 refetchInterval 每 5 秒重问 /plan，
+    // 115 恢复后自动拿到方案开播。
+    retry: (failureCount, err) => !isUpstreamUnavailable(err) && failureCount < 3,
+    refetchInterval: (query) =>
+      isUpstreamUnavailable(query.state.error)
+        ? 5000
+        : query.state.data?.processing
+          ? 1000
+          : false,
   })
+  const upstreamDown = isUpstreamUnavailable(plan.error)
 
   const fallbackToTranscode = useCallback(() => {
     if (!fileId || decodeFailedRef.current.has(fileId)) return
@@ -106,5 +116,5 @@ export function usePlan({
     setError('')
     setForceTranscode(true)
   }, [])
-  return { touch, tablet, plan, tracks, fallbackToTranscode, retryWithTranscode }
+  return { touch, tablet, plan, tracks, fallbackToTranscode, retryWithTranscode, upstreamDown }
 }

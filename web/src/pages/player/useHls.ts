@@ -3,16 +3,22 @@ import type { Plan } from '../../api'
 import { diagLog } from '../../diag'
 import type { PlayerRefs } from './usePlayerRefs'
 
+// 115 服务暂时异常（/stream 与 HLS 分片返回 503）时的重试节奏：弹窗提示，
+// 每 5 秒重试一次，115 恢复后自动继续播放。
+const UPSTREAM_RETRY_MS = 5000
+
 /** 把 plan 的播放源挂到 video 元素（range/remux 直放或 hls.js），并监听直放失败回退转码。 */
 export function useHls({
   plan,
   fallbackToTranscode,
   setError,
+  setUpstreamDown,
   refs,
 }: {
   plan: { data?: Plan }
   fallbackToTranscode: () => void
   setError: (v: string) => void
+  setUpstreamDown: (down: boolean) => void
   refs: PlayerRefs
 }) {
   const { videoRef } = refs
@@ -23,7 +29,10 @@ export function useHls({
     const p = plan.data
     if (!v || !p || !p.src || p.processing) return
     let cancelled = false
+    let retryTimer: number | undefined
     const cleanup = () => {
+      if (retryTimer) window.clearTimeout(retryTimer)
+      retryTimer = undefined
       if (hlsRef.current) {
         hlsRef.current.destroy()
         hlsRef.current = null
@@ -61,6 +70,8 @@ export function useHls({
           diagLog('hls', { fileIdHint: p.src, ev: 'manifest' })
           if (!cancelled) v.play().catch(() => {})
         })
+        // 分片能加载 = 115 已恢复，关掉提示。
+        hls.on(Hls.Events.FRAG_LOADED, () => setUpstreamDown(false))
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           diagLog('hls', {
             ev: 'error',
@@ -70,6 +81,19 @@ export function useHls({
             status: data.response?.code,
             url: data.url || data.frag?.url || data.context?.url || '',
           })
+          if (data.response?.code === 503) {
+            // 115 服务暂时异常：弹窗提示。非致命错误由 hls.js 按自己的
+            // errorRetry 重试；致命后由我们每 5 秒 startLoad 继续重试。
+            setUpstreamDown(true)
+            if (data.fatal) {
+              if (retryTimer) window.clearTimeout(retryTimer)
+              retryTimer = window.setTimeout(() => {
+                retryTimer = undefined
+                if (!cancelled) hls.startLoad()
+              }, UPSTREAM_RETRY_MS)
+            }
+            return
+          }
           if (data.fatal) setError('HLS 播放失败：' + (data.details || data.type))
         })
       })
@@ -89,6 +113,8 @@ export function useHls({
   // 4s of visible playback (time advances while decoded frames = 0 / width 0),
   // marks this file as undecodable on this page and re-plans with decode=''
   // so the server serves HLS transcode. Scope: current page, per file.
+  // 直放（range）拿不到 HTTP 状态码：video error 后用 1 字节 Range 探 /stream，
+  // 503 = 115 服务暂时异常 → 弹窗 + 5 秒后从当前进度重试，不算解码失败。
   useEffect(() => {
     const v = videoRef.current
     const p = plan.data
@@ -96,6 +122,7 @@ export function useHls({
     let cancelled = false
     let done = false
     let timer: number | undefined
+    let reloadTimer: number | undefined
     let startedAt = 0
     const isHls = p.protocol === 'hls'
     const fail = (reason: string) => {
@@ -105,11 +132,51 @@ export function useHls({
       if (isHls) setError('视频解码失败：' + reason)
       else fallbackToTranscode()
     }
+    const scheduleDirectReload = () => {
+      if (reloadTimer) window.clearTimeout(reloadTimer)
+      reloadTimer = window.setTimeout(() => {
+        reloadTimer = undefined
+        if (cancelled || done) return
+        const pos = v.currentTime > 0 ? v.currentTime : 0
+        const onMeta = () => {
+          v.removeEventListener('loadedmetadata', onMeta)
+          if (pos > 0 && Math.abs(v.currentTime - pos) > 1) {
+            try {
+              v.currentTime = pos
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        v.addEventListener('loadedmetadata', onMeta)
+        v.src = p.src!
+        v.load()
+        v.play().catch(() => {})
+      }, UPSTREAM_RETRY_MS)
+    }
     const onErr = () => {
       const code = v.error?.code
-      if (code === 3 || code === 4) fail('MediaError ' + code)
+      if (code == null) return
+      if (isHls) {
+        if (code === 3 || code === 4) fail('MediaError ' + code)
+        return
+      }
+      fetch(p.src!, { headers: { Range: 'bytes=0-1' } })
+        .then((r) => {
+          if (cancelled || done) return
+          if (r.status === 503) {
+            setUpstreamDown(true)
+            scheduleDirectReload()
+            return
+          }
+          if (code === 3 || code === 4) fail('MediaError ' + code)
+        })
+        .catch(() => {
+          if (!cancelled && !done && (code === 3 || code === 4)) fail('MediaError ' + code)
+        })
     }
     const onPlaying = () => {
+      setUpstreamDown(false)
       if (done || timer) return
       startedAt = v.currentTime
       timer = window.setTimeout(() => {
@@ -128,6 +195,7 @@ export function useHls({
     return () => {
       cancelled = true
       if (timer) window.clearTimeout(timer)
+      if (reloadTimer) window.clearTimeout(reloadTimer)
       v.removeEventListener('error', onErr)
       v.removeEventListener('playing', onPlaying)
     }

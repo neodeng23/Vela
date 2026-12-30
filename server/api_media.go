@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/cache"
 	"github.com/neodeng23/Vela/core/media"
 	"github.com/neodeng23/Vela/core/model"
@@ -135,6 +136,24 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// 115 的下载直链得先问 115 换：换不到直链 = 现在放不了。临时性失败
+	// （115 回「服务异常」/网络抖动）返回 503 + code，客户端弹窗提示并自动
+	// 重试；其它失败（登录失效、文件没了）照旧 502。直链解析成功会进
+	// c115 的直链缓存，紧接着的 /stream 直接复用，不多打 115。
+	if f.Pickcode.Valid && f.Pickcode.String != "" {
+		if pli := s.playback115(); pli != nil {
+			if _, derr := pli.DirectURL(r.Context(), f.Pickcode.String); derr != nil {
+				slog.Warn("plan: 115 direct url failed", "file", f.ID, "err", derr)
+				if isTransient115(derr) {
+					s.noteUpstreamFailure(f.ID)
+					writeUpstreamUnavailable(w)
+				} else {
+					writeError(w, http.StatusBadGateway, "115 direct url failed")
+				}
+				return
+			}
+		}
 	}
 	var maxBitrate int64
 	if v := strings.TrimSpace(r.URL.Query().Get("maxBitrate")); v != "" {
@@ -454,6 +473,52 @@ func (s *server) handleStreamStats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// upstreamFailureTTL is how long a 115 link failure is remembered per file so
+// the HLS segment handler can tell a source-read failure (115 down) apart
+// from a plain ffmpeg error.
+const upstreamFailureTTL = 30 * time.Second
+
+// noteUpstreamFailure records that resolving the 115 link for fileID failed
+// just now (transient 115 error).
+func (s *server) noteUpstreamFailure(fileID int64) {
+	now := time.Now()
+	s.upstreamMu.Lock()
+	if s.upstreamErrAt == nil {
+		s.upstreamErrAt = map[int64]time.Time{}
+	}
+	s.upstreamErrAt[fileID] = now
+	for id, at := range s.upstreamErrAt {
+		if now.Sub(at) > upstreamFailureTTL {
+			delete(s.upstreamErrAt, id)
+		}
+	}
+	s.upstreamMu.Unlock()
+}
+
+func (s *server) upstreamFailureRecent(fileID int64) bool {
+	s.upstreamMu.Lock()
+	defer s.upstreamMu.Unlock()
+	at, ok := s.upstreamErrAt[fileID]
+	return ok && time.Since(at) < upstreamFailureTTL
+}
+
+// isTransient115 reports whether a 115 error is the kind that clears up by
+// itself (115 answered a request-level failure such as "服务异常", or the
+// HTTP call failed in transit) as opposed to an auth / missing-file failure.
+func isTransient115(err error) bool {
+	return c115.IsKind(err, c115.KindRequest) || c115.IsKind(err, c115.KindRisk)
+}
+
+// writeUpstreamUnavailable is the "115 temporarily unavailable, retry later"
+// response: clients key on HTTP 503 + code=115_unavailable to show the retry
+// dialog and try again instead of treating playback as dead.
+func writeUpstreamUnavailable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": "115 服务暂时异常，请稍后重试",
+		"code":  "115_unavailable",
+	})
+}
+
 func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
 	ctx := r.Context()
 	stopWrites := cancelWritesOnDone(w, ctx)
@@ -480,7 +545,12 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 		d, err := pli.DirectURL(ctx, pickcode)
 		if err != nil {
 			slog.Warn("relay: direct url failed", "file", f.ID, "err", err)
-			writeError(w, http.StatusBadGateway, "115 direct url failed")
+			if isTransient115(err) {
+				s.noteUpstreamFailure(f.ID)
+				writeUpstreamUnavailable(w)
+			} else {
+				writeError(w, http.StatusBadGateway, "115 direct url failed")
+			}
 			return
 		}
 		req, err := http.NewRequestWithContext(ctx, r.Method, d.URL, nil)
@@ -499,7 +569,8 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 				return
 			}
 			slog.Warn("relay: upstream request failed", "file", f.ID, "err", err)
-			writeError(w, http.StatusBadGateway, "115 CDN request failed")
+			s.noteUpstreamFailure(f.ID)
+			writeUpstreamUnavailable(w)
 			return
 		}
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && attempt == 0 {
@@ -744,7 +815,14 @@ func (s *server) serveHLSSegment(w http.ResponseWriter, r *http.Request, f model
 			if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
 				return
 			}
-			writeError(w, http.StatusBadGateway, err.Error())
+			if s.upstreamFailureRecent(f.ID) {
+				// The ffmpeg session died because its source (our /stream)
+				// was getting 115 link failures: same 503 retry signal as
+				// the direct stream path.
+				writeUpstreamUnavailable(w)
+			} else {
+				writeError(w, http.StatusBadGateway, err.Error())
+			}
 			return
 		}
 	}

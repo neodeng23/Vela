@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vela_desktop/api.dart';
 import 'package:vela_desktop/task_dock.dart';
+import 'package:vela_desktop/task_wake.dart';
 import 'package:vela_desktop/theme.dart';
 
 Map<String, dynamic> _libJson() => {
@@ -344,6 +345,56 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '取消任务'));
       await _waitFor(tester, () => env.mock.cancelRequests.isNotEmpty);
       expect(env.mock.cancelRequests, ['/api/jobs/22/cancel']);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+  });
+
+  testWidgets('空闲 30s 轮询期间，新任务通过 jobsWake 立即唤醒浮窗', (tester) async {
+    await tester.runAsync(() async {
+      final env = await setup(tester, const []);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVelaTheme(),
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const SizedBox.expand(),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: TaskDock(api: env.api),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      // Idle initial poll: no panel, next poll is 30 s away.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(find.text('后台任务'), findsNothing);
+
+      // A job starts elsewhere -> wake signal makes the dock poll right away.
+      env.mock.jobs = [
+        {
+          'id': 31,
+          'type': 'scan',
+          'library_id': 8,
+          'status': 'running',
+          'progress': 0,
+          'detail': {'phase': 'listing', 'done': 0, 'total': 0},
+          'created_at': '2026-12-30T00:00:00Z',
+        },
+      ];
+      jobsWake.add(null);
+      await _waitFor(
+        tester,
+        () => find.textContaining('扫描 · 影视').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('扫描 · 影视'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

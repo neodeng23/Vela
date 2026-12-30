@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, FolderInput, Pencil, Trash2, X, ZoomIn } from 'lucide-react'
 import type { FolderFile } from '../api'
 
@@ -52,6 +52,21 @@ export function ImageLightbox({
   keyboardEnabled?: boolean
 }) {
   const file = files[index]
+  const [fullReadyFor, setFullReadyFor] = useState<number | null>(null)
+  useEffect(() => {
+    if (!file) return
+    setFullReadyFor(null)
+    let cancelled = false
+    const img = new Image()
+    img.onload = () => {
+      if (!cancelled) setFullReadyFor(file.file_id)
+    }
+    img.src = `/api/files/${file.file_id}/stream`
+    return () => {
+      cancelled = true
+      img.onload = null
+    }
+  }, [file])
   useEffect(() => {
     if (!file || !keyboardEnabled) return
     const onKey = (e: KeyboardEvent) => {
@@ -108,11 +123,21 @@ export function ImageLightbox({
 
       <div className="absolute inset-y-14 bottom-12 left-12 right-24 flex items-center justify-center">
         <img
-          src={`/api/files/${file.file_id}/stream`}
+          key={file.file_id}
+          src={
+            fullReadyFor === file.file_id
+              ? `/api/files/${file.file_id}/stream`
+              : `/api/files/${file.file_id}/image?w=1280`
+          }
           alt={file.file_name}
           draggable={false}
           className="max-h-full max-w-full select-none object-contain shadow-2xl"
           onClick={(e) => e.stopPropagation()}
+          onError={(e) => {
+            if (fullReadyFor !== file.file_id) {
+              e.currentTarget.src = `/api/files/${file.file_id}/stream`
+            }
+          }}
         />
       </div>
 

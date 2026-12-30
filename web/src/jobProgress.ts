@@ -162,3 +162,12 @@ export function jobElapsedText(job: JobTiming, nowMs: number = Date.now()): stri
   const endMs = Number.isFinite(end) ? end : nowMs
   return formatElapsed(Math.max(0, (endMs - start) / 1000))
 }
+
+
+export const ACTIVE_JOB_POLL_MS = 2000
+export const IDLE_JOB_POLL_MS = 30000
+
+/** TaskDock poll cadence: 2s while a job is active, 30s idle (actions invalidate immediately). */
+export function jobPollIntervalMs(hasActive: boolean): number {
+  return hasActive ? ACTIVE_JOB_POLL_MS : IDLE_JOB_POLL_MS
+}

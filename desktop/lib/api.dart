@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'config.dart';
 import 'models.dart';
+import 'task_wake.dart';
 
 /// Error returned by the Vela server (or a transport failure wrapped by it).
 class ApiException implements Exception {
@@ -775,7 +776,9 @@ class ApiClient {
       '/api/libraries/$id/scan',
       body: {if (skipProbe) 'skip_probe': true},
     );
-    return asInt(asMap(j)['job_id']);
+    final jobId = asInt(asMap(j)['job_id']);
+    jobsWake.add(null);
+    return jobId;
   }
 
   Future<int> scrapeLibrary(
@@ -793,7 +796,9 @@ class ApiClient {
         if (kind.isNotEmpty) 'kind': kind,
       },
     );
-    return asInt(asMap(j)['job_id']);
+    final jobId = asInt(asMap(j)['job_id']);
+    jobsWake.add(null);
+    return jobId;
   }
 
   Future<dynamic> jobs({int limit = 50}) =>
@@ -807,7 +812,9 @@ class ApiClient {
   /// Starts a new job from a failed/interrupted scan or scrape job.
   Future<int> retryJob(int id) async {
     final j = await _request('POST', '/api/jobs/$id/retry');
-    return asInt(asMap(j)['job_id']);
+    final jobId = asInt(asMap(j)['job_id']);
+    jobsWake.add(null);
+    return jobId;
   }
 
   Future<dynamic> unmatched({int limit = 500}) =>
@@ -892,7 +899,9 @@ class ApiClient {
       'POST',
       '/api/libraries/$libraryId/empty-folders/check',
     );
-    return asInt(asMap(j)['job_id']);
+    final jobId = asInt(asMap(j)['job_id']);
+    jobsWake.add(null);
+    return jobId;
   }
 
   Future<dynamic> deleteEmptyFolders(

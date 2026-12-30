@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react'
 import { api, type Job, type Library } from './api'
-import { finishedJobsBetween, isActiveJob, jobElapsedText, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressInfo } from './jobProgress'
 import { useNowTick } from './useNow'
 import { JobProgressBar, jobStatus, jobSummary, jobTitle } from './pages/admin/jobDisplay'
 
@@ -52,7 +52,9 @@ export function TaskDock() {
   const jobs = useQuery({
     queryKey: ['jobs'],
     queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'),
-    refetchInterval: 2000,
+    // Fast poll only while a job is active; idle falls back to 30s. Job-start
+    // actions invalidate ['jobs'] immediately, so the dock still wakes at once.
+    refetchInterval: (query) => jobPollIntervalMs((query.state.data?.items ?? []).some(isActiveJob)),
   })
   const libs = useQuery({
     queryKey: ['libraries'],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { finishedJobsBetween, formatElapsed, isActiveJob, jobElapsedText, jobProgressInfo } from './jobProgress'
+import { finishedJobsBetween, formatElapsed, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressInfo } from './jobProgress'
 
 describe('jobProgressInfo', () => {
   it('shows indeterminate progress while scan is preparing/listing without a total', () => {
@@ -92,5 +92,11 @@ describe('jobProgressInfo', () => {
       ),
     ).toBe('2 分 18 秒')
     expect(jobElapsedText({}, start)).toBe('')
+  })
+
+
+  it('polls TaskDock fast only while a job is active', () => {
+    expect(jobPollIntervalMs(true)).toBe(2000)
+    expect(jobPollIntervalMs(false)).toBe(30000)
   })
 })

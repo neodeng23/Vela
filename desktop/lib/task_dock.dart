@@ -5,13 +5,15 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'job_progress.dart';
 import 'models.dart';
+import 'task_wake.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// Floating bottom-right background-task panel (Windows client counterpart of
-/// web/src/TaskDock.tsx). Polls active jobs every 2 s, shows progress bars, can
-/// be collapsed to a compact pill, keeps just-finished jobs for a few seconds
-/// as completion feedback, and opens the task center on click.
+/// web/src/TaskDock.tsx). Polls every 2 s while a job is active and every 30 s
+/// when idle (job-start actions wake it immediately via jobsWake), shows
+/// progress bars, can be collapsed to a compact pill, keeps just-finished jobs
+/// for a few seconds as completion feedback, and opens the task center on click.
 class TaskDock extends StatefulWidget {
   const TaskDock({
     super.key,
@@ -33,8 +35,13 @@ class TaskDock extends StatefulWidget {
 
 class _TaskDockState extends State<TaskDock> {
   static const _recentDuration = Duration(seconds: 8);
+  static const _activePoll = Duration(seconds: 2);
+  static const _idlePoll = Duration(seconds: 30);
 
   Timer? _timer;
+  Timer? _recentTimer;
+  StreamSubscription<void>? _wakeSub;
+  bool _wakePending = false;
   bool _busy = false;
   bool _collapsed = false;
   bool _initialized = false;
@@ -50,16 +57,61 @@ class _TaskDockState extends State<TaskDock> {
   @override
   void initState() {
     super.initState();
+    _wakeSub = jobsWake.stream.listen((_) => _wakeNow());
     unawaited(_poll());
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      unawaited(_poll());
-    });
   }
 
   @override
   void dispose() {
+    _wakeSub?.cancel();
     _timer?.cancel();
+    _recentTimer?.cancel();
     super.dispose();
+  }
+
+  void _scheduleNext() {
+    _timer?.cancel();
+    if (!mounted) return;
+    _timer = Timer(_active.isNotEmpty ? _activePoll : _idlePoll, () {
+      unawaited(_poll());
+    });
+  }
+
+  void _wakeNow() {
+    if (!mounted) return;
+    if (_busy) {
+      _wakePending = true;
+      return;
+    }
+    _timer?.cancel();
+    unawaited(_poll());
+  }
+
+  void _scheduleRecentExpiry() {
+    _recentTimer?.cancel();
+    if (_recent.isEmpty) return;
+    DateTime? earliest;
+    for (final j in _recent) {
+      final t = _recentExpiry[asInt(j['id'])];
+      if (t != null && (earliest == null || t.isBefore(earliest))) {
+        earliest = t;
+      }
+    }
+    if (earliest == null) return;
+    final wait = earliest.difference(DateTime.now());
+    _recentTimer = Timer(
+      wait.isNegative ? Duration.zero : wait + const Duration(milliseconds: 20),
+      () {
+        if (!mounted) return;
+        final now = DateTime.now();
+        setState(() {
+          _recent = _recent
+              .where((j) => (_recentExpiry[asInt(j['id'])] ?? now).isAfter(now))
+              .toList();
+        });
+        _scheduleRecentExpiry();
+      },
+    );
   }
 
   Future<void> _poll() async {
@@ -123,11 +175,20 @@ class _TaskDockState extends State<TaskDock> {
         _active = active;
         _recent = nextRecent;
       });
+      _scheduleRecentExpiry();
       if (didFinish) widget.onJobFinished?.call();
     } catch (_) {
       // Transient polling errors keep the last known panel state.
     } finally {
       _busy = false;
+      if (mounted) {
+        if (_wakePending) {
+          _wakePending = false;
+          unawaited(_poll());
+        } else {
+          _scheduleNext();
+        }
+      }
     }
   }
 

@@ -40,6 +40,7 @@ export function OrganizeTab() {
     try {
       const res = await api<{ job_id: number }>(`/api/libraries/${emptyLib}/empty-folders/check`, { method: 'POST' })
       setJobId(res.job_id)
+      void qc.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
       setMsg('启动检测失败：' + (e as Error).message)
     }

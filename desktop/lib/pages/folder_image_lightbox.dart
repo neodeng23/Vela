@@ -150,21 +150,87 @@ class _FolderImageLightboxState extends State<FolderImageLightbox> {
     return i < 0 ? 0 : i;
   }();
   final FocusNode _focusNode = FocusNode();
+  int? _fullReadyFor;
+  int _precacheSeq = 0;
+  ImageStream? _precacheStream;
+  ImageStreamListener? _precacheListener;
   bool _busy = false;
 
   FolderFile? get _current =>
       _index >= 0 && _index < _files.length ? _files[_index] : null;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _precacheCurrent());
+  }
+
+  @override
   void dispose() {
+    _cancelPrecache();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  ImageProvider _previewProvider(FolderFile f) => VelaImageProvider(
+    widget.api.urlForPath('/api/files/${f.fileId}/image', width: 1280),
+    client: widget.api.imageHttpClient,
+  );
+
+  ImageProvider _fullProvider(FolderFile f) => VelaImageProvider(
+    widget.api.urlForPath('/api/files/${f.fileId}/stream'),
+    client: widget.api.imageHttpClient,
+  );
+
+  void _cancelPrecache() {
+    if (_precacheStream != null && _precacheListener != null) {
+      _precacheStream!.removeListener(_precacheListener!);
+    }
+    _precacheStream = null;
+    _precacheListener = null;
+  }
+
+  void _precacheCurrent() {
+    _cancelPrecache();
+    if (!mounted) return;
+    final f = _current;
+    if (f == null || _fullReadyFor == f.fileId) return;
+    final id = f.fileId;
+    final seq = ++_precacheSeq;
+    final stream = _fullProvider(f).resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        info.dispose();
+        stream.removeListener(listener);
+        if (_precacheStream == stream) {
+          _precacheStream = null;
+          _precacheListener = null;
+        }
+        if (!mounted || seq != _precacheSeq) return;
+        if (_current?.fileId == id) setState(() => _fullReadyFor = id);
+      },
+      onError: (_, _) {
+        stream.removeListener(listener);
+        if (_precacheStream == stream) {
+          _precacheStream = null;
+          _precacheListener = null;
+        }
+      },
+    );
+    _precacheStream = stream;
+    _precacheListener = listener;
+    stream.addListener(listener);
   }
 
   void _go(int delta) {
     final next = _index + delta;
     if (next < 0 || next >= _files.length) return;
-    setState(() => _index = next);
+    setState(() {
+      _index = next;
+      _fullReadyFor = null;
+    });
+    _precacheCurrent();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -196,7 +262,12 @@ class _FolderImageLightboxState extends State<FolderImageLightbox> {
         _index = removedIndex;
       }
     });
-    if (_files.isEmpty && mounted) Navigator.of(context).maybePop();
+    if (_files.isEmpty && mounted) {
+      Navigator.of(context).maybePop();
+    } else {
+      _fullReadyFor = null;
+      _precacheCurrent();
+    }
   }
 
   Future<void> _rename() async {
@@ -332,12 +403,9 @@ class _FolderImageLightboxState extends State<FolderImageLightbox> {
                           width: constraints.maxWidth,
                           height: constraints.maxHeight,
                           child: Image(
-                            image: VelaImageProvider(
-                              widget.api.urlForPath(
-                                '/api/files/${file.fileId}/stream',
-                              ),
-                              client: widget.api.imageHttpClient,
-                            ),
+                            image: _fullReadyFor == file.fileId
+                                ? _fullProvider(file)
+                                : _previewProvider(file),
                             fit: BoxFit.contain,
                             filterQuality: FilterQuality.medium,
                             errorBuilder: (_, _, _) => Center(

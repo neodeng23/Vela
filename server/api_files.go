@@ -268,6 +268,15 @@ func (s *server) relativePathFor115Move(ctx context.Context, cli files115, targe
 	return strings.Join(parts, "/")
 }
 
+// rematchMovedFile re-parses and re-matches one media_file after its library
+// or path changed. The move itself already succeeded, so failures are logged
+// rather than failing the request.
+func (s *server) rematchMovedFile(ctx context.Context, lib model.Library, fileID int64) {
+	if err := (&scan.Scanner{Q: s.q}).RematchFile(ctx, lib, fileID); err != nil {
+		slog.Warn("rematch after move failed", "file", fileID, "err", err)
+	}
+}
+
 // moveMediaFile moves one file to targetLibraryID (or its current library)
 // and folder (115 targetCID / local targetPath), updating media_file.
 func (s *server) moveMediaFile(ctx context.Context, f model.MediaFile, lib model.Library, targetLibraryID int64, targetCID, targetPath string) (map[string]any, error) {
@@ -312,6 +321,7 @@ func (s *server) moveMediaFile(ctx context.Context, f model.MediaFile, lib model
 		}); err != nil {
 			return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
 		}
+		s.rematchMovedFile(ctx, tlib, f.ID)
 		return map[string]any{"ok": true, "library_id": targetLibraryID, "parent_cid": cid, "relative_path": newRel}, nil
 	case "local":
 		root := tlib.RootPath.String
@@ -337,6 +347,7 @@ func (s *server) moveMediaFile(ctx context.Context, f model.MediaFile, lib model
 		}); err != nil {
 			return nil, &httpStatusError{http.StatusInternalServerError, err.Error()}
 		}
+		s.rematchMovedFile(ctx, tlib, f.ID)
 		return map[string]any{"ok": true, "library_id": targetLibraryID, "relative_path": newRel}, nil
 	default:
 		return nil, &httpStatusError{http.StatusBadGateway, "unsupported library source"}

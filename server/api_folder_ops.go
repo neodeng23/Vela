@@ -458,6 +458,12 @@ func (s *server) handleMoveLibraryFolder(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, "unsupported library source")
 		return
 	}
+	// Re-parse/re-match every moved file for the target library's kind and
+	// new folder path (like rename does): series grouping / JAV-vs-movie naming
+	// follows the new location instead of keeping the old parse until a rescan.
+	for _, row := range rows {
+		s.rematchMovedFile(ctx, tlib, row.ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "moved_files": len(rows), "library_id": tlib.ID, "relative_path": newFolderRel,
 	})

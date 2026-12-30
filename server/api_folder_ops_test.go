@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -210,7 +211,8 @@ func Test115FolderDeleteAndMove(t *testing.T) {
 		t.Fatalf("115 delete call = %v parent %q", fake.deletedFIDs, fake.deleteP)
 	}
 	var valid int
-	if err := db.QueryRow(`SELECT valid FROM media_file WHERE id = ?`, delFileID).Scan(&valid); err != nil {
+	// The deleted file's row may be gone entirely when its work is pruned.
+	if err := db.QueryRow(`SELECT COALESCE(MAX(valid), 0) FROM media_file WHERE id = ?`, delFileID).Scan(&valid); err != nil {
 		t.Fatal(err)
 	}
 	if valid != 0 {
@@ -221,5 +223,102 @@ func Test115FolderDeleteAndMove(t *testing.T) {
 	}
 	if valid != 1 {
 		t.Fatalf("moved file should stay valid, got valid=%d", valid)
+	}
+}
+
+func TestMoveMediaFileRematchesAcrossLibraryKinds(t *testing.T) {
+	s, db := newTestServer(t)
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	now := "2026-12-30T00:00:00Z"
+	aRes, _ := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('A','jav','local',?,?)`, rootA, now)
+	libA, _ := aRes.LastInsertId()
+	bRes, _ := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('B','movie','local',?,?)`, rootB, now)
+	libB, _ := bRes.LastInsertId()
+	wRes, _ := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'Old', 'ABC-123', ?, ?)`, now, now)
+	oldWork, _ := wRes.LastInsertId()
+	if err := os.WriteFile(filepath.Join(rootA, "ABC-123.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fRes, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, parsed_number, match_status, valid, created_at)
+		VALUES (?, ?, 'video', 1, 'ABC-123.mp4', 'ABC-123.mp4', 'ABC-123', 'matched', 1, ?)`, libA, oldWork, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID, _ := fRes.LastInsertId()
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(fileID, 10)+"/move",
+		`{"target_library_id":`+strconv.FormatInt(libB, 10)+`}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(rootB, "ABC-123.mp4")); err != nil {
+		t.Fatalf("file not moved: %v", err)
+	}
+	var gotLib, gotWork int64
+	var parsed sql.NullString
+	if err := db.QueryRow(`SELECT library_id, COALESCE(work_id, 0), parsed_number FROM media_file WHERE id = ?`, fileID).Scan(&gotLib, &gotWork, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if gotLib != libB || gotWork == oldWork || parsed.Valid {
+		t.Fatalf("after move row = lib %d work %d (old %d) parsed %v", gotLib, gotWork, oldWork, parsed)
+	}
+	var newKind string
+	_ = db.QueryRow(`SELECT kind FROM work WHERE id = ?`, gotWork).Scan(&newKind)
+	if newKind != "movie" {
+		t.Fatalf("new work kind = %q, want movie", newKind)
+	}
+	var oldCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM work WHERE id = ?`, oldWork).Scan(&oldCount)
+	if oldCount != 0 {
+		t.Fatalf("old jav work was not pruned")
+	}
+}
+
+func TestMoveLocalFolderRematchesIntoMovieLibrary(t *testing.T) {
+	s, db := newTestServer(t)
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	now := "2026-12-30T00:00:00Z"
+	aRes, _ := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('A','jav','local',?,?)`, rootA, now)
+	libA, _ := aRes.LastInsertId()
+	bRes, _ := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('B','movie','local',?,?)`, rootB, now)
+	libB, _ := bRes.LastInsertId()
+	wRes, _ := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', 'Old', 'ABC-123', ?, ?)`, now, now)
+	oldWork, _ := wRes.LastInsertId()
+	if err := os.MkdirAll(filepath.Join(rootA, "show"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rootB, "dest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootA, "show", "ABC-123.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fRes, err := db.Exec(`INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, parsed_number, match_status, valid, created_at)
+		VALUES (?, ?, 'video', 1, 'show/ABC-123.mp4', 'ABC-123.mp4', 'ABC-123', 'matched', 1, ?)`, libA, oldWork, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID, _ := fRes.LastInsertId()
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/libraries/"+strconv.FormatInt(libA, 10)+"/folders/move",
+		`{"path":"show","target_library_id":`+strconv.FormatInt(libB, 10)+`,"target_path":"dest"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move folder = %d %s", rec.Code, rec.Body.String())
+	}
+	var gotLib, gotWork int64
+	var gotRel string
+	var parsed sql.NullString
+	if err := db.QueryRow(`SELECT library_id, COALESCE(work_id, 0), relative_path, parsed_number FROM media_file WHERE id = ?`, fileID).Scan(&gotLib, &gotWork, &gotRel, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if gotLib != libB || gotRel != "dest/show/ABC-123.mp4" || gotWork == oldWork || parsed.Valid {
+		t.Fatalf("after folder move row = lib %d work %d (old %d) rel %q parsed %v", gotLib, gotWork, oldWork, gotRel, parsed)
+	}
+	var newKind string
+	_ = db.QueryRow(`SELECT kind FROM work WHERE id = ?`, gotWork).Scan(&newKind)
+	if newKind != "movie" {
+		t.Fatalf("new work kind = %q, want movie", newKind)
 	}
 }

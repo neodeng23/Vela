@@ -227,6 +227,8 @@ type scrapeLibraryRequest struct {
 	All   bool   `json:"all"`
 }
 
+var errScrapeRunning = errors.New("a scrape job is already running for this library")
+
 type scrapeJobProgress struct {
 	Phase     string `json:"phase"`
 	Done      int    `json:"done"`
@@ -236,6 +238,11 @@ type scrapeJobProgress struct {
 	Skipped   int    `json:"skipped"`
 	Errors    int    `json:"errors"`
 	CurrentID int64  `json:"work_id,omitempty"`
+	// Original request parameters, kept in job.detail so a failed/interrupted
+	// scrape can be retried with the same scope.
+	Kind  string `json:"kind,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	All   bool   `json:"all,omitempty"`
 }
 
 // handleScrapeLibrary starts a background batch scrape job over a library's
@@ -272,34 +279,48 @@ func (s *server) handleScrapeLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	jobID, err := s.enqueueScrape(ctx, lib, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, errScrapeRunning):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
+}
+
+// enqueueScrape creates and starts one library-level scrape job, holding
+// scanMu so two scrape jobs for the same library cannot overlap.
+func (s *server) enqueueScrape(ctx context.Context, lib model.Library, req scrapeLibraryRequest) (int64, error) {
 	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
 	s.scanMu.Lock()
 	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scrape", LibraryID: libID})
 	if err != nil {
 		s.scanMu.Unlock()
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return 0, err
 	}
 	if running > 0 {
 		s.scanMu.Unlock()
-		writeError(w, http.StatusConflict, "a scrape job is already running for this library")
-		return
+		return 0, errScrapeRunning
 	}
 	now := model.Now()
+	prog := scrapeJobProgress{Phase: "starting", Kind: req.Kind, Limit: req.Limit, All: req.All}
+	detail, _ := json.Marshal(prog)
 	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
 		Type: "scrape", LibraryID: libID, Status: "running", Progress: 0,
-		Detail: nsStr(`{"phase":"starting"}`), CreatedAt: now, StartedAt: nsStr(now),
+		Detail: nsStr(string(detail)), CreatedAt: now, StartedAt: nsStr(now),
 	})
 	if err != nil {
 		s.scanMu.Unlock()
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return 0, err
 	}
 	jobID, _ := res.LastInsertId()
 	s.scanMu.Unlock()
-
 	go s.runScrapeLibrary(jobID, lib.ID, req)
-	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
+	return jobID, nil
 }
 
 // scrapeLibraryWorkIDs selects the works a library-level scrape visits: works
@@ -353,7 +374,7 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 	}
 
 	svc := s.scrapeService()
-	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids)}
+	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids), Kind: req.Kind, Limit: req.Limit, All: req.All}
 	// Publish the 0/N baseline immediately so task center and the floating
 	// task dock show the total before the first (possibly slow) work finishes.
 	if detail, merr := json.Marshal(prog); merr == nil {

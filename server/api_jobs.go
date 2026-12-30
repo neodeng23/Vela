@@ -125,6 +125,83 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 
+// handleRetryJob starts a new job from a failed/interrupted scan or scrape
+// job, preserving the original scrape scope (kind / limit / all).
+func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	ctx := r.Context()
+	job, err := s.q.GetJob(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if job.Status != "failed" && job.Status != "interrupted" {
+		writeError(w, http.StatusConflict, "only failed or interrupted jobs can be retried")
+		return
+	}
+	if !job.LibraryID.Valid || job.LibraryID.Int64 <= 0 {
+		writeError(w, http.StatusBadRequest, "job has no library")
+		return
+	}
+	lib, err := s.q.GetLibrary(ctx, job.LibraryID.Int64)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	switch job.Type {
+	case "scan":
+		newID, err := s.enqueueScan(ctx, lib, false)
+		if err != nil {
+			switch {
+			case errors.Is(err, errScanRunning):
+				writeError(w, http.StatusConflict, err.Error())
+			case errors.Is(err, errScanNo115), errors.Is(err, errScanType115):
+				writeError(w, http.StatusBadRequest, err.Error())
+			default:
+				writeError(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": newID})
+	case "scrape":
+		var old scrapeJobProgress
+		if job.Detail.Valid && job.Detail.String != "" {
+			_ = json.Unmarshal([]byte(job.Detail.String), &old)
+		}
+		req := scrapeLibraryRequest{Kind: old.Kind, Limit: old.Limit, All: old.All}
+		if req.Kind != "" && req.Kind != "jav" && req.Kind != "movie" && req.Kind != "series" {
+			req.Kind = ""
+		}
+		if req.Limit < 0 {
+			req.Limit = 0
+		}
+		newID, err := s.enqueueScrape(ctx, lib, req)
+		if err != nil {
+			if errors.Is(err, errScrapeRunning) {
+				writeError(w, http.StatusConflict, err.Error())
+			} else {
+				writeError(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": newID})
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported job type")
+	}
+}
+
 // registerJobCancel registers a cancel func for a running job so
 // POST /api/jobs/{id}/cancel can stop it. The returned done func must be
 // deferred by the runner (it unregisters and releases the context).

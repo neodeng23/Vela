@@ -191,6 +191,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/files/{id}/subtitles/{name}", withPlaybackCORS(s.handleFileSubtitle))
 	mux.HandleFunc("GET /api/files/{id}/thumbs", s.handleFileThumbs)
 	mux.HandleFunc("GET /api/files/{id}/thumbs.jpg", s.handleFileThumbsImage)
+	mux.HandleFunc("GET /api/files/{id}/image", s.handleFileImage)
 	mux.HandleFunc("POST /api/files/{id}/rename", s.handleFileRename)
 	mux.HandleFunc("POST /api/files/{id}/move", s.handleFileMove)
 	mux.HandleFunc("DELETE /api/files/{id}", s.handleFileDelete)

@@ -1,9 +1,12 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"sort"
@@ -86,7 +89,7 @@ func TestScanJAVLocal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
-	if st.Seen != 3 || st.New != 3 || st.Matched != 1 || st.Unmatched != 1 {
+	if st.Seen != 4 || st.New != 4 || st.Matched != 1 || st.Unmatched != 1 {
 		t.Fatalf("stat = %+v", st)
 	}
 
@@ -95,7 +98,7 @@ func TestScanJAVLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var abc, noNum, srt *model.ListMediaFilesByLibraryRow
+	var abc, noNum, srt, cover *model.ListMediaFilesByLibraryRow
 	for i := range rows {
 		switch rows[i].FileName {
 		case "ABC-123.mp4":
@@ -104,10 +107,15 @@ func TestScanJAVLocal(t *testing.T) {
 			noNum = &rows[i]
 		case "ABC-123.chi.srt":
 			srt = &rows[i]
+		case "cover.jpg":
+			cover = &rows[i]
 		}
 	}
-	if abc == nil || noNum == nil || srt == nil {
+	if abc == nil || noNum == nil || srt == nil || cover == nil {
 		t.Fatalf("rows = %+v", rows)
+	}
+	if cover.FileKind != "image" || cover.MatchStatus != "ignored" || cover.WorkID.Valid {
+		t.Fatalf("cover image row = %+v", cover)
 	}
 	if abc.MatchStatus != "matched" || abc.ParsedNumber.String != "ABC-123" || abc.Edition.String != "regular" {
 		t.Fatalf("abc = %+v", abc)
@@ -654,5 +662,76 @@ func TestScanProgressPhasesAndTimings(t *testing.T) {
 	}
 	if len(confirming) != 3 || confirming[0] != "1/3" || confirming[1] != "2/3" || confirming[2] != "3/3" {
 		t.Fatalf("confirming progress = %v, want [1/3 2/3 3/3]", confirming)
+	}
+}
+
+func TestScanImagesLocalAndRescan(t *testing.T) {
+	ctx := context.Background()
+	q := newQueries(t)
+	root := t.TempDir()
+	// A real 64x96 PNG so dimensions come from the header.
+	img := image.NewRGBA(image.Rect(0, 0, 64, 96))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "相册"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "相册", "a.png"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "相册", "b.WEBP"), []byte("not-webp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "相册", "note.txt"), []byte("skip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := makeLocalLibrary(t, q, "图片测试", "movie", root)
+	sc := &Scanner{Q: q}
+	st, err := sc.Scan(ctx, lib, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.New != 2 || st.Matched != 0 || st.Unmatched != 0 {
+		t.Fatalf("scan stat = %+v", st)
+	}
+	rows, err := q.ListMediaFilesByLibrary(ctx, lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pngRow *model.ListMediaFilesByLibraryRow
+	for i := range rows {
+		r := &rows[i]
+		if r.FileKind != "image" || r.MatchStatus != "ignored" || r.WorkID.Valid {
+			t.Fatalf("image row = %+v", r)
+		}
+		if r.FileName == "a.png" {
+			pngRow = r
+		}
+	}
+	if pngRow == nil {
+		t.Fatal("a.png not scanned")
+	}
+	var w, h sql.NullInt64
+	if err := q.DB().QueryRow(`SELECT width, height FROM media_file WHERE id = ?`, pngRow.ID).Scan(&w, &h); err != nil {
+		t.Fatal(err)
+	}
+	if w.Int64 != 64 || h.Int64 != 96 {
+		t.Fatalf("dims = %v x %v, want 64 x 96", w, h)
+	}
+	var works int
+	if err := q.DB().QueryRow(`SELECT COUNT(*) FROM work`).Scan(&works); err != nil {
+		t.Fatal(err)
+	}
+	if works != 0 {
+		t.Fatalf("image scan created works: %d", works)
+	}
+	st, err = sc.Scan(ctx, lib, nil)
+	if err != nil || st.New != 0 || st.Changed != 0 || st.Vanished != 0 {
+		t.Fatalf("rescan stat = %+v err=%v", st, err)
+	}
+	if fileKind("a.JPG") != "image" || fileKind("b.webp") != "image" || fileKind("c.avif") != "image" {
+		t.Fatal("image extensions not classified")
 	}
 }

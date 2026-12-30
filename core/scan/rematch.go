@@ -23,6 +23,11 @@ func (s *Scanner) RematchFile(ctx context.Context, lib model.Library, fileID int
 }
 
 func (s *Scanner) rematchRow(ctx context.Context, lib model.Library, row model.ListMediaFilesByLibraryRow) error {
+	if row.FileKind == "image" {
+		// Image files are file-level items: moves/renames keep them ignored and
+		// detached from works; nothing to parse or match.
+		return nil
+	}
 	p := naming.Parse(lib.Kind, dirPartsOf(row.RelativePath), row.FileName)
 	workID, matched, parseErr, epRange, epIDs, err := s.matchWork(ctx, lib, p)
 	if err != nil {

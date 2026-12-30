@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS media_file (
   id                INTEGER PRIMARY KEY,
   library_id        INTEGER NOT NULL REFERENCES library(id),
   work_id           INTEGER REFERENCES work(id),          -- NULL = 未匹配
-  file_kind         TEXT NOT NULL DEFAULT 'video' CHECK (file_kind IN ('video', 'subtitle', 'audio', 'nfo', 'other')),
+  file_kind         TEXT NOT NULL DEFAULT 'video' CHECK (file_kind IN ('video', 'subtitle', 'audio', 'nfo', 'image', 'other')),
   -- 存储身份（115 有 cid/pickcode/parent_cid；local 这几个 NULL，身份 = relative_path）
   cid               TEXT,
   pickcode          TEXT,

@@ -29,6 +29,7 @@ var migrations = []migration{
 	{4, "person: add category", ensureColumnMigration("person", "category", "TEXT NOT NULL DEFAULT ''")},
 	{5, "work: add region", ensureColumnMigration("work", "region", "TEXT NOT NULL DEFAULT ''")},
 	{6, "library: add region", ensureColumnMigration("library", "region", "TEXT NOT NULL DEFAULT ''")},
+	{7, "media_file: allow image file_kind", ensureMediaFileImageKind},
 }
 
 // LatestSchemaVersion returns the highest migration version known to this
@@ -203,6 +204,80 @@ func ensureJobTypes(db *sql.DB) error {
 		`ALTER TABLE job_new RENAME TO job`,
 		`CREATE INDEX IF NOT EXISTS job_status ON job(status)`,
 		`CREATE INDEX IF NOT EXISTS job_library ON job(library_id, type, status)`,
+	}
+	for _, st := range stmts {
+		if _, err := tx.Exec(st); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ensureMediaFileImageKind rebuilds an existing media_file table whose
+// file_kind CHECK predates the 'image' kind used for folder-view image files.
+func ensureMediaFileImageKind(db *sql.DB) error {
+	var ddl string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'media_file'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'image'") {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() { _, _ = db.Exec(`PRAGMA foreign_keys = ON`) }()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	stmts := []string{
+		`CREATE TABLE media_file_new (
+  id                INTEGER PRIMARY KEY,
+  library_id        INTEGER NOT NULL REFERENCES library(id),
+  work_id           INTEGER REFERENCES work(id),
+  file_kind         TEXT NOT NULL DEFAULT 'video' CHECK (file_kind IN ('video', 'subtitle', 'audio', 'nfo', 'image', 'other')),
+  cid               TEXT,
+  pickcode          TEXT,
+  parent_cid        TEXT,
+  mtime_ns          INTEGER,
+  sha1              TEXT,
+  size_bytes        INTEGER NOT NULL,
+  relative_path     TEXT NOT NULL,
+  file_name         TEXT NOT NULL,
+  parsed_number     TEXT,
+  edition           TEXT CHECK (edition IN ('leaked', 'uncensored', 'regular') OR edition IS NULL),
+  parse_error       TEXT,
+  match_status      TEXT NOT NULL DEFAULT 'unmatched' CHECK (match_status IN ('matched', 'unmatched', 'ignored')),
+  container         TEXT,
+  video_codec       TEXT,
+  audio_codec       TEXT,
+  pixel_format      TEXT,
+  width             INTEGER,
+  height            INTEGER,
+  bitrate           INTEGER,
+  fps               REAL,
+  has_bframes_no_ctts INTEGER NOT NULL DEFAULT 0,
+  duration_sec      INTEGER,
+  projection        TEXT NOT NULL DEFAULT 'flat' CHECK (projection IN ('flat', 'equirect180', 'equirect360', 'stereo_sbs', 'stereo_tb')),
+  disc_index        INTEGER,
+  disc_index_pinned INTEGER NOT NULL DEFAULT 0,
+  episode_range     TEXT,
+  valid             INTEGER NOT NULL DEFAULT 1,
+  probe_error       TEXT,
+  probed_at         TEXT,
+  created_at        TEXT NOT NULL
+)`,
+		`INSERT INTO media_file_new SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file`,
+		`DROP TABLE media_file`,
+		`ALTER TABLE media_file_new RENAME TO media_file`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS media_file_cid ON media_file(library_id, cid) WHERE cid IS NOT NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS media_file_local_path ON media_file(library_id, relative_path) WHERE cid IS NULL`,
+		`CREATE INDEX IF NOT EXISTS media_file_work ON media_file(work_id)`,
+		`CREATE INDEX IF NOT EXISTS media_file_sha1 ON media_file(sha1)`,
+		`CREATE INDEX IF NOT EXISTS media_file_parent ON media_file(library_id, parent_cid)`,
+		`CREATE INDEX IF NOT EXISTS media_file_unmatched ON media_file(library_id) WHERE match_status = 'unmatched' AND valid = 1`,
 	}
 	for _, st := range stmts {
 		if _, err := tx.Exec(st); err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -411,6 +412,9 @@ type folderFileJSON struct {
 	DurationSec   int64  `json:"duration_sec,omitempty"`
 	SeriesTitle   string `json:"series_title,omitempty"`
 	EpisodeNumber int64  `json:"episode_number,omitempty"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
+	Width         int64  `json:"width,omitempty"`
+	Height        int64  `json:"height,omitempty"`
 }
 
 type folderSegmentJSON struct {
@@ -443,17 +447,27 @@ func (s *server) handleLibraryFolders(w http.ResponseWriter, r *http.Request) {
 		prefix = path + "/"
 	}
 	rows, err := s.db.QueryContext(r.Context(), `
-SELECT mf.id, mf.work_id, mf.relative_path, mf.file_name, w.title, w.kind,
+SELECT mf.id, COALESCE(mf.work_id, 0), mf.relative_path, mf.file_name,
+       CASE WHEN mf.file_kind = 'image' THEN mf.file_name ELSE COALESCE(w.title, '') END,
+       CASE WHEN mf.file_kind = 'image' THEN 'image' ELSE COALESCE(w.kind, '') END,
        COALESCE(w.year, 0),
-       COALESCE(w.duration_sec, COALESCE((SELECT mf2.duration_sec FROM media_file mf2 WHERE mf2.work_id = w.id AND mf2.valid = 1 ORDER BY mf2.id LIMIT 1), 0), 0),
-       COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
-                (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE w.kind = 'episode' AND ew.series_id = w.series_id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0),
-       COALESCE((SELECT sw.title FROM work sw WHERE sw.id = w.series_id), ''),
-       COALESCE(w.episode_number, 0)
-FROM media_file mf JOIN work w ON w.id = mf.work_id
+       CASE WHEN mf.file_kind = 'image' THEN 0 ELSE
+         COALESCE(w.duration_sec, COALESCE((SELECT mf2.duration_sec FROM media_file mf2 WHERE mf2.work_id = w.id AND mf2.valid = 1 ORDER BY mf2.id LIMIT 1), 0), 0) END,
+       CASE WHEN mf.file_kind = 'image' THEN 0 ELSE
+         COALESCE((SELECT i.id FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1),
+                  (SELECT i.id FROM image i JOIN work ew ON ew.id = i.work_id WHERE w.kind = 'episode' AND ew.series_id = w.series_id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) END,
+       CASE WHEN mf.file_kind = 'image' THEN COALESCE(mf.width, 0) ELSE
+         COALESCE((SELECT i.width FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) END,
+       CASE WHEN mf.file_kind = 'image' THEN COALESCE(mf.height, 0) ELSE
+         COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) END,
+       COALESCE(sw.title, ''),
+       COALESCE(w.episode_number, 0),
+       mf.size_bytes
+FROM media_file mf
+LEFT JOIN work w ON w.id = mf.work_id
+LEFT JOIN work sw ON sw.id = w.series_id
 WHERE mf.library_id = ? AND mf.valid = 1
+  AND (mf.file_kind = 'image' OR (mf.file_kind = 'video' AND w.id IS NOT NULL))
 ORDER BY mf.relative_path ASC`, libID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -471,10 +485,10 @@ ORDER BY mf.relative_path ASC`, libID)
 	for rows.Next() {
 		var fileID, workID int64
 		var relPath, fileName, title, kind string
-		var year, dur, posterID, posterW, posterH, epNum int64
+		var year, dur, posterID, posterW, posterH, epNum, sizeBytes int64
 		var seriesTitle string
 		if err := rows.Scan(&fileID, &workID, &relPath, &fileName, &title, &kind,
-			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum); err != nil {
+			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum, &sizeBytes); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -497,12 +511,20 @@ ORDER BY mf.relative_path ASC`, libID)
 				dirs[name] = d
 			}
 			d.count++
-			d.works[workID] = struct{}{}
+			if workID > 0 {
+				d.works[workID] = struct{}{}
+			}
 		} else {
+			poster, posterIDOut := posterURL(posterID), posterID
+			if kind == "image" {
+				poster = fmt.Sprintf("/api/files/%d/image", fileID)
+				posterIDOut = 0
+			}
 			files = append(files, folderFileJSON{
 				FileID: fileID, WorkID: workID, FileName: fileName, Title: title, Kind: kind, RelativePath: relPath,
-				PosterID: posterID, Poster: posterURL(posterID), CoverShape: coverShapeForImage(posterW, posterH, kind),
+				PosterID: posterIDOut, Poster: poster, CoverShape: coverShapeForImage(posterW, posterH, kind),
 				Year: year, DurationSec: dur, SeriesTitle: seriesTitle, EpisodeNumber: epNum,
+				SizeBytes: sizeBytes, Width: posterW, Height: posterH,
 			})
 		}
 	}

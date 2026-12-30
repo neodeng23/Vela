@@ -6,7 +6,7 @@ import "encoding/json"
 // JAV jackets are usually landscape DVD covers; films/series use portrait
 // posters. Once an image is stored its real aspect ratio always wins.
 func coverShapeForKind(kind string) string {
-	if kind == "jav" {
+	if kind == "jav" || kind == "image" {
 		return "landscape"
 	}
 	return "portrait"

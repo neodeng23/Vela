@@ -75,7 +75,8 @@ func (s *Scanner) nowStr() string {
 }
 
 // fileKind classifies a file by extension. Empty means "not a media file"
-// (images, torrents, junk) and the scanner skips it.
+// (torrents, junk) and the scanner skips it. Image files are scanned as
+// file-level items shown in the folder browser (never as works).
 func fileKind(name string) string {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".mp4", ".m4v", ".mkv", ".avi", ".wmv", ".rmvb", ".rm", ".mov",
@@ -87,6 +88,8 @@ func fileKind(name string) string {
 		return "audio"
 	case ".nfo":
 		return "nfo"
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif":
+		return "image"
 	}
 	return ""
 }
@@ -360,7 +363,11 @@ func (s *Scanner) Scan(ctx context.Context, lib model.Library, progress func(Pro
 		if err := ctx.Err(); err != nil {
 			return st.stat, err
 		}
-		if err := s.processOther(ctx, st, t.snap, t.row); err != nil {
+		if t.snap.Kind == "image" {
+			if err := s.processImage(ctx, st, t.snap, t.row); err != nil {
+				return st.stat, err
+			}
+		} else if err := s.processOther(ctx, st, t.snap, t.row); err != nil {
 			return st.stat, err
 		}
 	}

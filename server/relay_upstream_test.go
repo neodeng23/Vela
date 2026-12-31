@@ -1,0 +1,537 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/neodeng23/Vela/core/c115"
+	"github.com/neodeng23/Vela/core/model"
+)
+
+// fastRelayTimings shrinks the watchdog clocks so rotation tests run in a few
+// hundred milliseconds instead of seconds.
+func fastRelayTimings(t *testing.T) {
+	t.Helper()
+	saved := []time.Duration{upstreamTick, upstreamWindow, upstreamMinConnAge, upstreamMinSpan, upstreamHealthyFor, upstreamBackoffMin, upstreamBackoffMax}
+	upstreamTick = 20 * time.Millisecond
+	upstreamWindow = 120 * time.Millisecond
+	upstreamMinConnAge = 60 * time.Millisecond
+	upstreamMinSpan = 100 * time.Millisecond
+	upstreamHealthyFor = 600 * time.Millisecond
+	upstreamBackoffMin = 60 * time.Millisecond
+	upstreamBackoffMax = 240 * time.Millisecond
+	t.Cleanup(func() {
+		upstreamTick, upstreamWindow, upstreamMinConnAge, upstreamMinSpan = saved[0], saved[1], saved[2], saved[3]
+		upstreamHealthyFor, upstreamBackoffMin, upstreamBackoffMax = saved[4], saved[5], saved[6]
+	})
+}
+
+func relayPattern(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*31 + 7)
+	}
+	return b
+}
+
+// fakeRelay115 is a directURLer whose URL is chosen by an index that
+// InvalidateDirect advances (to simulate re-resolving a broken link).
+type fakeRelay115 struct {
+	mu          sync.Mutex
+	urls        []string
+	idx         int
+	resolves    int
+	invalidates int
+}
+
+func newFakeRelay115(urls ...string) *fakeRelay115 {
+	return &fakeRelay115{urls: urls}
+}
+
+func (f *fakeRelay115) DirectURL(_ context.Context, pickcode string) (*c115.DirectURL, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolves++
+	i := f.idx
+	if i >= len(f.urls) {
+		i = len(f.urls) - 1
+	}
+	return &c115.DirectURL{Pickcode: pickcode, URL: f.urls[i], UserAgent: "test-ua", IssuedAt: time.Now()}, nil
+}
+
+func (f *fakeRelay115) InvalidateDirect(string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.invalidates++
+	if f.idx+1 < len(f.urls) {
+		f.idx++
+	}
+}
+
+func (f *fakeRelay115) counts() (resolves, invalidates int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.resolves, f.invalidates
+}
+
+func insertRelay115File(t *testing.T, db *sql.DB, size, bitrate int64) int64 {
+	t.Helper()
+	now := model.Now()
+	libRes, err := db.Exec(`INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('L','movie','115','cid',?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID, _ := libRes.LastInsertId()
+	fileRes, err := db.Exec(`INSERT INTO media_file (library_id, file_kind, cid, pickcode, parent_cid, size_bytes, relative_path, file_name, match_status, valid, bitrate, created_at)
+		VALUES (?, 'video', 'fid1', 'pc1', 'pcid', ?, 'a.mp4', 'a.mp4', 'matched', 1, ?, ?)`, libID, size, bitrate, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid, _ := fileRes.LastInsertId()
+	return fid
+}
+
+// cdnSliceRange parses the bounded "bytes=a-b" Range header the relay sends.
+func cdnSliceRange(r *http.Request, size int64) (start, end int64, ok bool) {
+	h := r.Header.Get("Range")
+	if !strings.HasPrefix(h, "bytes=") {
+		return 0, 0, false
+	}
+	a, b, found := strings.Cut(strings.TrimPrefix(h, "bytes="), "-")
+	if !found {
+		return 0, 0, false
+	}
+	start, errA := strconv.ParseInt(a, 10, 64)
+	end, errB := strconv.ParseInt(b, 10, 64)
+	if errA != nil || errB != nil || start < 0 || end < start || end >= size {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+func writeCDNSliceHeaders(w http.ResponseWriter, start, end int64, size int64) {
+	w.Header().Set("Content-Type", "video/x-matroska")
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+	w.WriteHeader(http.StatusPartialContent)
+}
+
+func serveCDNSlice(w http.ResponseWriter, r *http.Request, data []byte) {
+	start, end, ok := cdnSliceRange(r, int64(len(data)))
+	if !ok {
+		http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	writeCDNSliceHeaders(w, start, end, int64(len(data)))
+	_, _ = w.Write(data[start : end+1])
+}
+
+// trickle writes the requested range one KiB at a time, 150 ms apart
+// (~7 KB/s) until the client cancels: a collapsed 115 connection.
+func trickle(w http.ResponseWriter, r *http.Request, data []byte) {
+	start, end, ok := cdnSliceRange(r, int64(len(data)))
+	if !ok {
+		http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	writeCDNSliceHeaders(w, start, end, int64(len(data)))
+	f, _ := w.(http.Flusher)
+	for i := start; i <= end; {
+		n := min(int64(1024), end-i+1)
+		if _, err := w.Write(data[i : i+n]); err != nil {
+			return
+		}
+		if f != nil {
+			f.Flush()
+		}
+		i += n
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+type slowResponseWriter struct {
+	header http.Header
+	code   int
+	buf    bytes.Buffer
+	delay  time.Duration
+}
+
+func (w *slowResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = http.Header{}
+	}
+	return w.header
+}
+
+func (w *slowResponseWriter) WriteHeader(code int) { w.code = code }
+
+func (w *slowResponseWriter) Write(p []byte) (int, error) {
+	time.Sleep(w.delay)
+	return w.buf.Write(p)
+}
+
+func (w *slowResponseWriter) Flush() {}
+
+func TestRelay115SlicesOnFreshConnections(t *testing.T) {
+	s, db := newTestServer(t)
+	data := relayPattern(17 << 20) // 17 MiB → 16 MiB slice + 1 MiB tail
+	var mu sync.Mutex
+	var ranges []string
+	remotes := map[string]bool{}
+	closeReqs := 0
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ranges = append(ranges, r.Header.Get("Range"))
+		remotes[r.RemoteAddr] = true
+		if r.Close {
+			closeReqs++
+		}
+		mu.Unlock()
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	direct := newFakeRelay115(cdn.URL + "/f")
+	s.play = direct
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000) // need 200 KB/s
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10) + "/stream"
+
+	rec := doRequest(h, http.MethodGet, base, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != len(data) || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("body mismatch: len=%d", rec.Body.Len())
+	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(data)) {
+		t.Fatalf("content-length = %q", got)
+	}
+	if cr := rec.Header().Get("Content-Range"); cr != "" {
+		t.Fatalf("full response must not carry Content-Range: %q", cr)
+	}
+	mu.Lock()
+	got := append([]string(nil), ranges...)
+	conns := len(remotes)
+	closed := closeReqs
+	mu.Unlock()
+	want := []string{
+		fmt.Sprintf("bytes=0-%d", upstreamSliceBytes-1),
+		fmt.Sprintf("bytes=%d-%d", upstreamSliceBytes, len(data)-1),
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("upstream ranges = %v, want %v", got, want)
+	}
+	if conns != 2 || closed != 2 {
+		t.Fatalf("upstream connections = %d (req.Close=%d), want 2 fresh connections", conns, closed)
+	}
+
+	// Bounded Range from the client → 206 with Content-Range.
+	rngReq := httptest.NewRequest(http.MethodGet, base, nil)
+	rngReq.Header.Set("Range", "bytes=100-199")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, rngReq)
+	if rr.Code != http.StatusPartialContent || !bytes.Equal(rr.Body.Bytes(), data[100:200]) {
+		t.Fatalf("range stream = %d len=%d", rr.Code, rr.Body.Len())
+	}
+	if cr := rr.Header().Get("Content-Range"); cr != fmt.Sprintf("bytes 100-199/%d", len(data)) {
+		t.Fatalf("content-range = %q", cr)
+	}
+	if cl := rr.Header().Get("Content-Length"); cl != "100" {
+		t.Fatalf("range content-length = %q", cl)
+	}
+
+	// Suffix Range: last 10 bytes.
+	sufReq := httptest.NewRequest(http.MethodGet, base, nil)
+	sufReq.Header.Set("Range", "bytes=-10")
+	sr := httptest.NewRecorder()
+	h.ServeHTTP(sr, sufReq)
+	if sr.Code != http.StatusPartialContent || !bytes.Equal(sr.Body.Bytes(), data[len(data)-10:]) {
+		t.Fatalf("suffix stream = %d bodylen=%d", sr.Code, sr.Body.Len())
+	}
+	if cr := sr.Header().Get("Content-Range"); cr != fmt.Sprintf("bytes %d-%d/%d", len(data)-10, len(data)-1, len(data)) {
+		t.Fatalf("suffix content-range = %q", cr)
+	}
+}
+
+func TestRelay115RotatesOnSlowUpstream(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(1 << 20) // 1 MiB, one slice
+	var reqCount atomic.Int32
+	var mu sync.Mutex
+	var ranges []string
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := reqCount.Add(1)
+		mu.Lock()
+		ranges = append(ranges, r.Header.Get("Range"))
+		mu.Unlock()
+		if n == 1 {
+			// First connection: fast first 8 KiB then collapse to ~7 KB/s.
+			start, end, ok := cdnSliceRange(r, int64(len(data)))
+			if !ok {
+				http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			writeCDNSliceHeaders(w, start, end, int64(len(data)))
+			f, _ := w.(http.Flusher)
+			_, _ = w.Write(data[start:min(start+8192, end+1)])
+			if f != nil {
+				f.Flush()
+			}
+			for i := min(start+8192, end+1); i <= end; {
+				nn := min(int64(1024), end-i+1)
+				if _, err := w.Write(data[i : i+nn]); err != nil {
+					return
+				}
+				if f != nil {
+					f.Flush()
+				}
+				i += nn
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(150 * time.Millisecond):
+				}
+			}
+			return
+		}
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	direct := newFakeRelay115(cdn.URL + "/f")
+	s.play = direct
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000) // need 200 KB/s
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	rec := doRequest(h, http.MethodGet, base+"/stream", "")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("stream = %d len=%d", rec.Code, rec.Body.Len())
+	}
+	if reqCount.Load() < 2 {
+		t.Fatalf("upstream requests = %d, want a rotated retry", reqCount.Load())
+	}
+	mu.Lock()
+	rs := append([]string(nil), ranges...)
+	mu.Unlock()
+	if len(rs) < 2 || !strings.HasPrefix(rs[1], "bytes=") || strings.HasPrefix(rs[1], "bytes=0-") {
+		t.Fatalf("second upstream request must resume mid-file: %v", rs)
+	}
+	live, ok := s.relayLiveOf(fid)
+	if !ok || live.Rotations < 1 {
+		t.Fatalf("live stats rotations = %+v ok=%v", live, ok)
+	}
+	if live.NeedBps != 200000 {
+		t.Fatalf("need bps = %v, want 200000", live.NeedBps)
+	}
+	statsRec := doRequest(h, http.MethodGet, base+"/stream-stats", "")
+	for _, key := range []string{`"rotations"`, `"need_bps"`, `"upstream_bps"`, `"client_blocked_ms"`, `"read_wait_ms"`} {
+		if !strings.Contains(statsRec.Body.String(), key) {
+			t.Fatalf("stream-stats missing %s: %s", key, statsRec.Body.String())
+		}
+	}
+}
+
+func TestRelay115SlowClientDoesNotRotate(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(512 << 10)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/stream", nil)
+	w := &slowResponseWriter{delay: 30 * time.Millisecond}
+	h.ServeHTTP(w, req)
+	if w.code != http.StatusOK || w.buf.Len() != len(data) {
+		t.Fatalf("slow client stream = %d len=%d", w.code, w.buf.Len())
+	}
+	live, ok := s.relayLiveOf(fid)
+	if !ok {
+		t.Fatal("no live stats published")
+	}
+	if live.Rotations != 0 {
+		t.Fatalf("slow client must not trigger rotations: %d", live.Rotations)
+	}
+	if live.ClientBlockedMs <= 0 {
+		t.Fatalf("client_blocked_ms = %d, want > 0 for a slow client", live.ClientBlockedMs)
+	}
+}
+
+func TestRelay115RotationKeepsRangeEnd(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(64 << 10)
+	var mu sync.Mutex
+	var ranges []string
+	var reqCount int
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ranges = append(ranges, r.Header.Get("Range"))
+		n := reqCount
+		reqCount++
+		mu.Unlock()
+		if n == 0 {
+			trickle(w, r, data)
+			return
+		}
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/stream", nil)
+	req.Header.Set("Range", "bytes=1000-10099")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d %s", rr.Code, rr.Body.String())
+	}
+	if !bytes.Equal(rr.Body.Bytes(), data[1000:10100]) {
+		t.Fatalf("range body mismatch: len=%d want 9100", rr.Body.Len())
+	}
+	if cr := rr.Header().Get("Content-Range"); cr != fmt.Sprintf("bytes 1000-10099/%d", len(data)) {
+		t.Fatalf("content-range = %q", cr)
+	}
+	mu.Lock()
+	rs := append([]string(nil), ranges...)
+	mu.Unlock()
+	if len(rs) < 2 {
+		t.Fatalf("upstream requests = %v, want a rotated retry", rs)
+	}
+	for i, rg := range rs {
+		if !strings.HasSuffix(rg, "-10099") {
+			t.Fatalf("upstream request %d range = %q, must keep the requested end", i, rg)
+		}
+	}
+}
+
+func TestRelay115RefreshesLinkAfterBadRotations(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(256 << 10)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		trickle(w, r, data)
+	}))
+	defer slow.Close()
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveCDNSlice(w, r, data)
+	}))
+	defer fast.Close()
+	direct := newFakeRelay115(slow.URL+"/slow", fast.URL+"/fast")
+	s.play = direct
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/stream", "")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("stream = %d len=%d", rec.Code, rec.Body.Len())
+	}
+	resolves, invalidates := direct.counts()
+	if invalidates != 1 || resolves < 2 {
+		t.Fatalf("resolves=%d invalidates=%d, want a link refresh after 2 bad rotations", resolves, invalidates)
+	}
+}
+
+func TestRelay115HEADAndRangeErrors(t *testing.T) {
+	s, db := newTestServer(t)
+	data := relayPattern(100)
+	var reqCount atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount.Add(1)
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10) + "/stream"
+
+	head := httptest.NewRequest(http.MethodHead, base, nil)
+	hr := httptest.NewRecorder()
+	h.ServeHTTP(hr, head)
+	if hr.Code != http.StatusOK || hr.Body.Len() != 0 ||
+		hr.Header().Get("Content-Length") != "100" || hr.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("HEAD = %d len=%d headers=%v", hr.Code, hr.Body.Len(), hr.Header())
+	}
+	if reqCount.Load() != 0 {
+		t.Fatalf("HEAD must not open an upstream slice (requests=%d)", reqCount.Load())
+	}
+
+	for _, hdr := range []string{"bytes=500-600", "bytes=0-1,4-5", "bytes=50-10", "byte=1"} {
+		req := httptest.NewRequest(http.MethodGet, base, nil)
+		req.Header.Set("Range", hdr)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusRequestedRangeNotSatisfiable {
+			t.Fatalf("range %q = %d, want 416", hdr, rr.Code)
+		}
+		if cr := rr.Header().Get("Content-Range"); cr != "bytes */100" {
+			t.Fatalf("range %q content-range = %q", hdr, cr)
+		}
+	}
+	if reqCount.Load() != 0 {
+		t.Fatalf("unsatisfiable ranges must not hit upstream (requests=%d)", reqCount.Load())
+	}
+
+	rec := doRequest(h, http.MethodGet, base, "")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("plain stream = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRelay115RateLimited403(t *testing.T) {
+	s, db := newTestServer(t)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("<html>115 pmt rate limited</html>"))
+	}))
+	defer cdn.Close()
+	direct := newFakeRelay115(cdn.URL + "/f")
+	s.play = direct
+	fid := insertRelay115File(t, db, 1000, 1_600_000)
+	h := s.routes()
+	rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fid, 10)+"/stream", "")
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"115_unavailable"`) {
+		t.Fatalf("rate limited stream = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, invalidates := direct.counts(); invalidates != 0 {
+		t.Fatalf("rate-limited 403 must not invalidate the direct url (invalidates=%d)", invalidates)
+	}
+}
+
+func TestUpstreamBackoffGapLadder(t *testing.T) {
+	saved := [2]time.Duration{upstreamBackoffMin, upstreamBackoffMax}
+	defer func() { upstreamBackoffMin, upstreamBackoffMax = saved[0], saved[1] }()
+	upstreamBackoffMin = 2 * time.Second
+	upstreamBackoffMax = 30 * time.Second
+	got := []time.Duration{}
+	g := time.Duration(0)
+	for i := 0; i < 6; i++ {
+		g = nextUpstreamGap(g)
+		got = append(got, g)
+	}
+	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("gap ladder = %v, want %v", got, want)
+		}
+	}
+}

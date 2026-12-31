@@ -486,10 +486,18 @@ func (s *server) handleStreamStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"file_id": id, "is_115": f.Pickcode.Valid && f.Pickcode.String != "",
 		"bytes_per_sec": s.relaySpeedOf(id),
-	})
+	}
+	if live, ok := s.relayLiveOf(id); ok {
+		out["upstream_bps"] = live.UpstreamBps
+		out["read_wait_ms"] = live.ReadWaitMs
+		out["client_blocked_ms"] = live.ClientBlockedMs
+		out["need_bps"] = live.NeedBps
+		out["rotations"] = live.Rotations
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // upstreamFailureTTL is how long a 115 link failure is remembered per file so
@@ -538,6 +546,10 @@ func writeUpstreamUnavailable(w http.ResponseWriter) {
 	})
 }
 
+// relay115 streams a 115 file through the upstream reading layer
+// (relay_upstream.go): bounded 16 MiB Range slices on fresh connections, a
+// read-wait watchdog and seamless connection rotation when 115 throttles or
+// stalls. The client sees a normal Range/206 response.
 func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaFile) {
 	ctx := r.Context()
 	stopWrites := cancelWritesOnDone(w, ctx)
@@ -553,95 +565,90 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 		writeError(w, http.StatusBadGateway, "media file has no 115 pickcode")
 		return
 	}
+	if f.SizeBytes <= 0 {
+		writeError(w, http.StatusBadGateway, "media file size unknown")
+		return
+	}
 	release, err := s.relayGate.acquire(ctx, pickcode)
 	if err != nil {
 		return // client went away while queued
 	}
 	defer release()
 
-	var resp *http.Response
-	for attempt := 0; attempt < 2; attempt++ {
-		d, err := pli.DirectURL(ctx, pickcode)
-		if err != nil {
-			slog.Warn("relay: direct url failed", "file", f.ID, "err", err)
-			if isTransient115(err) {
-				s.noteUpstreamFailure(f.ID)
-				writeUpstreamUnavailable(w)
-			} else {
-				writeError(w, http.StatusBadGateway, "115 direct url failed")
-			}
-			return
-		}
-		req, err := http.NewRequestWithContext(ctx, r.Method, d.URL, nil)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		req.Header.Set("User-Agent", d.UserAgent)
-		req.Header.Set("Accept-Encoding", "identity")
-		if rg := r.Header.Get("Range"); rg != "" {
-			req.Header.Set("Range", rg)
-		}
-		resp, err = relayHTTPClient.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			slog.Warn("relay: upstream request failed", "file", f.ID, "err", err)
-			s.noteUpstreamFailure(f.ID)
-			writeUpstreamUnavailable(w)
-			return
-		}
-		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && attempt == 0 {
-			resp.Body.Close()
-			pli.InvalidateDirect(pickcode)
-			continue
-		}
-		break
-	}
-	defer resp.Body.Close()
-
-	h := w.Header()
-	if ct := mime.TypeByExtension(filepath.Ext(f.FileName)); ct != "" {
-		h.Set("Content-Type", ct)
-	} else if ct := resp.Header.Get("Content-Type"); ct != "" {
-		h.Set("Content-Type", ct)
-	}
-	for _, name := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
-		if v := resp.Header.Get(name); v != "" {
-			h.Set(name, v)
-		}
-	}
-	if h.Get("Accept-Ranges") == "" && resp.StatusCode == http.StatusOK {
-		h.Set("Accept-Ranges", "bytes")
-	}
-	w.WriteHeader(resp.StatusCode)
-	if r.Method == http.MethodHead {
+	partial := strings.TrimSpace(r.Header.Get("Range")) != ""
+	start, end, ok := parseRelayRange(r.Header.Get("Range"), f.SizeBytes)
+	if !ok {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", f.SizeBytes))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
-	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 64<<10)
-	for {
+
+	d, err := pli.DirectURL(ctx, pickcode)
+	if err != nil {
+		slog.Warn("relay: direct url failed", "file", f.ID, "err", err)
+		if isTransient115(err) {
+			s.noteUpstreamFailure(f.ID)
+			writeUpstreamUnavailable(w)
+		} else {
+			writeError(w, http.StatusBadGateway, "115 direct url failed")
+		}
+		return
+	}
+
+	writeHeaders := func(contentType string, resp *http.Response) {
+		h := w.Header()
+		if ct := mime.TypeByExtension(filepath.Ext(f.FileName)); ct != "" {
+			h.Set("Content-Type", ct)
+		} else if contentType == "" && resp != nil {
+			contentType = resp.Header.Get("Content-Type")
+		}
+		if contentType != "" {
+			h.Set("Content-Type", contentType)
+		}
+		if resp != nil {
+			for _, name := range []string{"Last-Modified", "ETag"} {
+				if v := resp.Header.Get(name); v != "" {
+					h.Set(name, v)
+				}
+			}
+		}
+		h.Set("Accept-Ranges", "bytes")
+		h.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		if partial {
+			h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, f.SizeBytes))
+		}
+	}
+
+	if r.Method == http.MethodHead {
+		writeHeaders("", nil)
+		if partial {
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
+		return
+	}
+
+	sliceEnd := min(end, start+upstreamSliceBytes-1)
+	resp, cancel, d, err := s.open115Slice(ctx, pli, pickcode, d, start, sliceEnd)
+	if err != nil {
 		if ctx.Err() != nil {
 			return
 		}
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			s.noteRelayBytes(f.ID, n)
-			if _, err := w.Write(buf[:n]); err != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
-		if readErr != nil {
-			if readErr != io.EOF && ctx.Err() == nil {
-				slog.Warn("relay: stream interrupted", "file", f.ID, "err", readErr)
-			}
-			return
-		}
+		slog.Warn("relay: upstream open failed", "file", f.ID, "err", err)
+		s.noteUpstreamFailure(f.ID)
+		writeUpstreamUnavailable(w)
+		return
 	}
+	writeHeaders("", resp)
+	if partial {
+		w.WriteHeader(http.StatusPartialContent)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	flusher, _ := w.(http.Flusher)
+	st := newRelayStream(ctx, s, w, flusher, pli, pickcode, f, start, end)
+	st.run(resp, cancel, d)
 }
 
 func (s *server) transcodeManager() *transcode.Manager {

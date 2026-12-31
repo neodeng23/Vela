@@ -114,8 +114,40 @@ func TestDecodeDownURLEntriesBatch(t *testing.T) {
 	if out["p1"].Size != 123 || out["p1"].URL != "https://cdn.example/1?t=1700000000&k=x" || out["p1"].ExpiresAt.Unix() != 1700000000 {
 		t.Fatalf("p1 = %+v", out["p1"])
 	}
+	if out["p1"].IssuedAt.IsZero() {
+		t.Fatal("decoded direct url must carry IssuedAt")
+	}
 	if out["p2"].Size != 456 || out["p2"].Pickcode != "p2" || out["p2"].URL != "https://cdn.example/2" {
 		t.Fatalf("p2 = %+v", out["p2"])
+	}
+}
+
+func TestDirectCacheTTLCap(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("cache test should not hit the API")
+	})
+	issued := time.Now()
+	key := c.directCacheKey("p-cap")
+	c.direct.set(key, DirectURL{
+		URL: "https://cdn.example/f?t=9999999999", Pickcode: "p-cap",
+		IssuedAt: issued, ExpiresAt: issued.Add(24 * time.Hour),
+	})
+	if _, ok := c.direct.get(key); !ok {
+		t.Fatal("fresh entry should be a cache hit")
+	}
+	c.direct.mu.Lock()
+	item := c.direct.items[key]
+	c.direct.mu.Unlock()
+	if !item.expiresAt.After(issued) || item.expiresAt.After(issued.Add(directCacheMaxTTL+time.Second)) {
+		t.Fatalf("cache expiry %v should be capped at issued+%v", item.expiresAt, directCacheMaxTTL)
+	}
+	// A hand-built value without IssuedAt gets "issued now" (still capped).
+	c.direct.set("k2", DirectURL{URL: "https://cdn.example/g", ExpiresAt: time.Now().Add(24 * time.Hour)})
+	c.direct.mu.Lock()
+	item2 := c.direct.items["k2"]
+	c.direct.mu.Unlock()
+	if item2.expiresAt.After(time.Now().Add(directCacheMaxTTL + 2*time.Second)) {
+		t.Fatalf("zero-IssuedAt entry expiry %v not capped", item2.expiresAt)
 	}
 }
 

@@ -129,6 +129,11 @@ type server struct {
 	speedMu     sync.Mutex
 	relaySpeeds map[int64][]relaySpeedSample
 
+	// Latest upstream health per file published by running relayStream
+	// watchdogs (stream-stats).
+	relayLiveMu sync.Mutex
+	relayLive   map[int64]relayLiveStats
+
 	upstreamMu    sync.Mutex
 	upstreamErrAt map[int64]time.Time // last 115 link failure per media file
 

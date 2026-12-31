@@ -21,6 +21,10 @@ type DirectURL struct {
 	Pickcode  string
 	URL       string
 	UserAgent string
+	// IssuedAt is when the URL was resolved from 115 (zero on hand-built
+	// values). The cache uses it to cap reuse regardless of the URL's own t=
+	// expiry.
+	IssuedAt  time.Time
 	ExpiresAt time.Time
 }
 
@@ -39,7 +43,12 @@ func newDirectCache() *directCache {
 }
 
 const directCacheSafetyMargin = 30 * time.Second
-const directCacheDefaultTTL = 30 * time.Minute
+
+// directCacheMaxTTL caps how long a resolved direct URL is reused. The URL's
+// signed t= expiry is days out, but 115 links have been observed to fail much
+// earlier (community reports ~1h) and an old link buys nothing — SakuraMedia
+// caps its 115 link cache at 10 minutes the same way.
+const directCacheMaxTTL = 10 * time.Minute
 
 // downURLBatchSize is how many pickcodes go into one chrome downurl call.
 // The chrome app accepts comma-joined pickcodes (about 50ms extra per extra
@@ -61,9 +70,12 @@ func (d *directCache) get(key string) (DirectURL, bool) {
 }
 
 func (d *directCache) set(key string, value DirectURL) {
+	if value.IssuedAt.IsZero() {
+		value.IssuedAt = time.Now()
+	}
 	expiry := value.ExpiresAt
-	if expiry.IsZero() {
-		expiry = time.Now().Add(directCacheDefaultTTL)
+	if max := value.IssuedAt.Add(directCacheMaxTTL); expiry.IsZero() || expiry.After(max) {
+		expiry = max
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -208,6 +220,7 @@ func (c *Client) decodeDownURLEntries(decoded map[string]any) map[string]DirectU
 			Pickcode:  asString(value["pick_code"]),
 			URL:       link,
 			UserAgent: c.ua,
+			IssuedAt:  time.Now(),
 			ExpiresAt: directURLExpiry(link),
 		}
 		pc := d.Pickcode

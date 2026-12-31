@@ -379,6 +379,20 @@ class ApiClient {
     ).map(FolderCoverCandidate.fromJson).toList();
   }
 
+  /// 一次性地把 [path] 下（所有层级）的作品设为可刮削 / 不可刮削，返回影响作品数。
+  Future<int> folderScrapable(
+    int libraryId,
+    String path,
+    bool scrapable,
+  ) async {
+    final j = await _request(
+      'POST',
+      '/api/libraries/$libraryId/folder-scrapable',
+      body: {'path': path, 'scrapable': scrapable},
+    );
+    return asInt(asMap(j)['works']);
+  }
+
   Future<void> setFolderCoverWork(
     int libraryId,
     String path,

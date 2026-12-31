@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/naming"
 )
 
@@ -396,13 +397,14 @@ ORDER BY COALESCE(s.season_number, 0) ASC, COALESCE(ew.episode_number, 0) ASC, e
 }
 
 type folderDirJSON struct {
-	Name        string `json:"name"`
-	Path        string `json:"path"`
-	Count       int    `json:"count"`
-	WorkCount   int    `json:"work_count"`
-	Cover       string `json:"cover,omitempty"`
-	CoverMode   string `json:"cover_mode,omitempty"` // custom | work
-	CoverWorkID int64  `json:"cover_work_id,omitempty"`
+	Name             string `json:"name"`
+	Path             string `json:"path"`
+	Count            int    `json:"count"`
+	WorkCount        int    `json:"work_count"`
+	UnscrapableCount int    `json:"unscrapable_count,omitempty"`
+	Cover            string `json:"cover,omitempty"`
+	CoverMode        string `json:"cover_mode,omitempty"` // custom | work
+	CoverWorkID      int64  `json:"cover_work_id,omitempty"`
 }
 
 type folderFileJSON struct {
@@ -480,7 +482,8 @@ SELECT mf.id, COALESCE(mf.work_id, 0), mf.relative_path, mf.file_name,
          COALESCE((SELECT i.height FROM image i WHERE i.work_id = w.id AND i.kind = 'poster' ORDER BY i.id LIMIT 1), 0) END,
        COALESCE(sw.title, ''),
        COALESCE(w.episode_number, 0),
-       mf.size_bytes
+       mf.size_bytes,
+       CASE WHEN mf.file_kind = 'image' THEN 1 ELSE COALESCE(w.scrapable, 1) END
 FROM media_file mf
 LEFT JOIN work w ON w.id = mf.work_id
 LEFT JOIN work sw ON sw.id = w.series_id
@@ -493,9 +496,10 @@ ORDER BY mf.relative_path ASC`
 	}
 	defer rows.Close()
 	type dirAcc struct {
-		name  string
-		count int
-		works map[int64]struct{}
+		name     string
+		count    int
+		works    map[int64]struct{}
+		disabled map[int64]struct{}
 	}
 	dirs := map[string]*dirAcc{}
 	files := []folderFileJSON{}
@@ -505,8 +509,9 @@ ORDER BY mf.relative_path ASC`
 		var relPath, fileName, title, kind string
 		var year, dur, posterID, posterW, posterH, epNum, sizeBytes int64
 		var seriesTitle string
+		var scrapable int64
 		if err := rows.Scan(&fileID, &workID, &relPath, &fileName, &title, &kind,
-			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum, &sizeBytes); err != nil {
+			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum, &sizeBytes, &scrapable); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -525,12 +530,15 @@ ORDER BY mf.relative_path ASC`
 			name := rel[:i]
 			d := dirs[name]
 			if d == nil {
-				d = &dirAcc{name: name, works: map[int64]struct{}{}}
+				d = &dirAcc{name: name, works: map[int64]struct{}{}, disabled: map[int64]struct{}{}}
 				dirs[name] = d
 			}
 			d.count++
 			if workID > 0 {
 				d.works[workID] = struct{}{}
+				if scrapable == 0 {
+					d.disabled[workID] = struct{}{}
+				}
 			}
 		} else {
 			poster, posterIDOut := posterURL(posterID), posterID
@@ -560,7 +568,7 @@ ORDER BY mf.relative_path ASC`
 		if path != "" {
 			p = path + "/" + d.name
 		}
-		dirList = append(dirList, folderDirJSON{Name: d.name, Path: p, Count: d.count, WorkCount: len(d.works)})
+		dirList = append(dirList, folderDirJSON{Name: d.name, Path: p, Count: d.count, WorkCount: len(d.works), UnscrapableCount: len(d.disabled)})
 	}
 	sort.Slice(dirList, func(i, j int) bool { return naming.CompareFolderNames(dirList[i].Name, dirList[j].Name) < 0 })
 	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
@@ -591,4 +599,65 @@ ORDER BY mf.relative_path ASC`
 		"library_id": lib.ID, "library_name": lib.Name, "path": path,
 		"segments": segments, "dirs": dirList, "files": files,
 	})
+}
+
+// POST /api/libraries/{id}/folder-scrapable {"path":"...", "scrapable": false}
+//
+// One-shot bulk toggle: flips work.scrapable for every work owning a valid
+// video file under the folder (all depths). Episode files also flip their
+// series work. It is not a folder-level lock — any work can be toggled back
+// individually from its detail page.
+func (s *server) handleFolderScrapable(w http.ResponseWriter, r *http.Request) {
+	libID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || libID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid library id")
+		return
+	}
+	var req struct {
+		Path      string `json:"path"`
+		Scrapable *bool  `json:"scrapable"`
+	}
+	if err := jsonDecoderBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.Scrapable == nil {
+		writeError(w, http.StatusBadRequest, "scrapable is required")
+		return
+	}
+	if _, err := s.q.GetLibrary(r.Context(), libID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "library not found")
+		return
+	}
+	path, ok := normalizeFolderPath(req.Path)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid folder path")
+		return
+	}
+	prefix := ""
+	if path != "" {
+		prefix = path + "/"
+	}
+	val := int64(0)
+	if *req.Scrapable {
+		val = 1
+	}
+	hi := prefix + "\U0010FFFF"
+	res, err := s.db.ExecContext(r.Context(), `
+UPDATE work SET scrapable = ?, updated_at = ?
+WHERE id IN (
+  SELECT mf.work_id FROM media_file mf
+  WHERE mf.library_id = ? AND mf.valid = 1 AND mf.file_kind = 'video' AND mf.work_id IS NOT NULL
+    AND mf.relative_path >= ? AND mf.relative_path < ?
+  UNION
+  SELECT ew.series_id FROM media_file mf JOIN work ew ON ew.id = mf.work_id
+  WHERE mf.library_id = ? AND mf.valid = 1 AND mf.file_kind = 'video' AND ew.kind = 'episode' AND ew.series_id IS NOT NULL
+    AND mf.relative_path >= ? AND mf.relative_path < ?
+)`, val, model.Now(), libID, prefix, hi, libID, prefix, hi)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	n, _ := res.RowsAffected()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "works": n})
 }

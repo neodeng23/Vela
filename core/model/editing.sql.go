@@ -1194,7 +1194,7 @@ func (q *Queries) UpdateWorkManual(ctx context.Context, arg UpdateWorkManualPara
 }
 
 const updateWorkUserDims = `-- name: UpdateWorkUserDims :exec
-UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, updated_at = ?
+UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, scrapable = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -1203,6 +1203,7 @@ type UpdateWorkUserDimsParams struct {
 	IsWatched   int64         `json:"is_watched"`
 	UserRating  sql.NullInt64 `json:"user_rating"`
 	ClimaxCount sql.NullInt64 `json:"climax_count"`
+	Scrapable   int64         `json:"scrapable"`
 	UpdatedAt   string        `json:"updated_at"`
 	ID          int64         `json:"id"`
 }
@@ -1213,6 +1214,7 @@ func (q *Queries) UpdateWorkUserDims(ctx context.Context, arg UpdateWorkUserDims
 		arg.IsWatched,
 		arg.UserRating,
 		arg.ClimaxCount,
+		arg.Scrapable,
 		arg.UpdatedAt,
 		arg.ID,
 	)

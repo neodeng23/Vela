@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS work (
   -- 状态
   is_favorite          INTEGER NOT NULL DEFAULT 0,
   is_watched           INTEGER NOT NULL DEFAULT 0,
+  scrapable            INTEGER NOT NULL DEFAULT 1,  -- 可刮削（0 = 不参与库级刮削）
   -- 主权
   field_owners         TEXT NOT NULL DEFAULT '{}',
   updated_at           TEXT NOT NULL,

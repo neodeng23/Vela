@@ -273,6 +273,7 @@ type Work struct {
 	UserRating          sql.NullInt64   `json:"user_rating"`
 	IsFavorite          int64           `json:"is_favorite"`
 	IsWatched           int64           `json:"is_watched"`
+	Scrapable           int64           `json:"scrapable"`
 	FieldOwners         string          `json:"field_owners"`
 	UpdatedAt           string          `json:"updated_at"`
 	CreatedAt           string          `json:"created_at"`

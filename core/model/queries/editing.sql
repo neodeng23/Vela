@@ -75,7 +75,7 @@ INSERT OR IGNORE INTO person_alias (person_id, alias, normalized_alias, source)
 VALUES (?, ?, ?, ?);
 
 -- name: UpdateWorkUserDims :exec
-UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, updated_at = ?
+UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, scrapable = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: DeletePersonAliases :exec

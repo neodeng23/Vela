@@ -720,6 +720,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                             isFavorite: d.isFavorite,
                             isWatched: d.isWatched,
                             userRating: d.userRating,
+                            scrapable: d.scrapable,
                             onChanged: () => _load(silent: true),
                           ),
                         ],

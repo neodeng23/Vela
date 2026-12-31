@@ -466,15 +466,22 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Future<void> _showFolderMenu(FolderDir d, Offset pos) async {
-    final action = await _showCtxMenu(pos, const [
-      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
-      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+    // 整个子树已经全不可刮削 → 提供「可刮削」重新打开；否则提供「不可刮削」一次
+    // 性全部关掉（不是文件夹级锁，之后仍可进详情单独开回来）。
+    final allDisabled = d.workCount > 0 && d.unscrapableCount >= d.workCount;
+    final action = await _showCtxMenu(pos, [
+      const _CtxMenuItem('cover', '设置封面', Icons.image),
+      _CtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削', Icons.task_alt),
+      const _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
+      const _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
-      case 'scrape':
-        showSnack(context, '文件夹暂不支持刮削，后续再完善');
+      case 'cover':
+        await _editCover(d);
+        break;
+      case 'scrapable':
+        await _runCtxAction(() => _ctxFolderScrapable(d, allDisabled));
         break;
       case 'move':
         await _runCtxAction(() => _ctxMoveFolder(d));
@@ -483,6 +490,13 @@ class _FoldersPageState extends State<FoldersPage> {
         await _runCtxAction(() => _ctxDeleteFolder(d));
         break;
     }
+  }
+
+  Future<void> _ctxFolderScrapable(FolderDir d, bool scrapable) async {
+    final n = await widget.api.folderScrapable(_libId, d.path, scrapable);
+    if (!mounted) return;
+    showSnack(context, '已将「${d.name}」下 $n 部作品设为${scrapable ? '可刮削' : '不可刮削'}');
+    await _load(_path);
   }
 
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {
@@ -1052,7 +1066,6 @@ class _FoldersPageState extends State<FoldersPage> {
                           api: widget.api,
                           dir: d,
                           onOpen: () => _load(d.path),
-                          onEditCover: () => _editCover(d),
                           onSecondaryTapDown: (details) =>
                               _showFolderMenu(d, details.globalPosition),
                         ),
@@ -1506,14 +1519,12 @@ class _FolderCard extends StatelessWidget {
     required this.api,
     required this.dir,
     required this.onOpen,
-    required this.onEditCover,
     this.onSecondaryTapDown,
   });
 
   final ApiClient api;
   final FolderDir dir;
   final VoidCallback onOpen;
-  final VoidCallback onEditCover;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
@@ -1582,36 +1593,6 @@ class _FolderCard extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         color: VelaColors.fg,
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: InkWell(
-                    onTap: onEditCover,
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white24),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.image, size: 12, color: Colors.white),
-                          SizedBox(width: 3),
-                          Text(
-                            '封面',
-                            style: TextStyle(fontSize: 10, color: Colors.white),
-                          ),
-                        ],
                       ),
                     ),
                   ),

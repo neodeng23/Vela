@@ -7,6 +7,7 @@ class _UserDimsRow extends StatefulWidget {
     required this.isFavorite,
     required this.isWatched,
     required this.userRating,
+    required this.scrapable,
     required this.onChanged,
   });
 
@@ -15,6 +16,9 @@ class _UserDimsRow extends StatefulWidget {
   final int isFavorite;
   final int isWatched;
   final int userRating;
+
+  /// 1 = 可刮削（参与库级刮削），0 = 不可刮削。
+  final int scrapable;
   final VoidCallback onChanged;
 
   @override
@@ -70,6 +74,7 @@ class _UserDimsRowState extends State<_UserDimsRow> {
   Widget build(BuildContext context) {
     final fav = widget.isFavorite != 0;
     final watched = widget.isWatched != 0;
+    final scrapable = widget.scrapable != 0;
     final rating = widget.userRating;
     return Wrap(
       spacing: 8,
@@ -87,6 +92,11 @@ class _UserDimsRowState extends State<_UserDimsRow> {
           watched,
           () => _patch({'is_watched': !watched}),
           color: const Color(0xFF34D399),
+        ),
+        _chip(
+          scrapable ? '可刮削' : '不可刮削',
+          scrapable,
+          () => _patch({'scrapable': !scrapable}),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,

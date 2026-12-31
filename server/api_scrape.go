@@ -331,6 +331,7 @@ func (s *server) enqueueScrape(ctx context.Context, lib model.Library, req scrap
 func scrapeLibraryWorkIDs(ctx context.Context, db *sql.DB, libID int64, kind string, onlyUnscraped bool, limit int) ([]int64, error) {
 	qry := `SELECT DISTINCT w.id FROM work w
 	        WHERE w.kind IN ('movie', 'series', 'jav')
+	          AND w.scrapable = 1
 	          AND (EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.library_id = ? AND mf.valid = 1)
 	               OR EXISTS (SELECT 1 FROM work ew JOIN media_file mf ON mf.work_id = ew.id
 	                          WHERE ew.series_id = w.id AND ew.kind = 'episode' AND mf.library_id = ? AND mf.valid = 1))`

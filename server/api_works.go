@@ -106,6 +106,7 @@ type workDetailJSON struct {
 	IsWatched           int64              `json:"is_watched,omitempty"`
 	UserRating          int64              `json:"user_rating,omitempty"`
 	ClimaxCount         int64              `json:"climax_count,omitempty"`
+	Scrapable           int64              `json:"scrapable"`
 	FieldOwners         json.RawMessage    `json:"field_owners,omitempty"`
 	UpdatedAt           string             `json:"updated_at"`
 	CreatedAt           string             `json:"created_at"`
@@ -149,6 +150,7 @@ func workToJSON(w model.Work) workDetailJSON {
 		CriticRatingSource: ratingSourceFromOwners(w.FieldOwners),
 		IsDecoded:          w.IsDecoded,
 		IsFavorite:         w.IsFavorite, IsWatched: w.IsWatched, UserRating: w.UserRating.Int64, ClimaxCount: w.ClimaxCount.Int64,
+		Scrapable: w.Scrapable,
 		FieldOwners: rawOrEmpty(w.FieldOwners), UpdatedAt: w.UpdatedAt, CreatedAt: w.CreatedAt,
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},
 		Files: []fileRefJSON{}, ScrapeRecords: []scrapeRecordJSON{},

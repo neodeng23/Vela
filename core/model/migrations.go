@@ -30,6 +30,7 @@ var migrations = []migration{
 	{5, "work: add region", ensureColumnMigration("work", "region", "TEXT NOT NULL DEFAULT ''")},
 	{6, "library: add region", ensureColumnMigration("library", "region", "TEXT NOT NULL DEFAULT ''")},
 	{7, "media_file: allow image file_kind", ensureMediaFileImageKind},
+	{8, "work: add scrapable", ensureColumnMigration("work", "scrapable", "INTEGER NOT NULL DEFAULT 1")},
 }
 
 // LatestSchemaVersion returns the highest migration version known to this

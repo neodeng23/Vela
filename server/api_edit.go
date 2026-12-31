@@ -437,6 +437,7 @@ type workPatchRequest struct {
 	IsWatched     *bool    `json:"is_watched"`
 	UserRating    *int64   `json:"user_rating"`
 	ClimaxCount   *int64   `json:"climax_count"`
+	Scrapable     *bool    `json:"scrapable"`
 	PersonIDs     *[]int64 `json:"person_ids"`
 }
 
@@ -616,7 +617,7 @@ func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
 	// field_owners.
 	dims := model.UpdateWorkUserDimsParams{
 		IsFavorite: wk.IsFavorite, IsWatched: wk.IsWatched, UserRating: wk.UserRating,
-		ClimaxCount: wk.ClimaxCount, UpdatedAt: model.Now(), ID: id,
+		ClimaxCount: wk.ClimaxCount, Scrapable: wk.Scrapable, UpdatedAt: model.Now(), ID: id,
 	}
 	dimsChanged := false
 	if req.IsFavorite != nil {
@@ -649,6 +650,14 @@ func (s *server) handlePatchWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dims.ClimaxCount = sql.NullInt64{Int64: *req.ClimaxCount, Valid: *req.ClimaxCount > 0}
+		dimsChanged = true
+	}
+	if req.Scrapable != nil {
+		if *req.Scrapable {
+			dims.Scrapable = 1
+		} else {
+			dims.Scrapable = 0
+		}
 		dimsChanged = true
 	}
 	if dimsChanged {

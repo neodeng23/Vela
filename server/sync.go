@@ -712,6 +712,7 @@ type syncWorkStateItem struct {
 	IsWatched   bool        `json:"is_watched"`
 	UserRating  int         `json:"user_rating"`
 	ClimaxCount int         `json:"climax_count"`
+	Scrapable   *bool       `json:"scrapable,omitempty"` // nil = older client, leave unchanged
 	UpdatedAt   string      `json:"updated_at"`
 }
 
@@ -914,9 +915,17 @@ ON CONFLICT(work_id) DO UPDATE SET
 		if it.IsWatched {
 			watched = 1
 		}
+		var scrapable any
+		if it.Scrapable != nil {
+			if *it.Scrapable {
+				scrapable = int64(1)
+			} else {
+				scrapable = int64(0)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
-UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, updated_at = ?
-WHERE id = ?`, fav, watched, rating, climax, it.UpdatedAt, wid); err != nil {
+UPDATE work SET is_favorite = ?, is_watched = ?, user_rating = ?, climax_count = ?, scrapable = COALESCE(?, scrapable), updated_at = ?
+WHERE id = ?`, fav, watched, rating, climax, scrapable, it.UpdatedAt, wid); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1003,14 +1012,14 @@ LEFT JOIN media_file mf ON mf.id = p.media_file_id`
 	rows.Close()
 
 	wq := `SELECT COALESCE(jav_number, ''), COALESCE(tmdb_id, ''), kind, title, COALESCE(year, 0),
-       is_favorite, is_watched, COALESCE(user_rating, 0), COALESCE(climax_count, 0), updated_at
+       is_favorite, is_watched, COALESCE(user_rating, 0), COALESCE(climax_count, 0), scrapable, updated_at
 FROM work`
 	wArgs := []any{}
 	if strings.TrimSpace(since) != "" {
 		wq += ` WHERE updated_at > ?`
 		wArgs = append(wArgs, since)
 	} else {
-		wq += ` WHERE is_favorite != 0 OR is_watched != 0 OR COALESCE(user_rating, 0) > 0 OR COALESCE(climax_count, 0) > 0`
+		wq += ` WHERE is_favorite != 0 OR is_watched != 0 OR COALESCE(user_rating, 0) > 0 OR COALESCE(climax_count, 0) > 0 OR scrapable = 0`
 	}
 	wrows, err := s.db.Query(wq, wArgs...)
 	if err != nil {
@@ -1019,13 +1028,15 @@ FROM work`
 	defer wrows.Close()
 	for wrows.Next() {
 		var it syncWorkStateItem
-		var fav, watched int64
+		var fav, watched, scrapable int64
 		if err := wrows.Scan(&it.Work.JavNumber, &it.Work.TmdbID, &it.Work.Kind, &it.Work.Title, &it.Work.Year,
-			&fav, &watched, &it.UserRating, &it.ClimaxCount, &it.UpdatedAt); err != nil {
+			&fav, &watched, &it.UserRating, &it.ClimaxCount, &scrapable, &it.UpdatedAt); err != nil {
 			return req, err
 		}
 		it.IsFavorite = fav != 0
 		it.IsWatched = watched != 0
+		sc := scrapable != 0
+		it.Scrapable = &sc
 		req.WorkState = append(req.WorkState, it)
 	}
 	return req, wrows.Err()

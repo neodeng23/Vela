@@ -45,6 +45,7 @@ class _MockState {
   final List<Map<String, dynamic>> batchCalls = [];
   final List<Map<String, dynamic>> folderDeleteCalls = [];
   final List<Map<String, dynamic>> folderMoveCalls = [];
+  final List<Map<String, dynamic>> folderScrapableCalls = [];
   int worksRequests = 0;
   int folderRequests = 0;
 
@@ -127,6 +128,12 @@ class _MockState {
             },
           ],
         };
+      } else if (req.method == 'POST' &&
+          path == '/api/libraries/8/folder-scrapable') {
+        folderScrapableCalls.add(
+          Map<String, dynamic>.from(jsonDecode(body) as Map),
+        );
+        payload = {'ok': true, 'works': 1};
       } else if (req.method == 'POST' &&
           path == '/api/libraries/8/folders/delete') {
         folderDeleteCalls.add(
@@ -303,11 +310,18 @@ void main() {
       await _waitUntil(tester, () => find.text('剧集A').evaluate().isNotEmpty);
       await _pumpReal(tester, 300);
 
-      // 文件夹刮削：只提示，不调接口。
+      // 文件夹右键：第一项是「设置封面」（卡片上的封面按钮已挪走），
+      // 另有「不可刮削」一次性把整个子树的 可刮削 关掉。
       await _rightClick(tester, find.text('剧集A'));
-      await tester.tap(find.text('刮削'));
+      expect(find.text('设置封面'), findsOneWidget);
+      expect(find.text('不可刮削'), findsOneWidget);
+      expect(find.text('刮削'), findsNothing);
+      await tester.tap(find.text('不可刮削'));
+      await _waitUntil(tester, () => mock.folderScrapableCalls.isNotEmpty);
       await _pumpReal(tester, 300);
-      expect(find.textContaining('文件夹暂不支持'), findsOneWidget);
+      expect(mock.folderScrapableCalls.first['path'], '剧集A');
+      expect(mock.folderScrapableCalls.first['scrapable'], false);
+      expect(find.textContaining('设为不可刮削'), findsOneWidget);
       expect(mock.scrapeCalls, isEmpty);
 
       // 文件夹删除：确认后调文件夹删除接口。

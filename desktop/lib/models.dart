@@ -350,6 +350,7 @@ class WorkDetail {
     this.isFavorite = 0,
     this.isWatched = 0,
     this.userRating = 0,
+    this.scrapable = 1,
     this.scrapeRecords = const [],
   });
 
@@ -391,6 +392,9 @@ class WorkDetail {
   final int isFavorite;
   final int isWatched;
   final int userRating;
+
+  /// 可刮削：1 = 参与库级刮削，0 = 不参与（可在详情页单独切换）。
+  final int scrapable;
   final List<ScrapeRecordRef> scrapeRecords;
 
   int get posterImageId {
@@ -452,6 +456,7 @@ class WorkDetail {
       isFavorite: asInt(j['is_favorite']),
       isWatched: asInt(j['is_watched']),
       userRating: asInt(j['user_rating']),
+      scrapable: j['scrapable'] == null ? 1 : asInt(j['scrapable']),
       scrapeRecords: asMapList(
         j['scrape_records'],
       ).map(ScrapeRecordRef.fromJson).toList(),
@@ -683,6 +688,7 @@ class FolderDir {
     required this.path,
     required this.count,
     required this.workCount,
+    this.unscrapableCount = 0,
     this.cover = '',
     this.coverMode = '',
     this.coverWorkId = 0,
@@ -692,6 +698,9 @@ class FolderDir {
   final String path;
   final int count;
   final int workCount;
+
+  /// Subtree works whose 可刮削 is off (folder menu shows 可刮削 when all are off).
+  final int unscrapableCount;
   final String cover;
   final String coverMode;
   final int coverWorkId;
@@ -701,6 +710,7 @@ class FolderDir {
     path: asStr(j['path']),
     count: asInt(j['count']),
     workCount: asInt(j['work_count']),
+    unscrapableCount: asInt(j['unscrapable_count']),
     cover: asStr(j['cover']),
     coverMode: asStr(j['cover_mode']),
     coverWorkId: asInt(j['cover_work_id']),

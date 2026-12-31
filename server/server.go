@@ -179,6 +179,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/libraries/{id}/folder-cover", s.handleFolderCoverUpload)
 	mux.HandleFunc("DELETE /api/libraries/{id}/folder-cover", s.handleFolderCoverDelete)
 	mux.HandleFunc("GET /api/libraries/{id}/folder-cover/file", s.handleFolderCoverFile)
+	mux.HandleFunc("POST /api/libraries/{id}/folder-scrapable", s.handleFolderScrapable)
 	mux.HandleFunc("GET /api/series/{id}", s.handleSeriesDetail)
 	mux.HandleFunc("GET /api/works", s.handleListWorks)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)

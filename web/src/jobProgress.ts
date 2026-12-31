@@ -110,6 +110,25 @@ export function jobProgressInfo(job: JobLike): JobProgressInfo {
     }
   }
 
+  if (job.type === 'frame_cover') {
+    const parts: string[] = []
+    for (const [key, label] of [['ok', '成功'], ['skipped', '跳过'], ['failed', '失败']] as [string, string][]) {
+      const n = d[key]
+      if (typeof n === 'number' && n > 0) parts.push(`${label} ${n}`)
+    }
+    const detail = parts.join(' · ')
+    if (pct !== null) return { pct, indeterminate: false, label: `正在截帧${doneTotal}`, detail }
+    if (phase === 'running' && total !== null && total > 0) {
+      return { pct: 0, indeterminate: false, label: `正在截帧 0/${total}`, detail }
+    }
+    return {
+      pct: null,
+      indeterminate: true,
+      label: phase === 'starting' || phase === '' ? '正在准备截帧…' : '正在截帧…',
+      detail,
+    }
+  }
+
   if (job.type === 'organize') {
     const scanned = typeof d.dirs_scanned === 'number' ? d.dirs_scanned : null
     return {

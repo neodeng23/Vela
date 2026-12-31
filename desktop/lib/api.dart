@@ -780,6 +780,25 @@ class ApiClient {
     },
   );
 
+  /// 截帧封面：给媒体文件所属作品（仅当前没有封面时）截帧做封面。
+  Future<Map<String, dynamic>> frameCoverFile(int fileId) async {
+    final j = await _request('POST', '/api/files/$fileId/frame-cover');
+    return asMap(j);
+  }
+
+  /// 截帧封面：给文件夹内（含子目录）所有没有封面的媒体截帧做封面。
+  Future<Map<String, dynamic>> frameCoverFolder(
+    int libraryId,
+    String path,
+  ) async {
+    final j = await _request(
+      'POST',
+      '/api/libraries/$libraryId/folders/frame-cover',
+      body: {'path': path},
+    );
+    return asMap(j);
+  }
+
   Future<dynamic> batchWorks({
     required String action,
     required List<int> workIds,

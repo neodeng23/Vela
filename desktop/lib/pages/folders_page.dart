@@ -500,6 +500,7 @@ class _FoldersPageState extends State<FoldersPage> {
     final action = await _showCtxMenu(pos, [
       const _CtxMenuItem('cover', '设置封面'),
       _CtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削'),
+      const _CtxMenuItem('frame', '截帧封面'),
       const _CtxMenuItem('move', '移动'),
       const _CtxMenuItem('delete', '删除', danger: true),
     ]);
@@ -510,6 +511,9 @@ class _FoldersPageState extends State<FoldersPage> {
         break;
       case 'scrapable':
         await _runCtxAction(() => _ctxFolderScrapable(d, allDisabled));
+        break;
+      case 'frame':
+        await _runCtxAction(() => _ctxFrameCoverFolder(d));
         break;
       case 'move':
         await _runCtxAction(() => _ctxMoveFolder(d));
@@ -527,6 +531,28 @@ class _FoldersPageState extends State<FoldersPage> {
     await _load(_path, silent: true);
   }
 
+  Future<void> _ctxFrameCoverFile(FolderFile f) async {
+    final r = await widget.api.frameCoverFile(f.fileId);
+    if (!mounted) return;
+    if (asBool(r['skipped'])) {
+      final why = asStr(r['reason']);
+      showSnack(context, why.isEmpty ? '已有封面，无需截帧' : why);
+      return;
+    }
+    showSnack(context, '已开始截帧封面（${asInt(r['total'])} 部）');
+  }
+
+  Future<void> _ctxFrameCoverFolder(FolderDir d) async {
+    final r = await widget.api.frameCoverFolder(_libId, d.path);
+    if (!mounted) return;
+    if (asBool(r['skipped'])) {
+      final why = asStr(r['reason']);
+      showSnack(context, why.isEmpty ? '这个文件夹里没有缺封面的媒体' : why);
+      return;
+    }
+    showSnack(context, '已开始截帧封面：${asInt(r['total'])} 部没有封面的媒体');
+  }
+
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {
     final items = f.isImage
         ? const [
@@ -536,6 +562,7 @@ class _FoldersPageState extends State<FoldersPage> {
           ]
         : const [
             _CtxMenuItem('scrape', '刮削'),
+            _CtxMenuItem('frame', '截帧封面'),
             _CtxMenuItem('move', '移动'),
             _CtxMenuItem('delete', '删除', danger: true),
           ];
@@ -544,6 +571,9 @@ class _FoldersPageState extends State<FoldersPage> {
     switch (action) {
       case 'rename':
         await _runCtxAction(() => _ctxRenameFile(f));
+        break;
+      case 'frame':
+        await _runCtxAction(() => _ctxFrameCoverFile(f));
         break;
       case 'scrape':
         await _runCtxAction(

@@ -88,6 +88,8 @@ String jobTypeLabel(String type) {
       return '刮削';
     case 'organize':
       return '整理';
+    case 'frame_cover':
+      return '截帧';
     default:
       return type.isEmpty ? '任务' : type;
   }
@@ -271,6 +273,41 @@ JobProgressInfo _jobProgressInfoBase(Map<String, dynamic> job) {
       pct: null,
       indeterminate: true,
       label: phase == 'starting' || phase.isEmpty ? '正在准备刮削…' : '正在刮削…',
+      detail: detail,
+    );
+  }
+
+  if (type == 'frame_cover') {
+    final parts = <String>[];
+    for (final (key, label) in [
+      ('ok', '成功'),
+      ('skipped', '跳过'),
+      ('failed', '失败'),
+    ]) {
+      final n = _optInt(d[key]);
+      if (n != null && n > 0) parts.add('$label $n');
+    }
+    final detail = parts.join(' · ');
+    if (pct != null) {
+      return JobProgressInfo(
+        pct: pct,
+        indeterminate: false,
+        label: '正在截帧$doneTotal',
+        detail: detail,
+      );
+    }
+    if (phase == 'running' && total != null && total > 0) {
+      return JobProgressInfo(
+        pct: 0,
+        indeterminate: false,
+        label: '正在截帧 0/$total',
+        detail: detail,
+      );
+    }
+    return JobProgressInfo(
+      pct: null,
+      indeterminate: true,
+      label: phase == 'starting' || phase.isEmpty ? '正在准备截帧…' : '正在截帧…',
       detail: detail,
     );
   }

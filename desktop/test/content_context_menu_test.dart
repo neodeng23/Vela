@@ -47,6 +47,8 @@ class _MockState {
   final List<Map<String, dynamic>> folderDeleteCalls = [];
   final List<Map<String, dynamic>> folderMoveCalls = [];
   final List<Map<String, dynamic>> folderScrapableCalls = [];
+  final List<Map<String, dynamic>> fileFrameCalls = [];
+  final List<Map<String, dynamic>> folderFrameCalls = [];
   int worksRequests = 0;
   int folderRequests = 0;
 
@@ -150,6 +152,15 @@ class _MockState {
           'library_id': 8,
           'relative_path': '剧集A',
         };
+      } else if (req.method == 'POST' && path == '/api/files/11/frame-cover') {
+        fileFrameCalls.add(const {});
+        payload = {'job_id': 21, 'total': 1};
+      } else if (req.method == 'POST' &&
+          path == '/api/libraries/8/folders/frame-cover') {
+        folderFrameCalls.add(
+          Map<String, dynamic>.from(jsonDecode(body) as Map),
+        );
+        payload = {'job_id': 22, 'total': 2};
       } else if (req.method == 'GET' && path == '/api/fs/browse') {
         payload = {'dirs': <dynamic>[]};
       } else if (req.method == 'GET' && path == '/api/tags') {
@@ -395,6 +406,35 @@ void main() {
       await tester.tap(find.text('删除'));
       await _pumpReal(tester, 300);
       expect(find.text('删除媒体文件'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
+  testWidgets('媒体文件/文件夹右键「截帧封面」走对应接口', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+
+      await tester.tap(find.text('文件夹').first);
+      await _waitUntil(tester, () => find.text('剧集A').evaluate().isNotEmpty);
+      await _pumpReal(tester, 300);
+
+      await _rightClick(tester, find.text('剧集A'));
+      expect(find.text('截帧封面'), findsOneWidget);
+      await tester.tap(find.text('截帧封面'));
+      await _waitUntil(tester, () => mock.folderFrameCalls.isNotEmpty);
+      await _pumpReal(tester, 200);
+      expect(mock.folderFrameCalls.first['path'], '剧集A');
+      expect(find.textContaining('已开始截帧封面'), findsWidgets);
+
+      await _rightClick(tester, find.text('文件A'));
+      expect(find.text('截帧封面'), findsOneWidget);
+      await tester.tap(find.text('截帧封面'));
+      await _waitUntil(tester, () => mock.fileFrameCalls.isNotEmpty);
+      await _pumpReal(tester, 200);
+      expect(mock.fileFrameCalls, hasLength(1));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await _pumpReal(tester, 100);

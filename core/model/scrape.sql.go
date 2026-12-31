@@ -70,7 +70,7 @@ func (q *Queries) DeleteWorkPersons(ctx context.Context, workID int64) error {
 }
 
 const deleteWorkScrapeImages = `-- name: DeleteWorkScrapeImages :exec
-DELETE FROM image WHERE work_id = ? AND kind = ? AND source LIKE 'scrape:%'
+DELETE FROM image WHERE work_id = ? AND kind = ? AND (source LIKE 'scrape:%' OR source = 'frame')
 `
 
 type DeleteWorkScrapeImagesParams struct {

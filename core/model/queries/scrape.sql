@@ -60,7 +60,7 @@ INSERT INTO tag (name, normalized_name, source) VALUES (?, ?, ?);
 INSERT OR IGNORE INTO work_tag (work_id, tag_id, source) VALUES (?, ?, ?);
 
 -- name: DeleteWorkScrapeImages :exec
-DELETE FROM image WHERE work_id = ? AND kind = ? AND source LIKE 'scrape:%';
+DELETE FROM image WHERE work_id = ? AND kind = ? AND (source LIKE 'scrape:%' OR source = 'frame');
 
 -- name: InsertImage :execresult
 INSERT INTO image (kind, work_id, path, width, height, source_url, source, created_at)

@@ -395,45 +395,31 @@ class _FoldersPageState extends State<FoldersPage> {
       overlayBox.size.width - local.dx,
       overlayBox.size.height - local.dy,
     );
-    const style = TextStyle(
-      fontSize: 14,
-      fontWeight: FontWeight.w500,
-      color: VelaColors.fg,
-    );
+    const style = TextStyle(fontSize: 13, color: VelaColors.fg);
     const dangerColor = Color(0xFFFF8A80);
     // 压掉 SelectionArea 同时弹的文字选区菜单（只有「全选」）。
     suppressSelectionContextMenu();
+    // 朴素的原生右键菜单样子：无图标、紧凑行高、小圆角。
     return showMenu<String>(
       context: context,
       position: position,
       useRootNavigator: true,
       color: VelaColors.surface2,
-      elevation: 12,
+      elevation: 6,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(6),
         side: const BorderSide(color: VelaColors.border),
       ),
-      constraints: const BoxConstraints(minWidth: 156),
+      constraints: const BoxConstraints(minWidth: 112),
       items: [
         for (final it in items)
           PopupMenuItem<String>(
             value: it.value,
-            height: 42,
+            height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  it.icon,
-                  size: 17,
-                  color: it.danger ? dangerColor : VelaColors.muted,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  it.label,
-                  style: it.danger ? style.copyWith(color: dangerColor) : style,
-                ),
-              ],
+            child: Text(
+              it.label,
+              style: it.danger ? style.copyWith(color: dangerColor) : style,
             ),
           ),
       ],
@@ -442,9 +428,9 @@ class _FoldersPageState extends State<FoldersPage> {
 
   Future<void> _showWorkMenu(WorkCard w, Offset pos) async {
     final action = await _showCtxMenu(pos, const [
-      _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
-      _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-      _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+      _CtxMenuItem('scrape', '刮削'),
+      _CtxMenuItem('move', '移动'),
+      _CtxMenuItem('delete', '删除', danger: true),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -472,10 +458,10 @@ class _FoldersPageState extends State<FoldersPage> {
     // 性全部关掉（不是文件夹级锁，之后仍可进详情单独开回来）。
     final allDisabled = d.workCount > 0 && d.unscrapableCount >= d.workCount;
     final action = await _showCtxMenu(pos, [
-      const _CtxMenuItem('cover', '设置封面', Icons.image),
-      _CtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削', Icons.task_alt),
-      const _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-      const _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+      const _CtxMenuItem('cover', '设置封面'),
+      _CtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削'),
+      const _CtxMenuItem('move', '移动'),
+      const _CtxMenuItem('delete', '删除', danger: true),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -504,14 +490,14 @@ class _FoldersPageState extends State<FoldersPage> {
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {
     final items = f.isImage
         ? const [
-            _CtxMenuItem('rename', '重命名', Icons.drive_file_rename_outline),
-            _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-            _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+            _CtxMenuItem('rename', '重命名'),
+            _CtxMenuItem('move', '移动'),
+            _CtxMenuItem('delete', '删除', danger: true),
           ]
         : const [
-            _CtxMenuItem('scrape', '刮削', Icons.auto_fix_high),
-            _CtxMenuItem('move', '移动', Icons.drive_file_move_outline),
-            _CtxMenuItem('delete', '删除', Icons.delete_outline, danger: true),
+            _CtxMenuItem('scrape', '刮削'),
+            _CtxMenuItem('move', '移动'),
+            _CtxMenuItem('delete', '删除', danger: true),
           ];
     final action = await _showCtxMenu(pos, items);
     if (!mounted || action == null) return;
@@ -2442,9 +2428,8 @@ class _ContentWorksController extends ChangeNotifier {
 }
 
 class _CtxMenuItem {
-  const _CtxMenuItem(this.value, this.label, this.icon, {this.danger = false});
+  const _CtxMenuItem(this.value, this.label, {this.danger = false});
   final String value;
   final String label;
-  final IconData icon;
   final bool danger;
 }

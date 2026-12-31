@@ -496,6 +496,8 @@ func (s *server) handleStreamStats(w http.ResponseWriter, r *http.Request) {
 		out["client_blocked_ms"] = live.ClientBlockedMs
 		out["need_bps"] = live.NeedBps
 		out["rotations"] = live.Rotations
+		out["gap_ms"] = live.GapMs
+		out["bad_rotations"] = live.BadRotations
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -583,18 +585,6 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 		return
 	}
 
-	d, err := pli.DirectURL(ctx, pickcode)
-	if err != nil {
-		slog.Warn("relay: direct url failed", "file", f.ID, "err", err)
-		if isTransient115(err) {
-			s.noteUpstreamFailure(f.ID)
-			writeUpstreamUnavailable(w)
-		} else {
-			writeError(w, http.StatusBadGateway, "115 direct url failed")
-		}
-		return
-	}
-
 	writeHeaders := func(contentType string, resp *http.Response) {
 		h := w.Header()
 		if ct := mime.TypeByExtension(filepath.Ext(f.FileName)); ct != "" {
@@ -619,12 +609,26 @@ func (s *server) relay115(w http.ResponseWriter, r *http.Request, f model.MediaF
 		}
 	}
 
+	// HEAD only needs size / range / content type: no upstream contact at
+	// all, so it must not resolve (and cache) a direct URL.
 	if r.Method == http.MethodHead {
 		writeHeaders("", nil)
 		if partial {
 			w.WriteHeader(http.StatusPartialContent)
 		} else {
 			w.WriteHeader(http.StatusOK)
+		}
+		return
+	}
+
+	d, err := pli.DirectURL(ctx, pickcode)
+	if err != nil {
+		slog.Warn("relay: direct url failed", "file", f.ID, "err", err)
+		if isTransient115(err) {
+			s.noteUpstreamFailure(f.ID)
+			writeUpstreamUnavailable(w)
+		} else {
+			writeError(w, http.StatusBadGateway, "115 direct url failed")
 		}
 		return
 	}

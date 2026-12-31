@@ -535,3 +535,125 @@ func TestUpstreamBackoffGapLadder(t *testing.T) {
 		}
 	}
 }
+
+// TestRelay115RotatesOnStalledUpstream: the upstream sends its headers and
+// the first 8 KiB, then never returns from the handler (Read blocks
+// forever). The watchdog must count the time blocked inside Read and
+// rotate; before the fix only completed Reads fed readWait, so a total
+// stall never tripped and the client hung.
+func TestRelay115RotatesOnStalledUpstream(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(1 << 20)
+	var reqCount atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqCount.Add(1) == 1 {
+			start, end, ok := cdnSliceRange(r, int64(len(data)))
+			if !ok {
+				http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			writeCDNSliceHeaders(w, start, end, int64(len(data)))
+			f, _ := w.(http.Flusher)
+			_, _ = w.Write(data[start : start+8192])
+			if f != nil {
+				f.Flush()
+			}
+			<-r.Context().Done() // stall: Read on our side never returns
+			return
+		}
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- doRequest(h, http.MethodGet, base+"/stream", "")
+	}()
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream handler still blocked on a stalled upstream: watchdog did not rotate")
+	}
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("stream = %d len=%d", rec.Code, rec.Body.Len())
+	}
+	if reqCount.Load() < 2 {
+		t.Fatalf("upstream requests = %d, want a rotated retry", reqCount.Load())
+	}
+	live, ok := s.relayLiveOf(fid)
+	if !ok || live.Rotations < 1 {
+		t.Fatalf("live stats rotations = %+v ok=%v", live, ok)
+	}
+}
+
+// TestRelay115HealthyStreamClearsBackoff drives watchTick directly: the
+// backoff ladder (gap / badRot) must reset once the STREAM has been healthy
+// for upstreamHealthyFor — counted across connections, not per connection.
+// A 16 MiB slice at any sane rate lives well under the threshold, so with a
+// per-connection clock the ladder could only ever climb.
+func TestRelay115HealthyStreamClearsBackoff(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	fid := insertRelay115File(t, db, 1<<20, 1_600_000)
+	st := &relayStream{
+		s: s, f: model.MediaFile{ID: fid}, need: 200_000,
+		win: newByteWindow(), ctx: context.Background(),
+	}
+	// Pretend one rotation already happened.
+	st.gap = upstreamBackoffMin
+	st.badRot = 1
+
+	// A fresh slice: full span of healthy window (bytes well above need,
+	// no read wait) for several ticks across TWO connections.
+	feed := func(connStart time.Time, ticks int) {
+		st.win.resetConn(connStart)
+		for i := 0; i < ticks; i++ {
+			now := connStart.Add(time.Duration(i+1) * upstreamTick)
+			// 1 MiB per tick at a 20 ms tick is far above need.
+			st.win.endRead(1<<20, 0)
+			st.watchTick(now)
+		}
+	}
+	base := time.Now()
+	feed(base, 8) // 160 ms healthy, one connection
+	if st.gap == 0 || st.badRot == 0 {
+		t.Fatalf("ladder cleared too early: gap=%v badRot=%d (healthyFor=%v)", st.gap, st.badRot, upstreamHealthyFor)
+	}
+	if st.healthySince.IsZero() {
+		t.Fatal("healthy stretch did not start on a healthy window")
+	}
+	// Next slice opens: resetConn wipes the window but must NOT reset the
+	// stream's healthy stretch.
+	since := st.healthySince
+	feed(base.Add(200*time.Millisecond), 8) // another 160 ms, new connection
+	if !st.healthySince.Equal(since) {
+		t.Fatalf("resetConn reset the stream-level healthy stretch: %v -> %v", since, st.healthySince)
+	}
+	if st.gap == 0 || st.badRot == 0 {
+		t.Fatalf("ladder cleared before healthyFor: gap=%v badRot=%d since=%v", st.gap, st.badRot, st.healthySince)
+	}
+	// Keep going past healthyFor (600 ms): a third slice.
+	feed(base.Add(400*time.Millisecond), 15) // +300 ms → 620 ms total
+	if st.gap != 0 || st.badRot != 0 {
+		t.Fatalf("ladder not cleared after a healthy stretch across connections: gap=%v badRot=%d since=%v", st.gap, st.badRot, st.healthySince)
+	}
+	// An unhealthy window restarts the stretch.
+	st.healthySince = time.Time{}
+	st.gap = upstreamBackoffMin
+	st.badRot = 1
+	st.win.resetConn(base.Add(time.Second))
+	st.win.endRead(0, 0)
+	st.watchTick(base.Add(time.Second + upstreamTick))
+	if !st.healthySince.IsZero() {
+		t.Fatal("unhealthy window must reset the healthy stretch")
+	}
+	if st.gap == 0 || st.badRot == 0 {
+		t.Fatal("unhealthy window must not clear the ladder")
+	}
+}

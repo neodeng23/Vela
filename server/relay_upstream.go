@@ -202,6 +202,10 @@ type relayLiveStats struct {
 	ClientBlockedMs int64
 	NeedBps         float64
 	Rotations       int
+	// Backoff ladder state, so stream-stats shows whether the stream is
+	// escalating or has recovered.
+	GapMs        int64
+	BadRotations int
 }
 
 func (s *server) publishRelayLive(fileID int64, live relayLiveStats) {
@@ -238,14 +242,18 @@ type windowBucket struct {
 }
 
 // byteWindow holds the last upstreamWindow of read/write accounting for one
-// connection. Only time spent blocked in an upstream body Read counts as
-// readWait; time blocked in w.Write (the client not consuming yet) counts as
-// writeWait and never triggers a rotation.
+// connection. Time blocked in an upstream body Read counts as readWait —
+// including a Read that has not returned yet (a stalled upstream would
+// otherwise never accumulate wait and never trip the watchdog); time
+// blocked in w.Write (the client not consuming yet) counts as writeWait
+// and never triggers a rotation.
 type byteWindow struct {
 	mu        sync.Mutex
 	buckets   []windowBucket
 	cur       int
 	connStart time.Time
+	// readStart is non-zero while a body Read is in flight.
+	readStart time.Time
 }
 
 func newByteWindow() *byteWindow {
@@ -263,11 +271,23 @@ func (b *byteWindow) resetConn(now time.Time) {
 	}
 	b.cur = 0
 	b.connStart = now
+	b.readStart = time.Time{}
 	b.mu.Unlock()
 }
 
-func (b *byteWindow) addRead(n int, wait time.Duration) {
+// beginRead marks the start of an in-flight body Read so the watchdog can
+// count the time blocked inside it even when it never returns.
+func (b *byteWindow) beginRead() {
 	b.mu.Lock()
+	b.readStart = time.Now()
+	b.mu.Unlock()
+}
+
+// endRead settles an in-flight Read: its bytes and its wait land in the
+// current bucket and the in-flight marker clears.
+func (b *byteWindow) endRead(n int, wait time.Duration) {
+	b.mu.Lock()
+	b.readStart = time.Time{}
 	b.buckets[b.cur].bytes += int64(n)
 	b.buckets[b.cur].readWait += wait
 	b.mu.Unlock()
@@ -288,6 +308,7 @@ func (b *byteWindow) advance() {
 
 // snapshot sums the ring and returns the window totals plus the span actually
 // covered (capped at the ring size, or time since the connection started).
+// Time spent inside a Read that is still blocked is added to readWait.
 func (b *byteWindow) snapshot(now time.Time) (bytes int64, readWait, writeWait time.Duration, connStart time.Time, span time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -297,6 +318,9 @@ func (b *byteWindow) snapshot(now time.Time) (bytes int64, readWait, writeWait t
 		bytes += buckets.bytes
 		readWait += buckets.readWait
 		writeWait += buckets.writeWait
+	}
+	if !b.readStart.IsZero() && now.After(b.readStart) {
+		readWait += now.Sub(b.readStart)
 	}
 	span = now.Sub(connStart)
 	if full := upstreamWindow; span > full {
@@ -331,6 +355,13 @@ type relayStream struct {
 	gap       time.Duration
 	badRot    int
 	rotations int
+	// healthySince is when the current healthy stretch of the STREAM began
+	// (zero while unhealthy). Backoff resets after it reaches
+	// upstreamHealthyFor. Counted per stream, not per connection: a 16 MiB
+	// slice at any sane rate lives well under the threshold, so a
+	// per-connection clock would never get there and the ladder could only
+	// ever climb.
+	healthySince time.Time
 }
 
 func newRelayStream(ctx context.Context, s *server, w http.ResponseWriter, flusher http.Flusher, pli directURLer, pickcode string, f model.MediaFile, start, end int64) *relayStream {
@@ -396,21 +427,35 @@ func (st *relayStream) watchTick(now time.Time) {
 	}
 
 	st.mu.Lock()
+	rotations, gap, badRot := st.rotations, st.gap, st.badRot
 	st.s.publishRelayLive(st.f.ID, relayLiveStats{
 		At:              now,
 		UpstreamBps:     rate,
 		ReadWaitMs:      readWait.Milliseconds(),
 		ClientBlockedMs: writeWait.Milliseconds(),
 		NeedBps:         st.need,
-		Rotations:       st.rotations,
+		Rotations:       rotations,
+		GapMs:           gap.Milliseconds(),
+		BadRotations:    badRot,
 	})
 	age := now.Sub(connStart)
-	// A healthy connection clears the backoff ladder.
-	if span > 0 && age >= upstreamHealthyFor && readWait*2 <= span && rate >= st.need*0.8 {
-		st.gap = 0
-		st.badRot = 0
-		st.mu.Unlock()
-		return
+	// A healthy window extends the stream's healthy stretch; a window that
+	// is long enough to judge and still falls short resets it. The first
+	// ticks of a fresh slice (window / connection age below the minimums)
+	// are neither: they must not break a healthy stretch that is running
+	// across the slice boundary.
+	judgeable := age >= upstreamMinConnAge && span >= upstreamMinSpan
+	healthy := judgeable && readWait*2 <= span && rate >= st.need*0.8
+	if healthy {
+		if st.healthySince.IsZero() {
+			st.healthySince = now
+		}
+		if now.Sub(st.healthySince) >= upstreamHealthyFor {
+			st.gap = 0
+			st.badRot = 0
+		}
+	} else if judgeable {
+		st.healthySince = time.Time{}
 	}
 	if age < upstreamMinConnAge || span < upstreamMinSpan ||
 		float64(readWait) < upstreamReadShare*float64(span) || rate >= st.need {
@@ -450,7 +495,10 @@ func (st *relayStream) rotate(reason string, d **c115.DirectURL) {
 	st.badRot++
 	st.lastTrip = time.Now()
 	st.gap = nextUpstreamGap(st.gap)
-	refresh := st.badRot >= upstreamMaxBadRots
+	// Re-resolve after consecutive bad rotations, or whenever the link we
+	// are about to reuse is older than the cache TTL (plan §3.5): a stale
+	// link would only 401/403 on the next open.
+	refresh := st.badRot >= upstreamMaxBadRots || c115.LinkStale(*d)
 	if refresh {
 		st.badRot = 0
 	}
@@ -494,6 +542,14 @@ func (st *relayStream) openSlice(d *c115.DirectURL, sliceEnd int64) (*http.Respo
 		var ue *upstreamHTTPError
 		if errors.As(err, &ue) && ue.rateLimited {
 			slog.Warn("relay: upstream rate limited", "file", st.f.ID, "pos", st.pos)
+		}
+		// Deterministic refusals (416 from a stale size, 404 from a gone
+		// file, 401/403 on a dead link) will not change on retry: fail
+		// fast so open115Slice's refresh path or the 503 kicks in now
+		// instead of after ~14 s of ladder.
+		if errors.As(err, &ue) && !ue.rateLimited && ue.status >= 400 && ue.status < 500 && ue.status != 408 {
+			slog.Warn("relay: upstream refused slice", "file", st.f.ID, "pos", st.pos, "status", ue.status)
+			return nil, nil, d, err
 		}
 		if attempt == upstreamOpenAttempts-1 {
 			break
@@ -549,11 +605,12 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 		}
 		sliceEnd := min(st.end, st.pos+upstreamSliceBytes-1)
 		for st.pos <= sliceEnd {
+			st.win.beginRead()
 			t0 := time.Now()
 			n, rerr := resp.Body.Read(buf)
 			readDt := time.Since(t0)
+			st.win.endRead(n, readDt)
 			if n > 0 {
-				st.win.addRead(n, readDt)
 				// Time spent in Write AND Flush is client backpressure:
 				// net/http drains its buffer (and can block on the socket) in
 				// Flush, so both belong to the write side of the accounting.

@@ -55,6 +55,14 @@ const directCacheMaxTTL = 10 * time.Minute
 // pickcode); batching keeps API call count, and risk-control exposure, low.
 const downURLBatchSize = 20
 
+// LinkStale reports whether a resolved direct URL is older than the cache
+// would reuse it for. A caller holding a link across a long stream (the
+// relay rotates slices for an hour-long film) should re-resolve before
+// opening a new slice on a stale one instead of waiting for 401/403.
+func LinkStale(d *DirectURL) bool {
+	return d != nil && !d.IssuedAt.IsZero() && time.Since(d.IssuedAt) >= directCacheMaxTTL
+}
+
 func (d *directCache) get(key string) (DirectURL, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

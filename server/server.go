@@ -66,9 +66,9 @@ type server struct {
 	db *sql.DB
 
 	mu            sync.RWMutex
-	cli           client115    // nil = no 115 cookie configured
-	fs            files115     // file operations client (same cookie)
-	play          directURLer  // playback client: same cookie, no scan pacing
+	cli           client115   // nil = no 115 cookie configured
+	fs            files115    // file operations client (same cookie)
+	play          directURLer // playback client: same cookie, no scan pacing
 	relayGate     *keyedSemaphore
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 	hlsMu         sync.Mutex
@@ -85,9 +85,16 @@ type server struct {
 	scanMu sync.Mutex
 
 	jobMu         sync.Mutex
-	jobCancel     map[int64]context.CancelFunc
+	jobCancel     map[int64]*jobRunner
 	bgJobs        int
 	bgJobsChanged chan struct{}
+
+	// jobStallTimeout is how long a running job may go without a progress
+	// update before the watchdog declares it stuck. Listing a local library
+	// reports every 200 files and 115 listings report per page; a silent
+	// window this long means the runner is blocked in a syscall it cannot
+	// leave (TCC prompt, dead mount), not merely slow.
+	jobStallTimeout time.Duration
 
 	dataDir string
 	port    int
@@ -127,16 +134,17 @@ type server struct {
 
 func newServer(q *model.Queries, db *sql.DB) *server {
 	s := &server{
-		q:              q,
-		db:             db,
-		loginApp:       c115.DefaultQRLoginApp,
-		qrSessions:     map[string]*qrSession{},
-		relayGate:      newKeyedSemaphore(2),
-		hlsSourceGate:  newKeyedSemaphore(1),
-		hlsRuns:        map[string]*hlsSession{},
-		imageGen:       newKeyedSemaphore(1),
-		imageThumbGate: newKeyedSemaphore(imageThumbConcurrency),
-		serveCtx:       context.Background(),
+		q:               q,
+		db:              db,
+		loginApp:        c115.DefaultQRLoginApp,
+		qrSessions:      map[string]*qrSession{},
+		relayGate:       newKeyedSemaphore(2),
+		hlsSourceGate:   newKeyedSemaphore(1),
+		hlsRuns:         map[string]*hlsSession{},
+		imageGen:        newKeyedSemaphore(1),
+		imageThumbGate:  newKeyedSemaphore(imageThumbConcurrency),
+		serveCtx:        context.Background(),
+		jobStallTimeout: 120 * time.Second,
 	}
 	s.newQR = func() qrProvider { return c115.NewQRLoginApp(s.loginApp) }
 	return s

@@ -83,7 +83,8 @@ func (s *server) handleCheckEmptyFolders(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *server) runEmptyFolderCheck(jobID int64, lib model.Library) {
-	ctx, done := s.registerJobCancel(jobID)
+	jr := s.startJob(jobID)
+	ctx, done := jr.runner()
 	defer done()
 	writeProgress := func(phase string, scanned int, empties []emptyFolderJSON, finished bool, prog float64) {
 		if empties == nil {
@@ -93,7 +94,8 @@ func (s *server) runEmptyFolderCheck(jobID int64, lib model.Library) {
 			Phase: phase, LibraryID: lib.ID, LibraryName: lib.Name,
 			DirsScanned: scanned, EmptyFolders: empties, Done: finished,
 		})
-		_ = s.q.UpdateJobProgress(context.Background(), model.UpdateJobProgressParams{
+		jr.touch()
+		_, _ = s.q.UpdateJobProgress(context.Background(), model.UpdateJobProgressParams{
 			Progress: prog, Detail: nsStr(string(detail)), ID: jobID,
 		})
 	}

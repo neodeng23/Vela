@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,6 +35,12 @@ type Scanner struct {
 	// retrying failed probes. Existing valid rows are left untouched; a later
 	// normal scan will probe the newly inserted rows (probed_at stays NULL).
 	SkipProbe bool
+	// LocalProbeTimeout overrides the default pre-walk open probe bound
+	// (localProbeTimeout). Zero means default; tests set it short.
+	LocalProbeTimeout time.Duration
+	// openDir is the directory open used by the pre-walk probe. Nil means
+	// os.Open; tests substitute an open that never returns.
+	openDir func(string) (*os.File, error)
 }
 
 // Progress is passed to the optional progress callback.

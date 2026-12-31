@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/neodeng23/Vela/core/model"
@@ -202,87 +204,188 @@ func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// registerJobCancel registers a cancel func for a running job so
-// POST /api/jobs/{id}/cancel can stop it. The returned done func must be
-// deferred by the runner (it unregisters and releases the context).
+// jobRunner is the server's bookkeeping for one in-flight background job.
+// Three parties may end a job — the runner itself returning, an explicit
+// cancel, or the stall watchdog — and whichever comes first writes the
+// terminal state; later ones are no-ops. A runner blocked in an
+// uninterruptible syscall never returns, so its job must be allowed to
+// reach a terminal state and release the library lock without it.
+type jobRunner struct {
+	srv    *server
+	jobID  int64
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu      sync.Mutex
+	last    time.Time
+	ended   bool
+	stopDog chan struct{}
+}
+
+// registerJobCancel registers a running job so POST /api/jobs/{id}/cancel can
+// stop it and the watchdog can declare it stuck. The returned done func must
+// be deferred by the runner; it unregisters the job and releases the context.
 func (s *server) registerJobCancel(jobID int64) (context.Context, func()) {
+	return s.startJob(jobID).runner()
+}
+
+func (s *server) startJob(jobID int64) *jobRunner {
 	parent := s.serveCtx
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
+	r := &jobRunner{srv: s, jobID: jobID, ctx: ctx, cancel: cancel, last: time.Now(), stopDog: make(chan struct{})}
 	s.jobMu.Lock()
 	if s.jobCancel == nil {
-		s.jobCancel = map[int64]context.CancelFunc{}
+		s.jobCancel = map[int64]*jobRunner{}
 	}
 	if s.bgJobsChanged == nil {
 		s.bgJobsChanged = make(chan struct{}, 1)
 	}
-	s.jobCancel[jobID] = cancel
+	s.jobCancel[jobID] = r
 	s.bgJobs++
 	s.jobMu.Unlock()
-	return ctx, func() {
-		s.jobMu.Lock()
-		delete(s.jobCancel, jobID)
-		s.bgJobs--
-		ch := s.bgJobsChanged
-		s.jobMu.Unlock()
-		if ch != nil {
+	if s.jobStallTimeout > 0 {
+		go r.watch()
+	}
+	return r
+}
+
+// runner adapts jobRunner to the (ctx, done) shape every job runner already
+// uses.
+func (r *jobRunner) runner() (context.Context, func()) {
+	return r.ctx, r.release
+}
+
+// touch marks forward progress. Progress callbacks call it on every write so
+// the watchdog sees the job as alive.
+func (r *jobRunner) touch() {
+	r.mu.Lock()
+	r.last = time.Now()
+	r.mu.Unlock()
+}
+
+func (r *jobRunner) stopped() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ended
+}
+
+// watch declares the job stuck after jobStallTimeout without a touch. It
+// writes the terminal state itself because the runner it is watching is, by
+// definition, not coming back on its own.
+func (r *jobRunner) watch() {
+	t := time.NewTimer(r.srv.jobStallTimeout)
+	defer t.Stop()
+	for {
+		r.mu.Lock()
+		wait := r.srv.jobStallTimeout - time.Since(r.last)
+		ended := r.ended
+		r.mu.Unlock()
+		if ended {
+			return
+		}
+		if wait <= 0 {
+			err := fmt.Errorf("job stalled: no progress for %s (runner blocked in an uninterruptible syscall; abandoned)", r.srv.jobStallTimeout)
+			r.srv.slogJob("job watchdog", r.jobID, "warn", err)
+			r.finish("failed", nil, err)
+			return
+		}
+		if !t.Stop() {
 			select {
-			case ch <- struct{}{}:
+			case <-t.C:
 			default:
 			}
 		}
-		cancel()
-	}
-}
-
-// cancelAllJobs cancels every background job runner currently registered.
-func (s *server) cancelAllJobs() {
-	s.jobMu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(s.jobCancel))
-	for _, cancel := range s.jobCancel {
-		cancels = append(cancels, cancel)
-	}
-	s.jobMu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-}
-
-// waitJobsDrained waits event-driven (bounded by d) until registered job
-// runners have returned from runScan/runScrape and finished cleanup.
-func (s *server) waitJobsDrained(d time.Duration) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	for {
-		s.jobMu.Lock()
-		n, ch := s.bgJobs, s.bgJobsChanged
-		s.jobMu.Unlock()
-		if n == 0 || ch == nil {
-			return
-		}
+		t.Reset(wait)
 		select {
-		case <-timer.C:
+		case <-t.C:
+		case <-r.stopDog:
 			return
-		case <-ch:
 		}
 	}
 }
 
-// finishJob is the single place that writes a job's terminal state. err != nil
-// finishes the job as failed — or canceled when the job context was canceled.
-// detail is JSON-encoded into job.detail (nil -> "{}"); it always writes with
-// context.Background() because the job ctx may already be canceled.
-func (s *server) finishJob(jobID int64, ctx context.Context, detail any, err error) {
-	status := "done"
-	errStr := ""
-	if err != nil {
-		status = "failed"
-		errStr = err.Error()
-		if ctx != nil && ctx.Err() != nil {
-			status = "canceled"
+// finish writes the job's terminal state exactly once and detaches the job
+// from the server's bookkeeping (cancel map, bgJobs count, drain signal).
+func (r *jobRunner) finish(status string, detail any, err error) {
+	r.mu.Lock()
+	if r.ended {
+		r.mu.Unlock()
+		return
+	}
+	r.ended = true
+	close(r.stopDog)
+	r.mu.Unlock()
+
+	r.srv.writeJobTerminal(r.jobID, status, detail, err)
+	r.cancel()
+	r.detach()
+}
+
+// release is the runner's deferred cleanup: a normal return. If the job was
+// already ended by cancel or the watchdog it only detaches; otherwise the
+// caller has already called finish and this detaches.
+func (r *jobRunner) release() {
+	r.mu.Lock()
+	ended := r.ended
+	if !ended {
+		r.ended = true
+		close(r.stopDog)
+	}
+	r.mu.Unlock()
+	r.cancel()
+	r.detach()
+	if !ended {
+		// A runner that returned without finishing its job (bug) must not
+		// leave the row running forever.
+		r.srv.writeJobTerminal(r.jobID, "failed", nil, errors.New("job runner exited without reporting a result"))
+	}
+}
+
+func (r *jobRunner) detach() {
+	s := r.srv
+	s.jobMu.Lock()
+	if s.jobCancel[r.jobID] == r {
+		delete(s.jobCancel, r.jobID)
+	} else {
+		// Already detached by an earlier finish/cancel; the bgJobs count
+		// went with it.
+		s.jobMu.Unlock()
+		return
+	}
+	s.bgJobs--
+	ch := s.bgJobsChanged
+	s.jobMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
+	}
+}
+
+func (s *server) slogJob(msg string, jobID int64, level string, err error) {
+	if err == nil {
+		slog.Info(msg, "job", jobID)
+		return
+	}
+	if level == "warn" {
+		slog.Warn(msg, "job", jobID, "err", err)
+		return
+	}
+	slog.Error(msg, "job", jobID, "err", err)
+}
+
+// writeJobTerminal is the single place a job's terminal row is written. It
+// uses context.Background() because the job ctx may already be canceled. A
+// user-requested or shutdown-requested end is not an error and leaves the
+// error column empty.
+func (s *server) writeJobTerminal(jobID int64, status string, detail any, err error) {
+	errStr := ""
+	if err != nil && status == "failed" {
+		errStr = err.Error()
 	}
 	detailJSON := "{}"
 	if detail != nil {
@@ -290,14 +393,42 @@ func (s *server) finishJob(jobID int64, ctx context.Context, detail any, err err
 			detailJSON = string(b)
 		}
 	}
-	_ = s.q.FinishJob(context.Background(), model.FinishJobParams{
+	_, _ = s.q.FinishJob(context.Background(), model.FinishJobParams{
 		Status: status, Progress: 1, Detail: nsStr(detailJSON), Error: nsStr(errStr),
 		FinishedAt: nsStr(model.Now()), ID: jobID,
 	})
 }
 
+// finishJob is the runner-facing convenience over jobRunner.finish for code
+// paths that still hold (ctx, done) rather than the jobRunner. err != nil
+// finishes the job as failed — or canceled when the job context was canceled.
+func (s *server) finishJob(jobID int64, ctx context.Context, detail any, err error) {
+	status := "done"
+	if err != nil {
+		status = "failed"
+		if ctx != nil && ctx.Err() != nil {
+			status = "canceled"
+		}
+	}
+	s.jobMu.Lock()
+	r := s.jobCancel[jobID]
+	s.jobMu.Unlock()
+	if r != nil {
+		r.finish(status, detail, err)
+		return
+	}
+	// Already detached by cancel/watchdog: FinishJob's running-guard makes
+	// this a no-op, which is exactly the wanted semantics.
+	s.writeJobTerminal(jobID, status, detail, err)
+}
+
 // handleCancelJob cancels a running scan/scrape job started by this server
 // process. Jobs run by another process (or already finished) answer 409.
+//
+// Cancel is honest: the job row goes to `canceled` right here and the
+// library lock is released immediately. A runner blocked in an uninterruptible
+// syscall cannot actually be stopped, so waiting for it to return would
+// leave the job "running" forever — the exact failure this handles.
 func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -305,9 +436,9 @@ func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.jobMu.Lock()
-	cancel := s.jobCancel[id]
+	jr := s.jobCancel[id]
 	s.jobMu.Unlock()
-	if cancel == nil {
+	if jr == nil {
 		j, err := s.q.GetJob(r.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "job not found")
@@ -324,17 +455,19 @@ func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "job is not cancellable from this process")
 		return
 	}
-	cancel()
+	jr.finish("canceled", nil, context.Canceled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "job_id": id})
 }
 
 func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool) {
-	ctx, done := s.registerJobCancel(jobID)
+	jr := s.startJob(jobID)
+	ctx, done := jr.runner()
 	defer done()
 	sc := &scan.Scanner{Q: s.q, C115: full, SkipProbe: skipProbe}
 	var lastWrite time.Time
 	var lastPhase string
 	progress := func(p scan.Progress) {
+		jr.touch()
 		if !lastWrite.IsZero() && time.Since(lastWrite) < 400*time.Millisecond && p.Done != p.Total && p.Phase == lastPhase {
 			return
 		}
@@ -348,12 +481,13 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 				prog = 1
 			}
 		}
-		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: prog, Detail: nsStr(string(detail)), ID: jobID})
+		_, _ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: prog, Detail: nsStr(string(detail)), ID: jobID})
 	}
 	stat, err := sc.Scan(ctx, lib, progress)
 	if err != nil {
 		slog.Warn("scan job ended", "library", lib.Name, "job", jobID, "err", err)
-		s.finishJob(jobID, ctx, nil, err)
+		// After a cancel the row is already terminal; finish is a no-op then.
+		jr.finish("failed", nil, err)
 		return
 	}
 	slog.Info("scan done", "library", lib.Name, "job", jobID,
@@ -361,7 +495,44 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
 		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk,
 		"ms_listing", stat.MsListing, "ms_confirm", stat.MsConfirm, "ms_process", stat.MsProcess)
-	s.finishJob(jobID, ctx, stat, nil)
+	jr.finish("done", stat, nil)
+}
+
+// cancelAllJobs ends every registered job as interrupted (server shutdown).
+// Runners that are merely slow observe ctx and return; runners stuck in a
+// syscall are abandoned with their row already terminal.
+func (s *server) cancelAllJobs() {
+	s.jobMu.Lock()
+	runners := make([]*jobRunner, 0, len(s.jobCancel))
+	for _, r := range s.jobCancel {
+		runners = append(runners, r)
+	}
+	s.jobMu.Unlock()
+	for _, r := range runners {
+		r.finish("interrupted", nil, context.Canceled)
+	}
+}
+
+// waitJobsDrained waits event-driven (bounded by d) until every registered
+// job has reached a terminal state and been detached from bookkeeping. A
+// runner abandoned inside a syscall is already detached when its job is
+// ended, so it does not hold shutdown open.
+func (s *server) waitJobsDrained(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		s.jobMu.Lock()
+		n, ch := s.bgJobs, s.bgJobsChanged
+		s.jobMu.Unlock()
+		if n == 0 || ch == nil {
+			return
+		}
+		select {
+		case <-timer.C:
+			return
+		case <-ch:
+		}
+	}
 }
 
 func (s *server) handleListJobs(w http.ResponseWriter, r *http.Request) {

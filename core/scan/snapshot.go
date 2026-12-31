@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -16,6 +17,16 @@ import (
 )
 
 const probeChunkSize = 20
+
+// localProbeTimeout is the default bound on the pre-walk open probe of a
+// local library root. A network volume that does not answer an open within
+// this window is either unresponsive or blocked on a macOS TCC "Network
+// Volumes" prompt; either way the scan must not enter WalkDir. Tests shorten
+// it through Scanner.LocalProbeTimeout.
+const localProbeTimeout = 5 * time.Second
+
+// errLocalProbeTimeout is wrapped with the root path by probeLocalRoot.
+var errLocalProbeTimeout = errors.New("open probe timed out (mount unresponsive, or vela-server lacks the macOS \"Network Volumes\" permission: System Settings → Privacy & Security → Files and Folders)")
 
 // videoTaskNeedsProbe mirrors the probe condition in processVideo.
 func videoTaskNeedsProbe(row *model.ListMediaFilesByLibraryRow, reprobe bool) bool {
@@ -92,6 +103,46 @@ func needsProbeRetry(row model.ListMediaFilesByLibraryRow, now time.Time) bool {
 
 // ---- snapshots -------------------------------------------------------------
 
+// probeLocalRoot performs the real open+readdir that os.Stat cannot stand in
+// for. It runs in its own goroutine so a blocked open is left behind on
+// timeout instead of taking the scan with it; the abandoned goroutine holds
+// nothing but the pending syscall.
+func (s *Scanner) probeLocalRoot(root string) error {
+	openDir := s.openDir
+	if openDir == nil {
+		openDir = os.Open
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, err := openDir(root)
+		if err != nil {
+			done <- err
+			return
+		}
+		_, err = f.Readdirnames(1)
+		closeErr := f.Close()
+		if errors.Is(err, io.EOF) {
+			// An empty directory is a readable directory.
+			err = nil
+		}
+		if err == nil {
+			err = closeErr
+		}
+		done <- err
+	}()
+	timer := time.NewTimer(localProbeTimeout)
+	defer timer.Stop()
+	if s.LocalProbeTimeout > 0 {
+		timer.Reset(s.LocalProbeTimeout)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return errLocalProbeTimeout
+	}
+}
+
 func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library, progress func(Progress)) ([]snapFile, error) {
 	root := lib.RootPath.String
 	if root == "" {
@@ -108,6 +159,14 @@ func (s *Scanner) snapshotLocal(ctx context.Context, lib model.Library, progress
 	}
 	if !fi.IsDir() {
 		return nil, fmt.Errorf("scan: root path %s is not a directory", root)
+	}
+	// os.Stat takes a kernel fast path and answers even when a real open on
+	// the same directory would block forever (TCC prompt, dead mount). Prove
+	// the root is actually readable before WalkDir opens it: a probe that
+	// hangs is abandoned after localProbeTimeout and the scan aborts here, so
+	// this process never becomes the one stuck in the syscall.
+	if err := s.probeLocalRoot(root); err != nil {
+		return nil, fmt.Errorf("scan: root path %s: %w", root, err)
 	}
 	var out []snapFile
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {

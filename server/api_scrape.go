@@ -364,7 +364,8 @@ func scrapeLibraryWorkIDs(ctx context.Context, db *sql.DB, libID int64, kind str
 }
 
 func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) {
-	ctx, done := s.registerJobCancel(jobID)
+	jr := s.startJob(jobID)
+	ctx, done := jr.runner()
 	defer done()
 	ids, err := scrapeLibraryWorkIDs(ctx, s.db, libID, req.Kind, !req.All, req.Limit)
 	if err != nil {
@@ -378,7 +379,8 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 	// Publish the 0/N baseline immediately so task center and the floating
 	// task dock show the total before the first (possibly slow) work finishes.
 	if detail, merr := json.Marshal(prog); merr == nil {
-		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{
+		jr.touch()
+		_, _ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{
 			Progress: 0, Detail: nsStr(string(detail)), ID: jobID,
 		})
 	}
@@ -407,7 +409,8 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 		if prog.Total > 0 {
 			pct = float64(prog.Done) / float64(prog.Total)
 		}
-		_ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: pct, Detail: nsStr(string(detail)), ID: jobID})
+		jr.touch()
+		_, _ = s.q.UpdateJobProgress(ctx, model.UpdateJobProgressParams{Progress: pct, Detail: nsStr(string(detail)), ID: jobID})
 	}
 	prog.Phase = "done"
 	prog.CurrentID = 0

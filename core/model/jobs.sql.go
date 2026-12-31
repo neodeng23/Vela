@@ -10,8 +10,8 @@ import (
 	"database/sql"
 )
 
-const finishJob = `-- name: FinishJob :exec
-UPDATE job SET status = ?, progress = ?, detail = ?, error = ?, finished_at = ? WHERE id = ?
+const finishJob = `-- name: FinishJob :execrows
+UPDATE job SET status = ?, progress = ?, detail = ?, error = ?, finished_at = ? WHERE id = ? AND status IN ('queued', 'running')
 `
 
 type FinishJobParams struct {
@@ -23,8 +23,11 @@ type FinishJobParams struct {
 	ID         int64          `json:"id"`
 }
 
-func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) error {
-	_, err := q.db.ExecContext(ctx, finishJob,
+// Only a still-active row may be finalized: a watchdog or cancel may have
+// already given the job its terminal state while the runner was blocked in
+// an uninterruptible syscall, and that verdict must not be overwritten.
+func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishJob,
 		arg.Status,
 		arg.Progress,
 		arg.Detail,
@@ -32,7 +35,10 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) error {
 		arg.FinishedAt,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getJob = `-- name: GetJob :one
@@ -148,8 +154,8 @@ func (q *Queries) MarkJobsInterrupted(ctx context.Context, finishedAt sql.NullSt
 	return err
 }
 
-const updateJobProgress = `-- name: UpdateJobProgress :exec
-UPDATE job SET status = 'running', progress = ?, detail = ? WHERE id = ?
+const updateJobProgress = `-- name: UpdateJobProgress :execrows
+UPDATE job SET status = 'running', progress = ?, detail = ? WHERE id = ? AND status IN ('queued', 'running')
 `
 
 type UpdateJobProgressParams struct {
@@ -158,7 +164,12 @@ type UpdateJobProgressParams struct {
 	ID       int64          `json:"id"`
 }
 
-func (q *Queries) UpdateJobProgress(ctx context.Context, arg UpdateJobProgressParams) error {
-	_, err := q.db.ExecContext(ctx, updateJobProgress, arg.Progress, arg.Detail, arg.ID)
-	return err
+// Guarded like FinishJob: a late progress callback from a runner that was
+// already declared stuck must not flip the row back to running.
+func (q *Queries) UpdateJobProgress(ctx context.Context, arg UpdateJobProgressParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateJobProgress, arg.Progress, arg.Detail, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

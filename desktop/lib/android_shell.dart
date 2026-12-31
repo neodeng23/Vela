@@ -2,12 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'config.dart';
 import 'library_scope.dart';
-import 'pages/admin_nav.dart';
-import 'pages/admin_page.dart';
 import 'pages/folders_page.dart';
 import 'pages/home_page.dart';
 import 'pages/search_page.dart';
@@ -19,11 +18,13 @@ import 'task_dock.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Android tablet shell. Connect mode only (no bundled server): a compact
-/// top bar with back navigation, the shared library rail on wide screens and
-/// a bottom navigation bar on narrow ones, plus the hardware/gesture back
-/// button mapped to the current tab's stack. Pages and ShellNavigation are
-/// the same ones the Windows shell uses.
+/// Android tablet shell, connect mode only (no bundled server).
+///
+/// Two layouts (plan §4.1): ≥ 900dp keeps the shared library rail on the
+/// left with the tabs in the top bar; < 900dp drops the rail for a top
+/// library strip and moves the tabs to a bottom navigation bar. The admin
+/// tab is not exposed in the first release (browser-only); `ShellNavigation`
+/// still has five tab ids so the shared pages keep working unchanged.
 class AndroidShell extends StatefulWidget {
   const AndroidShell({
     super.key,
@@ -40,7 +41,6 @@ class AndroidShell extends StatefulWidget {
 
 class _AndroidShellState extends State<AndroidShell> {
   late final ShellNavigation _shellNav = ShellNavigation();
-  late final AdminNavController _adminNav = AdminNavController();
   late final SyncController _syncController = SyncController();
   ApiClient? _api;
   LibraryScope? _scope;
@@ -60,7 +60,6 @@ class _AndroidShellState extends State<AndroidShell> {
     _syncController.dispose();
     _shellNav.removeListener(_onNavChanged);
     _shellNav.dispose();
-    _adminNav.dispose();
     _scope?.removeListener(_onScopeChangedForStacks);
     _scope?.dispose();
     _api?.close();
@@ -128,6 +127,18 @@ class _AndroidShellState extends State<AndroidShell> {
     }
   }
 
+  /// Admin is browser-only on Android: the task dock and the settings page
+  /// both land on `<base>/admin` in the system browser.
+  Future<void> _openAdminInBrowser() async {
+    final ok = await launchUrl(
+      Uri.parse('${widget.config.effectiveBase}/admin'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && mounted) {
+      showSnack(context, '无法打开浏览器');
+    }
+  }
+
   /// Hardware/gesture back: dismiss an open dialog first, then pop the
   /// current tab's stack; at a root the system handles exit itself.
   Future<bool> _onBack() async {
@@ -147,11 +158,7 @@ class _AndroidShellState extends State<AndroidShell> {
       0 => HomePage(api: api, scope: scope),
       1 => FoldersPage(api: api, scope: scope),
       2 => SearchPage(api: api, scope: scope),
-      3 => AdminPage(
-        api: api,
-        active: _shellNav.currentTab == ShellNavigation.adminTabIndex,
-        syncController: _syncController,
-      ),
+      // No in-app admin on Android; tab 3 is never selected here.
       4 => SettingsPage(
         api: api,
         config: widget.config,
@@ -271,114 +278,118 @@ class _AndroidShellState extends State<AndroidShell> {
       },
       child: ShellNavigationScope(
         navigation: _shellNav,
-        child: AdminNavScope(
-          controller: _adminNav,
-          child: LibraryScopeScope(
-            scope: scope,
-            child: Scaffold(
-              body: Stack(
-                children: [
-                  Column(
-                    children: [
-                      SafeArea(
-                        bottom: false,
-                        child: _AndroidTopBar(
-                          tab: _shellNav.currentTab,
-                          canPop: _shellNav.canPopCurrent,
-                          onBack: _onBack,
-                        ),
+        child: LibraryScopeScope(
+          scope: scope,
+          child: Scaffold(
+            body: Stack(
+              children: [
+                Column(
+                  children: [
+                    SafeArea(
+                      bottom: false,
+                      child: _AndroidTopBar(
+                        tab: _shellNav.currentTab,
+                        canPop: _shellNav.canPopCurrent,
+                        onBack: _onBack,
+                        // Tabs live in the top bar only when there is no
+                        // bottom navigation (wide layout).
+                        showTabs: !_isNarrow(context),
+                        onTab: _shellNav.selectTab,
                       ),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            if (constraints.maxWidth >= 900) {
-                              return Row(
-                                children: [
-                                  if (_shellNav.currentTab ==
-                                      ShellNavigation.adminTabIndex)
-                                    const SideAdminRail()
-                                  else
-                                    KeyedSubtree(
-                                      key: const ValueKey('library-side-rail'),
-                                      child: velaSelectionArea(
-                                        SideLibraryRail(
-                                          scope: scope,
-                                          expanded: true,
-                                          // No collapse on Android: wide
-                                          // screens keep the rail fixed.
-                                        ),
-                                      ),
-                                    ),
-                                  const VerticalDivider(
-                                    width: 1,
-                                    thickness: 1,
-                                    color: VelaColors.line,
-                                  ),
-                                  Expanded(child: _tabStacks(api, scope)),
-                                ],
-                              );
-                            }
-                            return Column(
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // Same breakpoint as the top bar / bottom bar
+                          // decision (_isNarrow).
+                          final narrow = _isNarrow(context);
+                          if (!narrow) {
+                            return Row(
                               children: [
-                                if (_shellNav.currentTab ==
-                                    ShellNavigation.adminTabIndex)
-                                  velaSelectionArea(const TopAdminRail())
-                                else
-                                  velaSelectionArea(
-                                    KeyedSubtree(
-                                      key: const ValueKey('library-top-rail'),
-                                      child: LibraryRail(scope: scope),
+                                velaSelectionArea(
+                                  KeyedSubtree(
+                                    key: const ValueKey('library-side-rail'),
+                                    child: SideLibraryRail(
+                                      scope: scope,
+                                      expanded: true,
+                                      // No collapse on Android: wide
+                                      // screens keep the rail fixed.
                                     ),
                                   ),
-                                const Divider(
-                                  height: 1,
+                                ),
+                                const VerticalDivider(
+                                  width: 1,
+                                  thickness: 1,
                                   color: VelaColors.line,
                                 ),
                                 Expanded(child: _tabStacks(api, scope)),
                               ],
                             );
-                          },
-                        ),
+                          }
+                          return Column(
+                            children: [
+                              velaSelectionArea(
+                                KeyedSubtree(
+                                  key: const ValueKey('library-top-rail'),
+                                  child: LibraryRail(scope: scope),
+                                ),
+                              ),
+                              const Divider(height: 1, color: VelaColors.line),
+                              Expanded(child: _tabStacks(api, scope)),
+                            ],
+                          );
+                        },
                       ),
-                    ],
-                  ),
-                  Positioned(
-                    right: 16,
-                    bottom: 88,
-                    child: TaskDock(
-                      api: api,
-                      onOpenTasks: () {
-                        _adminNav.openTab('jobs');
-                        _shellNav.selectTab(ShellNavigation.adminTabIndex);
-                      },
-                      onJobFinished: () => unawaited(scope.load()),
                     ),
+                  ],
+                ),
+                Positioned(
+                  right: 16,
+                  bottom: 88,
+                  child: TaskDock(
+                    api: api,
+                    onOpenTasks: _openAdminInBrowser,
+                    onJobFinished: () => unawaited(scope.load()),
                   ),
-                ],
-              ),
-              bottomNavigationBar: _BottomNav(
-                tab: _shellNav.currentTab,
-                onTab: _shellNav.selectTab,
-              ),
+                ),
+              ],
             ),
+            bottomNavigationBar: _isNarrow(context)
+                ? ShellBottomNav(
+                    tab: _shellNav.currentTab,
+                    tabs: ShellNavigation.tabsWithoutAdmin,
+                    onTab: _shellNav.selectTab,
+                  )
+                : null,
           ),
         ),
       ),
     );
   }
+
+  /// Wide = the rail is on the side and the tabs sit in the top bar;
+  /// narrow = rail on top, tabs at the bottom. Threshold mirrors the
+  /// Windows shell's 900dp rail breakpoint.
+  bool _isNarrow(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 900;
 }
 
-/// Compact top bar: back (when the stack can pop) + brand. No window chrome.
+/// Compact top bar: brand, back (when the stack can pop), and the tab strip
+/// on wide layouts. No window chrome.
 class _AndroidTopBar extends StatelessWidget {
   const _AndroidTopBar({
     required this.tab,
     required this.canPop,
     required this.onBack,
+    required this.showTabs,
+    required this.onTab,
   });
 
   final int tab;
   final bool canPop;
   final Future<bool> Function() onBack;
+  final bool showTabs;
+  final ValueChanged<int> onTab;
 
   @override
   Widget build(BuildContext context) {
@@ -404,71 +415,14 @@ class _AndroidTopBar extends StatelessWidget {
               color: VelaColors.fg,
             ),
           ),
+          const SizedBox(width: 20),
+          if (showTabs)
+            ShellTabBar(
+              tab: tab,
+              tabs: ShellNavigation.tabsWithoutAdmin,
+              onTab: onTab,
+            ),
         ],
-      ),
-    );
-  }
-}
-
-/// Bottom navigation for narrow screens; mirrors the Windows top-bar tabs.
-class _BottomNav extends StatelessWidget {
-  const _BottomNav({required this.tab, required this.onTab});
-
-  final int tab;
-  final ValueChanged<int> onTab;
-
-  static const _tabs = [
-    (Icons.home_outlined, '首页'),
-    (Icons.folder_open, '内容'),
-    (Icons.search, '搜索'),
-    (Icons.dashboard_customize_outlined, '管理'),
-    (Icons.settings_outlined, '设置'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: VelaColors.bg,
-        border: Border(top: BorderSide(color: VelaColors.line)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 56,
-          child: Row(
-            children: [
-              for (var i = 0; i < _tabs.length; i++)
-                Expanded(
-                  child: InkWell(
-                    key: shellTabButtonKey(i),
-                    onTap: () => onTab(i),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _tabs[i].$1,
-                          size: 22,
-                          color: tab == i ? VelaColors.fg : VelaColors.muted,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _tabs[i].$2,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: tab == i ? VelaColors.fg : VelaColors.muted,
-                            fontWeight: tab == i
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }

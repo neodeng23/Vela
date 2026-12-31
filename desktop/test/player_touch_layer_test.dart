@@ -169,6 +169,33 @@ void main() {
     expect(host.seekTargets, isEmpty);
   });
 
+  testWidgets('vertical swipe adjusts volume only when enabled (fullscreen)', (
+    tester,
+  ) async {
+    host._vol = 50;
+    host.volumeSwipe = false;
+    await pumpLayer(tester);
+    await drag(tester, const [
+      Offset(800, 500),
+      Offset(800, 480),
+      Offset(800, 200),
+    ]);
+    expect(
+      host.volumes,
+      isEmpty,
+      reason: 'inline player: the drag must scroll the page instead',
+    );
+    expect(find.textContaining('音量'), findsNothing);
+    host.volumeSwipe = true;
+    await pumpLayer(tester);
+    await drag(tester, const [
+      Offset(800, 500),
+      Offset(800, 480),
+      Offset(800, 200),
+    ]);
+    expect(host.volumes.last, closeTo(100, 0.01));
+  });
+
   testWidgets('vertical swipe on the left half does nothing (scroll axis)', (
     tester,
   ) async {
@@ -244,6 +271,7 @@ class _Host {
   double _rate = 1;
   double _vol = 100;
   bool _controlsVisible = true;
+  bool volumeSwipe = true;
   final seekTargets = <double>[];
   final rates = <double>[];
   final volumes = <double>[];
@@ -268,5 +296,6 @@ class _Host {
     controlsVisible: () => _controlsVisible,
     setControlsVisible: (v) => _controlsVisible = v,
     pokeControls: () {},
+    volumeSwipeEnabled: () => volumeSwipe,
   );
 }

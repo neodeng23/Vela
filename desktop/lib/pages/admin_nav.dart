@@ -41,9 +41,6 @@ final List<(String, String, IconData)> kAdminFlatTabs = [
 /// Stable key for a Shell-rendered admin nav item (wide side rail & narrow bar).
 Key adminNavItemKey(String tabKey) => ValueKey('admin-nav-$tabKey');
 
-/// Stable key for Shell top-bar tab buttons (`shell-tab-0` .. `shell-tab-4`).
-Key shellTabButtonKey(int index) => ValueKey('shell-tab-$index');
-
 /// Single source of truth for the active admin sub-page and entry context.
 class AdminNavController extends ChangeNotifier {
   AdminNavController({

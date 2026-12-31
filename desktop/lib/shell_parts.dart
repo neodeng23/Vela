@@ -699,3 +699,131 @@ class TopAdminRail extends StatelessWidget {
     );
   }
 }
+
+/// Horizontal tab strip for a shell's top bar (Windows always; Android on
+/// wide screens). Renders only [tabs] — Android omits the admin tab — while
+/// keeping `shellTabButtonKey(tabId)` stable.
+class ShellTabBar extends StatelessWidget {
+  const ShellTabBar({
+    super.key,
+    required this.tab,
+    required this.tabs,
+    required this.onTab,
+  });
+
+  final int tab;
+  final List<int> tabs;
+  final ValueChanged<int> onTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final i in tabs)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: InkWell(
+              key: shellTabButtonKey(i),
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => onTab(i),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tab == i ? VelaColors.surface2 : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      ShellNavigation.shellTabs[i].$1,
+                      size: 17,
+                      color: tab == i ? VelaColors.fg : VelaColors.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      ShellNavigation.shellTabs[i].$2,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: tab == i ? VelaColors.fg : VelaColors.muted,
+                        fontWeight: tab == i
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Bottom navigation for narrow Android screens. Same tabs as the top bar
+/// on wide screens; `shellTabButtonKey` is shared so tests address either.
+class ShellBottomNav extends StatelessWidget {
+  const ShellBottomNav({
+    super.key,
+    required this.tab,
+    required this.tabs,
+    required this.onTab,
+  });
+
+  final int tab;
+  final List<int> tabs;
+  final ValueChanged<int> onTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: VelaColors.bg,
+        border: Border(top: BorderSide(color: VelaColors.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              for (final i in tabs)
+                Expanded(
+                  child: InkWell(
+                    key: shellTabButtonKey(i),
+                    onTap: () => onTab(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          ShellNavigation.shellTabs[i].$1,
+                          size: 22,
+                          color: tab == i ? VelaColors.fg : VelaColors.muted,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          ShellNavigation.shellTabs[i].$2,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tab == i ? VelaColors.fg : VelaColors.muted,
+                            fontWeight: tab == i
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

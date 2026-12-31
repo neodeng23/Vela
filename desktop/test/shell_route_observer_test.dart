@@ -8,13 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:vela_desktop/config.dart';
 import 'package:vela_desktop/desktop_state.dart';
-import 'package:vela_desktop/pages/admin_nav.dart';
 import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/pages/home_page.dart';
 import 'package:vela_desktop/player_prefs.dart';
 import 'package:vela_desktop/route_observer.dart';
 import 'package:vela_desktop/shell.dart';
 import 'package:vela_desktop/theme.dart';
+import 'package:vela_desktop/shell_navigation.dart';
 
 void installMediaKitVideoChannelMock() {
   const channelName = 'com.alexmercerind/media_kit_video';

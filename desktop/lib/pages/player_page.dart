@@ -1129,6 +1129,9 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                           setControlsVisible: (v) =>
                               setState(() => _showControls = v),
                           pokeControls: _bumpControls,
+                          // Web rule: volume swipe only in fullscreen; an
+                          // inline player lets a vertical drag scroll the page.
+                          volumeSwipeEnabled: () => _fullscreen,
                         ),
                         child: const SizedBox.expand(),
                       )

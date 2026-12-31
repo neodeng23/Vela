@@ -746,14 +746,6 @@ class _TopBar extends StatelessWidget {
   final bool canPop;
   final VoidCallback? onBack;
 
-  static const _tabs = [
-    (Icons.home_outlined, '首页'),
-    (Icons.folder_open, '内容'),
-    (Icons.search, '搜索'),
-    (Icons.dashboard_customize_outlined, '管理'),
-    (Icons.settings_outlined, '设置'),
-  ];
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -778,48 +770,7 @@ class _TopBar extends StatelessWidget {
           if (canPop) VelaBackButton(onPressed: onBack),
           SizedBox(width: canPop ? 4 : 0),
           if (onTab != null)
-            for (var i = 0; i < _tabs.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: InkWell(
-                  key: shellTabButtonKey(i),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => onTab!(i),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tab == i
-                          ? VelaColors.surface2
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _tabs[i].$1,
-                          size: 17,
-                          color: tab == i ? VelaColors.fg : VelaColors.muted,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _tabs[i].$2,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: tab == i ? VelaColors.fg : VelaColors.muted,
-                            fontWeight: tab == i
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            ShellTabBar(tab: tab, tabs: ShellNavigation.allTabs, onTab: onTab!),
           if (subtitle != null)
             Padding(
               padding: const EdgeInsets.only(left: 8),

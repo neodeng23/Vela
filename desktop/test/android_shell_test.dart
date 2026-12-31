@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vela_desktop/android_shell.dart';
 import 'package:vela_desktop/config.dart';
 import 'package:vela_desktop/pages/settings_page.dart';
+import 'package:vela_desktop/shell_navigation.dart';
+import 'package:vela_desktop/shell_parts.dart';
 import 'package:vela_desktop/theme.dart';
 
 import 'review_fixes_test.dart'
@@ -17,7 +19,6 @@ import 'review_fixes_test.dart'
         installChannelMocksForTest,
         pumpReal,
         waitUntil;
-import 'package:vela_desktop/shell_navigation.dart';
 
 /// Android shell behaviours that only exist on that platform: hardware back
 /// at a tab root hands off to the system instead of recursing, the top bar
@@ -148,6 +149,74 @@ void main() {
       expect(find.textContaining('检查更新'), findsNothing);
       // Admin hint reflects the Android shell (browser-only).
       expect(find.textContaining('在顶部「管理」标签内'), findsNothing);
+      await cleanShell(tester);
+    });
+  });
+
+  testWidgets(
+    'wide layout: tabs in the top bar, no bottom navigation, no admin tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.runAsync(() async {
+        final handle = await MockServerHandle.start(
+          MockState()
+            ..libraries = [
+              libJson(1, '库甲', 'movie'),
+              libJson(2, '库乙', 'movie'),
+            ],
+        );
+        await pumpAndroidShell(tester, handle.baseUrl);
+        expect(find.byType(ShellBottomNav), findsNothing);
+        expect(find.byType(ShellTabBar), findsOneWidget);
+        // Four tabs, admin (3) absent, settings keeps its id 4.
+        for (final i in [0, 1, 2, 4]) {
+          expect(find.byKey(shellTabButtonKey(i)), findsOneWidget);
+        }
+        expect(find.byKey(shellTabButtonKey(3)), findsNothing);
+        expect(find.text('管理'), findsNothing);
+        // Side rail present on the left.
+        expect(find.byKey(const ValueKey('library-side-rail')), findsOneWidget);
+        expect(find.byKey(const ValueKey('library-top-rail')), findsNothing);
+        // Tapping the top-bar tab switches to settings.
+        await tester.tap(find.byKey(shellTabButtonKey(4)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(SettingsPage), findsOneWidget);
+        await cleanShell(tester);
+      });
+    },
+  );
+
+  testWidgets('narrow layout: bottom navigation with four tabs, no admin', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.runAsync(() async {
+      final handle = await MockServerHandle.start(
+        MockState()
+          ..libraries = [libJson(1, '库甲', 'movie'), libJson(2, '库乙', 'movie')],
+      );
+      await pumpAndroidShell(tester, handle.baseUrl);
+      expect(find.byType(ShellBottomNav), findsOneWidget);
+      expect(
+        find.byType(ShellTabBar),
+        findsNothing,
+        reason: 'top bar drops tabs when a bottom bar exists',
+      );
+      for (final i in [0, 1, 2, 4]) {
+        expect(find.byKey(shellTabButtonKey(i)), findsOneWidget);
+      }
+      expect(find.byKey(shellTabButtonKey(3)), findsNothing);
+      expect(find.text('管理'), findsNothing);
+      // Library strip on top, no side rail.
+      expect(find.byKey(const ValueKey('library-top-rail')), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-side-rail')), findsNothing);
+      await tester.tap(find.byKey(shellTabButtonKey(4)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(SettingsPage), findsOneWidget);
       await cleanShell(tester);
     });
   });

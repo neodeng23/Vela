@@ -1,6 +1,11 @@
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/widgets.dart';
 
-/// Top-level shell navigation state: which tab is visible and one independent
+/// Stable key for top-level tab buttons (`shell-tab-0` .. `shell-tab-4`),
+/// shared by both shells and the widget tests.
+Key shellTabButtonKey(int index) => ValueKey('shell-tab-$index');
+
+/// Top-level navigation state: which tab is visible and one independent
 /// Navigator stack (key + RouteObserver + stack observer) per tab.
 ///
 /// Switching tabs never pops another tab's route stack. Detail pages pushed via
@@ -18,6 +23,21 @@ class ShellNavigation extends ChangeNotifier {
   static const int tabCount = 5;
   static const int homeTabIndex = 0;
   static const int adminTabIndex = 3;
+
+  /// The five top-level tabs, index = tab id. Shared by both shells so the
+  /// order / icon / label live in exactly one place.
+  static const shellTabs = [
+    (Icons.home_outlined, '首页'),
+    (Icons.folder_open, '内容'),
+    (Icons.search, '搜索'),
+    (Icons.dashboard_customize_outlined, '管理'),
+    (Icons.settings_outlined, '设置'),
+  ];
+
+  /// Tabs a shell exposes. Android's first release has no in-app admin
+  /// (browser-only), so its bars skip tab 3 while keeping tab ids stable.
+  static const List<int> allTabs = [0, 1, 2, 3, 4];
+  static const List<int> tabsWithoutAdmin = [0, 1, 2, 4];
 
   int _currentTab;
   int get currentTab => _currentTab;

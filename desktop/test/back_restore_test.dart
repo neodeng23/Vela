@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vela_desktop/config.dart';
 import 'package:vela_desktop/desktop_state.dart';
 import 'package:vela_desktop/library_scope.dart';
-import 'package:vela_desktop/pages/admin_nav.dart';
 import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/pages/home_page.dart';
 import 'package:vela_desktop/pages/work_page.dart';
@@ -15,6 +14,7 @@ import 'package:vela_desktop/player_prefs.dart';
 import 'package:vela_desktop/shell.dart';
 import 'package:vela_desktop/theme.dart';
 import 'package:vela_desktop/widgets.dart';
+import 'package:vela_desktop/shell_navigation.dart';
 import 'package:window_manager/window_manager.dart';
 
 Map<String, dynamic> _libJson(int id, String name, String kind) => {

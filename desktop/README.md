@@ -32,9 +32,9 @@ desktop/
 │   ├── sync_controller.dart 独立模式同步：同一时间一个同步，跨页面保留进度，轮询 /api/sync/status，暂停/继续/取消
 │   ├── app_shutdown.dart  统一的优雅停机事务（关窗 / 在线更新 / 切模式 / 重启本地服务共用）
 │   ├── shell.dart         Windows 壳：无边框顶栏 + 5 个 tab + 窗口状态记忆 + 关窗清理 + 同步互斥/启动握手
-│   ├── android_shell.dart Android 壳：紧凑顶栏 + ≥900dp 侧栏 / <900dp 底部导航 + 系统返回键；AndroidSetupPage 只填服务器地址
-│   ├── shell_parts.dart   两个壳共用：媒体库侧栏/顶栏、管理区侧栏（从 shell.dart 搬出）
-│   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope
+│   ├── android_shell.dart Android 壳：两档布局（≥900dp 侧栏 + 顶栏 tab / <900dp 顶部库条 + 底部导航），一期无管理 tab（浏览器开 /admin）；系统返回键；AndroidSetupPage 只填服务器地址
+│   ├── shell_parts.dart   两个壳共用：媒体库侧栏/顶栏、管理区侧栏、ShellTabBar / ShellBottomNav（tab 按同一份 ShellNavigation.shellTabs 渲染）
+│   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope；tab 定义单源（shellTabs / allTabs / tabsWithoutAdmin / shellTabButtonKey）
 │   ├── route_observer.dart 每个 Navigator 独立的 RouteObserver（离开详情页自动暂停播放）
 │   ├── library_scope.dart 媒体库显示开关（对齐 web 侧栏：单击开关 / 双击只看 / 全部显示 / 全不选）
 │   ├── widgets.dart       海报网格、常用组件、showAppDialog、文字选区（WindowControls 从 platform_shell 导出）
@@ -67,7 +67,7 @@ desktop/
 │       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存 + 音轨/字幕菜单 + 倍速 + 窗口全屏 + 多碟切换）；Android 挂触摸手势层
 │       ├── player/
 │       │   ├── player_gestures.dart   触摸手势纯函数（对齐 web gestures.ts：双击区/量化 seek/竖滑音量/时钟）
-│       │   └── player_touch_layer.dart 触摸手势状态机（单击显隐 / 双击 ±10s / 横滑 seek 松手提交 / 长按 2× / 右半屏竖滑音量 / HUD）
+│       │   └── player_touch_layer.dart 触摸手势状态机（单击显隐 / 双击 ±10s / 横滑 seek 松手提交 / 长按 2× / 右半屏竖滑音量仅全屏 / HUD）
 │       ├── admin_page.dart    管理控制台子页容器；pages/admin/ 下 13 个 tab（概览/媒体库/未匹配/重复/整理/无效/演员/标签/任务/刮削源/115 账号/设置/日志）
 │       ├── admin_nav.dart     管理区导航（4 组 13 项，壳左栏与 AdminPage 共用，对齐 web Admin NAV）
 │       ├── settings_page.dart 模式/地址切换、打开管理区/VR 页、嵌入「更新」区

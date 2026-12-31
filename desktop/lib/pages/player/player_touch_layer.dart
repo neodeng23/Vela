@@ -20,6 +20,7 @@ class PlayerTouchHost {
     required this.controlsVisible,
     required this.setControlsVisible,
     required this.pokeControls,
+    this.volumeSwipeEnabled,
   });
 
   final double Function() positionSeconds;
@@ -34,6 +35,11 @@ class PlayerTouchHost {
   final bool Function() controlsVisible;
   final void Function(bool visible) setControlsVisible;
   final void Function() pokeControls;
+
+  /// Right-half vertical swipe adjusts volume only when this is true (web:
+  /// fullscreen only — otherwise a vertical drag scrolls the page under an
+  /// inline player). Null = always enabled.
+  final bool Function()? volumeSwipeEnabled;
 }
 
 /// Transparent full-bleed layer over the video implementing the Vela touch
@@ -178,7 +184,8 @@ class _PlayerTouchLayerState extends State<PlayerTouchLayer> {
       _lastTap = null;
       if (dx.abs() > dy.abs() * 1.2) {
         g.axis = TouchAxis.seek;
-      } else if (g.x > g.w / 2) {
+      } else if (g.x > g.w / 2 &&
+          (widget.host.volumeSwipeEnabled?.call() ?? true)) {
         g.axis = TouchAxis.volume;
       } else {
         g.axis = TouchAxis.scroll;

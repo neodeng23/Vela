@@ -262,13 +262,13 @@ void main() {
     expect(clipboardText(), 'ello wor');
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('右键菜单：未选中时「全选」选中本区域文字', (tester) async {
+  testWidgets('右键菜单：未选中时不弹选区菜单（不再冒出「全选」）；Ctrl+A 仍能全选', (tester) async {
     await pumpProbe(tester);
     await _rightClick(tester, 'Hello world', 4);
-    expect(find.text('全选'), findsOneWidget);
+    expect(find.text('全选'), findsNothing);
     expect(find.text('复制'), findsNothing);
-    await tester.tap(find.text('全选'));
-    await tester.pump();
+    // 全选还在：走键盘 Ctrl+A（选中本区域文字）+ Ctrl+C。
+    await _ctrl(tester, LogicalKeyboardKey.keyA);
     await _ctrl(tester, LogicalKeyboardKey.keyC);
     final copied = clipboardText();
     expect(copied, isNotNull);

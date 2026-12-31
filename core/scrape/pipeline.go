@@ -104,7 +104,7 @@ func sourceForURL(rawURL string) (string, bool) {
 	case on("r18.dev"):
 		return "r18dev", true
 	case on("1pondo.tv"):
-		return "onepondo", true
+		return "1pondo", true
 	case on("caribbeancom.com"):
 		return "caribbeancom", true
 	case on("fc2cmadb.com"):

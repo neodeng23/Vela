@@ -9,6 +9,7 @@ import 'package:vela_desktop/desktop_state.dart';
 import 'package:vela_desktop/library_scope.dart';
 import 'package:vela_desktop/pages/folders_page.dart';
 import 'package:vela_desktop/theme.dart';
+import 'package:vela_desktop/widgets.dart';
 
 Map<String, dynamic> _libJson(int id, String name, String kind) => {
   'id': id,
@@ -226,7 +227,7 @@ Future<void> _openFoldersPage(WidgetTester tester, _MockState mock) async {
     MaterialApp(
       theme: buildVelaTheme(),
       home: Scaffold(
-        body: FoldersPage(api: api, scope: scope),
+        body: velaSelectionArea(FoldersPage(api: api, scope: scope)),
       ),
     ),
   );
@@ -235,11 +236,17 @@ Future<void> _openFoldersPage(WidgetTester tester, _MockState mock) async {
 }
 
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
-  await tester.tap(
-    finder,
-    buttons: kSecondaryButton,
+  // 真实鼠标右击按下常停留 >100ms：长按会同时触发卡片右键菜单和
+  // SelectionArea 的右键文字选区菜单（kPressTimeout 之后），必须用长按
+  // 才测得出「还会冒出一个全选」这类双菜单回归。
+  final center = tester.getCenter(finder);
+  final g = await tester.startGesture(
+    center,
     kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryButton,
   );
+  await tester.pump(const Duration(milliseconds: 150));
+  await g.up();
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pumpAndSettle();
 }
@@ -316,6 +323,7 @@ void main() {
       expect(find.text('设置封面'), findsOneWidget);
       expect(find.text('不可刮削'), findsOneWidget);
       expect(find.text('刮削'), findsNothing);
+      expect(find.text('全选'), findsNothing, reason: '卡片右键菜单不应带出文字选区菜单');
       await tester.tap(find.text('不可刮削'));
       await _waitUntil(tester, () => mock.folderScrapableCalls.isNotEmpty);
       await _pumpReal(tester, 300);

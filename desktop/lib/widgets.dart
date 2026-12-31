@@ -128,15 +128,34 @@ Widget velaSelectionArea(Widget child) {
   );
 }
 
+/// 卡片自带右键菜单（[showCtxMenu]）弹出时，要压掉 [SelectionArea] 同一时刻
+/// 弹的文字选区菜单（只有「全选」），否则卡片上右击会同时冒出两个菜单。
+int _selectionMenuSuppressUntilMs = 0;
+
+/// 卡片右键菜单弹出前调用：短时间内不让文字选区菜单显示。
+void suppressSelectionContextMenu() {
+  _selectionMenuSuppressUntilMs = DateTime.now().millisecondsSinceEpoch + 1000;
+}
+
 /// 选区右键菜单：Flutter 默认按钮文案是英文 Copy / Select all，这里统一中文。
 Widget _velaSelectionContextMenu(
   BuildContext context,
   SelectableRegionState selectableRegionState,
 ) {
+  final items = selectableRegionState.contextMenuButtonItems;
+  // 没选中文字时右击，Flutter 只给一项「全选」——这不是用户要的选区菜单（还会
+  // 跟卡片右键菜单打架 / 在空白处冒出来），直接不弹；有选区才给「复制 / 全选」。
+  final hasSelection = items.any(
+    (item) => item.type == ContextMenuButtonType.copy,
+  );
+  if (!hasSelection) return const SizedBox.shrink();
+  if (DateTime.now().millisecondsSinceEpoch < _selectionMenuSuppressUntilMs) {
+    return const SizedBox.shrink();
+  }
   return AdaptiveTextSelectionToolbar.buttonItems(
     anchors: selectableRegionState.contextMenuAnchors,
     buttonItems: [
-      for (final item in selectableRegionState.contextMenuButtonItems)
+      for (final item in items)
         switch (item.type) {
           ContextMenuButtonType.copy => item.copyWith(label: '复制'),
           ContextMenuButtonType.selectAll => item.copyWith(label: '全选'),

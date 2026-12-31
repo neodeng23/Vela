@@ -401,6 +401,8 @@ class _FoldersPageState extends State<FoldersPage> {
       color: VelaColors.fg,
     );
     const dangerColor = Color(0xFFFF8A80);
+    // 压掉 SelectionArea 同时弹的文字选区菜单（只有「全选」）。
+    suppressSelectionContextMenu();
     return showMenu<String>(
       context: context,
       position: position,
@@ -496,7 +498,7 @@ class _FoldersPageState extends State<FoldersPage> {
     final n = await widget.api.folderScrapable(_libId, d.path, scrapable);
     if (!mounted) return;
     showSnack(context, '已将「${d.name}」下 $n 部作品设为${scrapable ? '可刮削' : '不可刮削'}');
-    await _load(_path);
+    await _load(_path, silent: true);
   }
 
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {

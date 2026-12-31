@@ -1957,7 +1957,7 @@ func TestScrapeURLHostsAndSourceURLs(t *testing.T) {
 		"https://video.dmm.co.jp/av/content/?id=ssis00123": "dmm",
 		"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00123/": "dmm",
 		"https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/": "r18dev",
-		"https://www.1pondo.tv/movies/010119_001/": "onepondo",
+		"https://www.1pondo.tv/movies/010119_001/": "1pondo",
 		"https://www.caribbeancom.com/moviepages/010119-001/index.html": "caribbeancom",
 		"https://fc2cmadb.com/articles/1234567": "fc2cmadb",
 		"https://www.themoviedb.org/movie/550": "tmdb",

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vela connects to a user-configured LAN backend (http://<mac>:7788).
+     Android's network security config has no way to whitelist private
+     address *ranges* (only literal hostnames), and the backend's IP varies
+     per network, so cleartext is permitted app-wide. This matches the web
+     client opening http://<mac>:7788 directly. The self-signed :7789
+     certificate is pinned in Dart (TOFU), not trusted by the system. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>

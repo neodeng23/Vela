@@ -16,22 +16,28 @@ VR 入口保留在设置页「打开 VR 页（浏览器）」与管理区账户�
 desktop/
 ├── pubspec.yaml
 ├── scripts/
-│   └── package_release.ps1   发布打包：校验构建产物、组装目录、生成包清单/zip/latest.json 并自检（不上传）
+│   ├── package_release.ps1   发布打包：校验构建产物、组装目录、生成包清单/zip/latest.json 并自检（不上传）
+│   └── build-android.sh      Android 正式签名 APK 构建（环境封装 → flutter build apk → apksigner 指纹校验 → bin/）
+├── android/               Android 工程（签名配置读 key.properties，gitignore）
 ├── lib/
-│   ├── main.dart          启动：media_kit / window_manager / 模式选择
+│   ├── main.dart          Windows 启动：media_kit / window_manager / 模式选择
+│   ├── main_android.dart  Android 启动：media_kit / path_provider 数据目录 / 无 window_manager
+│   ├── platform_shell.dart 平台层：window_manager 的三处调用（OS 全屏 / 窗口控件 / 拖拽区）按平台分发；Android 走横屏沉浸式
 │   ├── theme.dart         设计 token（对齐 web 端）
 │   ├── models.dart        API JSON 模型
 │   ├── api.dart           HTTP/JSON 客户端（dart:io，支持自签 HTTPS）
-│   ├── app_paths.dart     工具目录/data 路径（平台可执行文件同级）
+│   ├── app_paths.dart     数据路径：Windows = 可执行文件同级 vela-data；Android = path_provider 应用目录（useAndroidDataDir）
 │   ├── config.dart        模式/地址（<工具目录>\vela-data\desktop.json，纯文件 JSON）
 │   ├── standalone.dart    启动/停止随包 vela-server.exe（stop 等待自身拉起的 server 退出；ownsServer）
 │   ├── sync_controller.dart 独立模式同步：同一时间一个同步，跨页面保留进度，轮询 /api/sync/status，暂停/继续/取消
 │   ├── app_shutdown.dart  统一的优雅停机事务（关窗 / 在线更新 / 切模式 / 重启本地服务共用）
-│   ├── shell.dart         无边框顶栏 + 首页/内容/搜索/管理/设置 5 个 tab + 关窗清理 + 同步互斥/结果提示/启动握手
+│   ├── shell.dart         Windows 壳：无边框顶栏 + 5 个 tab + 窗口状态记忆 + 关窗清理 + 同步互斥/启动握手
+│   ├── android_shell.dart Android 壳：紧凑顶栏 + ≥900dp 侧栏 / <900dp 底部导航 + 系统返回键；AndroidSetupPage 只填服务器地址
+│   ├── shell_parts.dart   两个壳共用：媒体库侧栏/顶栏、管理区侧栏（从 shell.dart 搬出）
 │   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope
 │   ├── route_observer.dart 每个 Navigator 独立的 RouteObserver（离开详情页自动暂停播放）
 │   ├── library_scope.dart 媒体库显示开关（对齐 web 侧栏：单击开关 / 双击只看 / 全部显示 / 全不选）
-│   ├── widgets.dart       窗口按钮、海报网格、常用组件、showAppDialog、文字选区
+│   ├── widgets.dart       海报网格、常用组件、showAppDialog、文字选区（WindowControls 从 platform_shell 导出）
 │   ├── track_selection.dart 详情卡片与播放器共用的音轨/字幕选择状态
 │   ├── player_prefs.dart  播放偏好（vela-data\player_prefs.json，对齐 web prefs.ts）
 │   ├── resume.dart        续播判定（>10s 且剩余 >30s 才提示，对齐 web resume.ts）
@@ -58,7 +64,10 @@ desktop/
 │       ├── series_page.dart   剧集详情（分季 tab、分集、内嵌播放器 + 自动连播下一集）
 │       ├── search_page.dart   搜索标题 / 编号
 │       ├── work_page.dart     详情 + 媒体源文件 + 字幕/音轨选择 + 编辑/刮削/手改字段（pages/work/ 下按 part 拆分）
-│       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存 + 音轨/字幕菜单 + 倍速 + 窗口全屏 + 多碟切换）
+│       ├── player_page.dart   media_kit 播放（plan range/remux/HLS + 续播 + 进度保存 + 音轨/字幕菜单 + 倍速 + 窗口全屏 + 多碟切换）；Android 挂触摸手势层
+│       ├── player/
+│       │   ├── player_gestures.dart   触摸手势纯函数（对齐 web gestures.ts：双击区/量化 seek/竖滑音量/时钟）
+│       │   └── player_touch_layer.dart 触摸手势状态机（单击显隐 / 双击 ±10s / 横滑 seek 松手提交 / 长按 2× / 右半屏竖滑音量 / HUD）
 │       ├── admin_page.dart    管理控制台子页容器；pages/admin/ 下 13 个 tab（概览/媒体库/未匹配/重复/整理/无效/演员/标签/任务/刮削源/115 账号/设置/日志）
 │       ├── admin_nav.dart     管理区导航（4 组 13 项，壳左栏与 AdminPage 共用，对齐 web Admin NAV）
 │       ├── settings_page.dart 模式/地址切换、打开管理区/VR 页、嵌入「更新」区

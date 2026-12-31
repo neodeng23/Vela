@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../platform_shell.dart';
+import 'player/player_touch_layer.dart';
 
 import '../api.dart';
 import '../app_shutdown.dart';
@@ -1096,30 +1097,53 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
             controls: null,
           ),
           // 点击视频 = 播放/暂停（底部控件区除外），双击 = 全屏，滚轮 = 音量。
+          // 触摸（Android）：手势层接管——单击显隐控制条、双击两侧 ±10s、
+          // 横滑 seek、长按 2×、右半屏竖滑音量（规则同 web gestures.ts）。
           Positioned.fill(
             child: LayoutBuilder(
               builder: (context, constraints) => Listener(
                 onPointerSignal: _onPointerSignal,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) {
-                    if (!isPlayerToggleZone(
-                      details.localPosition.dy,
-                      constraints.maxHeight,
-                    )) {
-                      // 进度条 + 上方一小条 + 下方按钮行：不切暂停，顺手把控制条亮出来。
-                      _bumpControls();
-                      return;
-                    }
-                    _focusNode.requestFocus();
-                    unawaited(_togglePlay());
-                  },
-                  onDoubleTap: () {
-                    _focusNode.requestFocus();
-                    unawaited(_toggleFullscreen());
-                  },
-                  child: const SizedBox.expand(),
-                ),
+                child: isAndroidShell
+                    ? PlayerTouchLayer(
+                        host: PlayerTouchHost(
+                          positionSeconds: () =>
+                              _position.inMilliseconds / 1000.0,
+                          durationSeconds: () =>
+                              _duration.inMilliseconds / 1000.0,
+                          isPlaying: () => _playing,
+                          seekTo: _seekTo,
+                          togglePlay: _togglePlay,
+                          setRate: _setRate,
+                          currentRate: () => _rate,
+                          volume: () => _volume,
+                          setVolume: _setVolume,
+                          controlsVisible: () => _showControls,
+                          setControlsVisible: (v) =>
+                              setState(() => _showControls = v),
+                          pokeControls: _bumpControls,
+                        ),
+                        child: const SizedBox.expand(),
+                      )
+                    : GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: (details) {
+                          if (!isPlayerToggleZone(
+                            details.localPosition.dy,
+                            constraints.maxHeight,
+                          )) {
+                            // 进度条 + 上方一小条 + 下方按钮行：不切暂停，顺手把控制条亮出来。
+                            _bumpControls();
+                            return;
+                          }
+                          _focusNode.requestFocus();
+                          unawaited(_togglePlay());
+                        },
+                        onDoubleTap: () {
+                          _focusNode.requestFocus();
+                          unawaited(_toggleFullscreen());
+                        },
+                        child: const SizedBox.expand(),
+                      ),
               ),
             ),
           ),

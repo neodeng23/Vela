@@ -6,10 +6,10 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, immutable, protected;
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'models.dart';
+export 'platform_shell.dart' show WindowControls;
 import 'theme.dart';
 
 /// Single platform-wide size format: always xx.xx + unit, 1024-based.
@@ -32,87 +32,6 @@ String formatDuration(int seconds) {
   final s = seconds % 60;
   String two(int v) => v.toString().padLeft(2, '0');
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-}
-
-/// Window minimize / maximize / close buttons for the borderless window.
-class WindowControls extends StatelessWidget {
-  const WindowControls({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _WindowButton(
-          icon: Icons.remove,
-          tooltip: '最小化',
-          onTap: () => windowManager.minimize(),
-        ),
-        _WindowButton(
-          icon: Icons.crop_square,
-          tooltip: '最大化 / 还原',
-          onTap: () async {
-            if (await windowManager.isMaximized()) {
-              await windowManager.unmaximize();
-            } else {
-              await windowManager.maximize();
-            }
-          },
-        ),
-        _WindowButton(
-          icon: Icons.close,
-          tooltip: '关闭',
-          hoverColor: VelaColors.accent,
-          onTap: () => windowManager.close(),
-        ),
-      ],
-    );
-  }
-}
-
-class _WindowButton extends StatefulWidget {
-  const _WindowButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.hoverColor,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final Color? hoverColor;
-
-  @override
-  State<_WindowButton> createState() => _WindowButtonState();
-}
-
-class _WindowButtonState extends State<_WindowButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            width: 44,
-            height: 48,
-            color: _hover
-                ? (widget.hoverColor ?? VelaColors.surface2)
-                : Colors.transparent,
-            child: Icon(widget.icon, size: 16, color: VelaColors.fg),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 应用顶栏高度（Shell 顶栏、对话框遮罩起点、窗口全屏起点共用）。

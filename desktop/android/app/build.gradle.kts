@@ -34,12 +34,21 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // arm64 only. `--target-platform android-arm64` narrows libflutter/libapp
+        // but media_kit's AAR ships libmpv for three ABIs; the Flutter Gradle
+        // plugin pre-seeds abiFilters with all three, so clear() is required
+        // (a plain add() would keep the other two). Without this the APK carries
+        // ~27 MiB of dead libmpv and claims ABI support it cannot run.
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
     }
 
     signingConfigs {
         if (keystoreProperties.containsKey("storeFile")) {
             create("release") {
-                storeFile = file(keystoreProperties["storeFile"] as String)
+                storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
                 keyAlias = keystoreProperties["keyAlias"] as String
                 keyPassword = keystoreProperties["keyPassword"] as String

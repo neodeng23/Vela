@@ -1,7 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Vela talks to the Mac backend over plain HTTP on the LAN (:7788) or
-         its self-signed HTTPS (:7789, pinned in Dart). Cleartext is allowed
-         only for private address ranges via network_security_config. -->
+    <!-- Vela connects to a user-configured LAN backend over plain HTTP
+         (:7788) or its self-signed HTTPS (:7789, pinned in Dart via TOFU).
+         network_security_config permits cleartext app-wide: Android cannot
+         whitelist private address *ranges*, and the backend IP varies per
+         network. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application

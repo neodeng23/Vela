@@ -3,11 +3,25 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 /// Directory containing the running executable (`vela.exe` in Release).
+/// Windows only — the Android entry point points every path below at an
+/// app-private directory via [useAndroidDataDir] before anything reads them.
 String toolDirectory() => File(Platform.resolvedExecutable).parent.path;
+
+String? _androidDataDir;
+
+/// Points every path below at an app-private directory on Android (resolved
+/// once from path_provider in main_android.dart, before runApp). Windows
+/// never calls this.
+void useAndroidDataDir(String dir) {
+  _androidDataDir = p.normalize(dir);
+}
 
 /// All persistent client/server data on Windows lives inside the tool
 /// directory: `<exe dir>\vela-data`. Nothing is written to C:\Users\...\AppData.
-String toolDataDir() => '${toolDirectory()}${Platform.pathSeparator}vela-data';
+/// On Android it is the app's support directory (private to this app, not
+/// cleared by the system).
+String toolDataDir() =>
+    _androidDataDir ?? '${toolDirectory()}${Platform.pathSeparator}vela-data';
 
 /// Desktop shell config (mode + backend URL) next to the server data.
 String desktopConfigPath() =>

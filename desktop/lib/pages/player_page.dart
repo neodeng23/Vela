@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:window_manager/window_manager.dart';
+import '../platform_shell.dart';
 
 import '../api.dart';
 import '../app_shutdown.dart';
@@ -356,7 +356,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _bufferingSub?.cancel();
     _completedSub?.cancel();
     _focusNode.dispose();
-    if (_fullscreen) unawaited(windowManager.setFullScreen(false));
+    unawaited(resetShellFullScreen());
     _tracksSub?.cancel();
     _volumeSub?.cancel();
     _positionSub?.cancel();
@@ -728,7 +728,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     }
     setState(() => _fullscreen = entering);
     try {
-      await windowManager.setFullScreen(entering);
+      await setShellFullScreen(entering);
     } catch (_) {
       // ignore platform fullscreen errors
     }
@@ -1322,7 +1322,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   /// OS 全屏：媒体画面铺满整窗（OverlayPortal 盖住应用全部 UI），同时
-  /// windowManager.setFullScreen 让窗口真正全屏；Esc/双击/按钮退出。
+  /// [setShellFullScreen] 让窗口真正全屏（Windows）/ 横屏沉浸（Android）；Esc/双击/按钮退出。
   Widget _buildFullscreen(BuildContext context) {
     return Positioned.fill(
       child: Material(

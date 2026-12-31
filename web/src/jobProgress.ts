@@ -129,6 +129,19 @@ export function jobProgressInfo(job: JobLike): JobProgressInfo {
     }
   }
 
+  if (job.type === 'thumbs') {
+    if (phase === 'waiting') {
+      return {
+        pct: pct,
+        indeterminate: pct === null,
+        label: '等待播放停止后继续生成…',
+        detail: '',
+      }
+    }
+    if (pct !== null) return { pct, indeterminate: false, label: `正在生成时间轴预览${doneTotal}`, detail: '' }
+    return { pct: null, indeterminate: true, label: phase === 'starting' || phase === '' ? '正在准备生成时间轴预览…' : '正在生成时间轴预览…', detail: '' }
+  }
+
   if (job.type === 'organize') {
     const scanned = typeof d.dirs_scanned === 'number' ? d.dirs_scanned : null
     return {

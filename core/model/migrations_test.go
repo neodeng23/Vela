@@ -156,3 +156,53 @@ func TestEnsureMediaFileImageKindRebuildsOldTable(t *testing.T) {
 		t.Fatalf("second ensureMediaFileImageKind: %v", err)
 	}
 }
+
+// TestEnsureJobThumbsTypeRebuildsOldTable covers the rebuild branch of the
+// job 'thumbs' migration: an existing job table whose CHECK predates 'thumbs'
+// gets rebuilt with row data preserved.
+func TestEnsureJobThumbsTypeRebuildsOldTable(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE job (
+  id          INTEGER PRIMARY KEY,
+  type        TEXT NOT NULL CHECK (type IN ('scan', 'scrape', 'organize', 'thumbnail', 'probe', 'move', 'delete', 'rename', 'mkdir', 'frame_cover')),
+  library_id  INTEGER,
+  status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed', 'canceled', 'interrupted')),
+  progress    REAL NOT NULL DEFAULT 0,
+  detail      TEXT,
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  started_at  TEXT,
+  finished_at TEXT
+)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE library (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO job (type, status, progress, created_at) VALUES ('scan', 'done', 1, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO job (type, status, progress, created_at) VALUES ('thumbs', 'queued', 0, '2026-01-01T00:00:00Z')`); err == nil {
+		t.Fatal("old job table unexpectedly accepted thumbs")
+	}
+	if err := ensureJobThumbsType(db); err != nil {
+		t.Fatalf("ensureJobThumbsType: %v", err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM job WHERE type = 'scan'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("preserved row count = %d err=%v", n, err)
+	}
+	if _, err := db.Exec(`INSERT INTO job (type, status, progress, created_at) VALUES ('thumbs', 'queued', 0, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("thumbs rejected after migration: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO job (type, status, progress, created_at) VALUES ('bogus', 'queued', 0, '2026-01-01T00:00:00Z')`); err == nil {
+		t.Fatal("unknown job type accepted after migration")
+	}
+	if err := ensureJobThumbsType(db); err != nil {
+		t.Fatalf("second ensureJobThumbsType: %v", err)
+	}
+}

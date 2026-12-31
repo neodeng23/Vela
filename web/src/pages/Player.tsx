@@ -296,30 +296,24 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
             </div>
           ) : null}
 
-          {thumbHover != null && controlsVisible ? (
+          {thumbHover != null && controlsVisible && thumbMeta?.ready && thumbMeta.src ? (
             <div className="pointer-events-none absolute inset-x-3 bottom-[74px] z-10" style={{ left: `${thumbHover * 100}%` }}>
               <div className="relative -translate-x-1/2">
-                {thumbMeta?.ready && thumbMeta.src ? (
-                  <div className="inline-block">
-                    <div
-                      className="overflow-hidden rounded border border-white/25 bg-black shadow-lg"
-                      style={{
-                        width: thumbMeta.tile_width,
-                        height: thumbMeta.tile_height,
-                        backgroundImage: `url(${thumbMeta.src})`,
-                        backgroundRepeat: 'no-repeat',
-                        backgroundPosition: `-${(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) % thumbMeta.cols) * thumbMeta.tile_width}px -${Math.floor(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) / thumbMeta.cols) * thumbMeta.tile_height}px`,
-                      }}
-                    />
-                    <div className="mt-0.5 text-center text-[11px] text-white drop-shadow">
-                      {fmtClock(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) * thumbMeta.interval_sec)}
-                    </div>
+                <div className="inline-block">
+                  <div
+                    className="overflow-hidden rounded border border-white/25 bg-black shadow-lg"
+                    style={{
+                      width: thumbMeta.tile_width,
+                      height: thumbMeta.tile_height,
+                      backgroundImage: `url(${thumbMeta.src})`,
+                      backgroundRepeat: 'no-repeat',
+                      backgroundPosition: `-${(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) % thumbMeta.cols) * thumbMeta.tile_width}px -${Math.floor(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) / thumbMeta.cols) * thumbMeta.tile_height}px`,
+                    }}
+                  />
+                  <div className="mt-0.5 text-center text-[11px] text-white drop-shadow">
+                    {fmtClock(Math.min(thumbMeta.count - 1, Math.floor(thumbHover * thumbMeta.count)) * thumbMeta.interval_sec)}
                   </div>
-                ) : thumbMeta?.error ? (
-                  <div className="inline-block rounded bg-black/85 px-2 py-1 text-[11px] text-red-300">时间轴预览生成失败</div>
-                ) : (
-                  <div className="inline-block whitespace-nowrap rounded bg-black/85 px-2 py-1 text-[11px] text-muted">正在生成时间轴预览…</div>
-                )}
+                </div>
               </div>
             </div>
           ) : null}

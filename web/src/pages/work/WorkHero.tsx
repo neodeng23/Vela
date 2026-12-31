@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { History, Play, Star } from 'lucide-react'
-import { fmtDuration, type WorkDetail, type WorkFile } from '../../api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Film, History, Loader2, Play, Star } from 'lucide-react'
+import { api, fmtDuration, type Job, type ThumbsMeta, type WorkDetail, type WorkFile } from '../../api'
+import { isActiveJob, jobProgressInfo } from '../../jobProgress'
+import { useLibraryFilter } from '../../libraryFilter'
 import { ratingScale, ratingSourceLabel } from '../../format'
 import { resolvePlaybackResumePosition } from '../../resume'
 import { DecrackToggle, DECRACK_TAG } from './DecrackToggle'
@@ -48,6 +50,40 @@ export function WorkHero({
       setCoverErr('上传封面失败：' + (e as Error).message)
     } finally {
       setCoverBusy(false)
+    }
+  }
+  // 时间轴预览：只由用户点按钮触发（POST），这里只读状态/进度。
+  const thumbFile = videos[0]
+  const { libraries } = useLibraryFilter()
+  const thumbLib = thumbFile ? libraries.find((l) => l.id === thumbFile.library_id) : undefined
+  const canThumbs = !!thumbFile && thumbLib?.source !== '115'
+  const thumbsQ = useQuery({
+    queryKey: ['thumbs', thumbFile?.id],
+    queryFn: () => api<ThumbsMeta>(`/api/files/${thumbFile!.id}/thumbs`),
+    enabled: !!thumbFile && canThumbs,
+  })
+  const jobsQ = useQuery({
+    queryKey: ['jobs'],
+    queryFn: () => api<{ items: Job[] }>('/api/jobs?limit=50'),
+  })
+  const activeThumbJob = thumbFile
+    ? (jobsQ.data?.items ?? []).find(
+        (j) => j.type === 'thumbs' && isActiveJob(j) && (j.detail as { file_id?: number } | undefined)?.file_id === thumbFile.id,
+      )
+    : undefined
+  const [thumbBusy, setThumbBusy] = useState(false)
+  const [thumbErr, setThumbErr] = useState('')
+  const startThumbs = async () => {
+    if (!thumbFile) return
+    setThumbBusy(true)
+    setThumbErr('')
+    try {
+      await api(`/api/files/${thumbFile.id}/thumbs`, { method: 'POST' })
+      await qc.invalidateQueries({ queryKey: ['jobs'] })
+    } catch (e) {
+      setThumbErr('生成时间轴预览失败：' + ((e as Error)?.message ?? String(e)))
+    } finally {
+      setThumbBusy(false)
     }
   }
   useEffect(() => {
@@ -209,6 +245,38 @@ export function WorkHero({
                 if (f) void uploadCover(f)
               }}
             />
+            {canThumbs && thumbFile ? (
+              activeThumbJob ? (
+                <span className="flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-muted">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {activeThumbJob.status === 'queued' ? '排队中…' : jobProgressInfo(activeThumbJob).label || '正在生成时间轴预览…'}
+                </span>
+              ) : thumbsQ.data?.ready ? (
+                <>
+                  <span className="flex h-10 items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-4 text-sm text-emerald-300">
+                    <Check className="h-4 w-4" /> 已有时间轴预览
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void startThumbs()}
+                    disabled={thumbBusy}
+                    className="text-xs text-muted transition-colors hover:text-fg disabled:opacity-50"
+                  >
+                    重新生成
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void startThumbs()}
+                  disabled={thumbBusy}
+                  className="flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10 disabled:opacity-50"
+                >
+                  <Film className="h-4 w-4" /> {thumbBusy ? '提交中…' : '生成时间轴预览'}
+                </button>
+              )
+            ) : null}
+            {thumbErr ? <span className="text-xs text-red-300">{thumbErr}</span> : null}
             {coverErr ? <span className="text-xs text-red-300">{coverErr}</span> : null}
           </div>
           <UserDims work={work} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(work.id)] })} />

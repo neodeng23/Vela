@@ -321,12 +321,31 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, plan)
 }
 
+// playbackIdleAfter is how long after the last stream/HLS request playback is
+// still considered active (players fetch ranges every few seconds).
+const playbackIdleAfter = 20 * time.Second
+
+// notePlaybackActivity records a playback fetch. Thumbnail generation checks
+// playbackActive() between chunks and waits while someone is watching.
+func (s *server) notePlaybackActivity() {
+	s.playbackMu.Lock()
+	s.playbackAt = time.Now()
+	s.playbackMu.Unlock()
+}
+
+func (s *server) playbackActive() bool {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	return !s.playbackAt.IsZero() && time.Since(s.playbackAt) < playbackIdleAfter
+}
+
 // handleMediaStream implements GET /api/files/{id}/stream:
 //   - local library: http.ServeContent (Range / HEAD / 206)
 //   - 115 library: relay — resolve the CDN URL with the playback client (no
 //     scan pacing), forward Range, pass 206 + headers through, cap upstream
 //     connections per direct URL at 2, and re-resolve once on 401/403.
 func (s *server) handleMediaStream(w http.ResponseWriter, r *http.Request) {
+	s.notePlaybackActivity()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid file id")
@@ -688,6 +707,7 @@ func (s *server) serveRemux(w http.ResponseWriter, r *http.Request, f model.Medi
 
 // handleMediaHLS serves the VOD playlist and its on-demand 6-second segments.
 func (s *server) handleMediaHLS(w http.ResponseWriter, r *http.Request) {
+	s.notePlaybackActivity()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid file id")

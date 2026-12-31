@@ -109,8 +109,15 @@ type server struct {
 	previewMu sync.Mutex
 	previews  map[string]*previewEntry
 
-	thumbMu sync.Mutex
-	thumbs  map[int64]*thumbState
+	// 时间轴预览（thumbs）生成队列：全局串行，播放期间暂停。
+	thumbsMu     sync.Mutex
+	thumbsQueue  []thumbsQueueItem
+	thumbsBusy   bool
+	thumbsActive int64
+
+	// 最近一次播放取流时间；缩略图生成在播放期间暂停。
+	playbackMu sync.Mutex
+	playbackAt time.Time
 
 	imageMu        sync.RWMutex    // image cleanup takes Lock; lazy thumbnail generation takes RLock
 	imageGen       *keyedSemaphore // serializes lazy thumbnail generation per image+size
@@ -217,6 +224,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/files/{id}/tracks", withPlaybackCORS(s.handleFileTracks))
 	mux.HandleFunc("GET /api/files/{id}/subtitles/{name}", withPlaybackCORS(s.handleFileSubtitle))
 	mux.HandleFunc("GET /api/files/{id}/thumbs", s.handleFileThumbs)
+	mux.HandleFunc("POST /api/files/{id}/thumbs", s.handleFileThumbsGenerate)
 	mux.HandleFunc("GET /api/files/{id}/thumbs.jpg", s.handleFileThumbsImage)
 	mux.HandleFunc("GET /api/files/{id}/image", s.handleFileImage)
 	mux.HandleFunc("POST /api/files/{id}/rename", s.handleFileRename)

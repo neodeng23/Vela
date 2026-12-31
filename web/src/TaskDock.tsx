@@ -21,6 +21,7 @@ const REFRESH_KEYS: string[][] = [
   ['entity-tags'],
   ['unmatched'],
   ['media-invalid'],
+  ['thumbs'],
 ]
 
 function readCollapsed(): boolean {

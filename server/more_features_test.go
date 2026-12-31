@@ -20,6 +20,7 @@ import (
 
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/scrape"
+	"github.com/neodeng23/Vela/core/transcode"
 )
 
 type serverPreviewFakeSource struct{}
@@ -278,15 +279,23 @@ func TestBatchWorksSeriesExpandsEpisodes(t *testing.T) {
 
 func TestThumbsLayoutAndCache(t *testing.T) {
 	l := computeThumbsLayout(60)
-	if l.Count != 6 || l.Cols != 6 || l.Rows != 1 || l.Width != 960 || l.Height != 90 {
+	if l.IntervalSec != 30 || l.Count != 2 || l.Cols != 2 || l.Rows != 1 || l.Width != 256 || l.Height != 72 {
 		t.Fatalf("layout 60s = %+v", l)
 	}
 	l = computeThumbsLayout(7200)
-	if l.Count != 720 || l.Cols != 12 || l.Rows != 60 || l.Width != 1920 || l.Height != 5400 {
+	if l.IntervalSec != 30 || l.Count != 240 || l.Cols != 12 || l.Rows != 20 || l.Width != 1536 || l.Height != 1440 {
 		t.Fatalf("layout 7200s = %+v", l)
 	}
-	if l0 := computeThumbsLayout(0); l0.Count != 1 || l0.Cols != 1 {
+	if l0 := computeThumbsLayout(0); l0.Count != 1 || l0.Cols != 1 || l0.IntervalSec != 1 {
 		t.Fatalf("layout 0s = %+v", l0)
+	}
+	if l15 := computeThumbsLayout(15); l15.IntervalSec != 1 || l15.Count != 15 {
+		t.Fatalf("layout 15s = %+v", l15)
+	}
+	// Long films stretch the interval so the whole runtime is covered within
+	// the 360-tile cap.
+	if long := computeThumbsLayout(24000); long.Count > 360 || long.IntervalSec < 30 || int64(long.IntervalSec*long.Count) < 24000-int64(long.IntervalSec) {
+		t.Fatalf("layout 24000s = %+v", long)
 	}
 
 	s, db := newTestServer(t)
@@ -296,11 +305,16 @@ func TestThumbsLayoutAndCache(t *testing.T) {
 	libID := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','movie','local',?,?)`, root, now)
 	workID := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
 	fileID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, size_bytes, relative_path, file_name, match_status, valid, duration_sec, created_at)
-	                      VALUES (?, ?, 'video', 123, 'a.mp4', 'a.mp4', 'matched', 1, 60, ?)`, libID, workID, now)
+                      VALUES (?, ?, 'video', 123, 'a.mp4', 'a.mp4', 'matched', 1, 60, ?)`, libID, workID, now)
 	h := s.routes()
 	rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"count":6`) || !strings.Contains(rec.Body.String(), `"ready":false`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"count":2`) || !strings.Contains(rec.Body.String(), `"ready":false`) {
 		t.Fatalf("thumbs meta = %d %s", rec.Code, rec.Body.String())
+	}
+	// Reading the meta must never start generation.
+	var jobCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM job WHERE type = 'thumbs'`).Scan(&jobCount); err != nil || jobCount != 0 {
+		t.Fatalf("thumbs GET started a job: count=%d err=%v", jobCount, err)
 	}
 	if rec := doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs.jpg", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("thumbs before ready = %d", rec.Code)
@@ -320,6 +334,78 @@ func TestThumbsLayoutAndCache(t *testing.T) {
 	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(fileID, 10)+"/thumbs", "")
 	if !strings.Contains(rec.Body.String(), `"ready":true`) {
 		t.Fatalf("thumbs meta ready = %s", rec.Body.String())
+	}
+}
+
+func TestThumbsGenerateJob(t *testing.T) {
+	s, db := newTestServer(t)
+	now := model.Now()
+	s.dataDir = t.TempDir()
+	s.trans = &transcode.Manager{FFmpegPath: fakeFFmpeg(t, testNoiseJPEG(t))}
+
+	root := t.TempDir()
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('L','movie','local',?,?)`, root, now)
+	w := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
+	// 2h duration => 240 tiles => 20 chunks; exercises chunking + compose.
+	f := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, duration_sec, created_at)
+	                      VALUES (?, ?, 'video', 'a.mp4', 'a.mp4', 100, 1, 7200, ?)`, lib, w, now)
+
+	h := s.routes()
+	rec := doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(f, 10)+"/thumbs", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST thumbs = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		JobID int64 `json:"job_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.JobID == 0 {
+		t.Fatalf("POST thumbs resp = %s err=%v", rec.Body.String(), err)
+	}
+	deadline := time.Now().Add(10000 * time.Millisecond)
+	status := ""
+	for time.Now().Before(deadline) {
+		job, err := s.q.GetJob(context.Background(), resp.JobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status = job.Status
+		if status == "done" || status == "failed" || status == "canceled" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if status != "done" {
+		job, _ := s.q.GetJob(context.Background(), resp.JobID)
+		t.Fatalf("thumbs job status = %s err=%v detail=%v", status, job.Error.String, job.Detail.String)
+	}
+	rec = doRequest(h, http.MethodGet, "/api/files/"+strconv.FormatInt(f, 10)+"/thumbs", "")
+	if !strings.Contains(rec.Body.String(), `"ready":true`) {
+		t.Fatalf("thumbs after job = %s", rec.Body.String())
+	}
+	// 115 libraries stay unsupported.
+	lib115 := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','root',?)`, now)
+	f115 := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, duration_sec, created_at)
+	                       VALUES (?, ?, 'video', 'b.mp4', 'b.mp4', 100, 1, 60, ?)`, lib115, w, now)
+	rec = doRequest(h, http.MethodPost, "/api/files/"+strconv.FormatInt(f115, 10)+"/thumbs", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("115 thumbs POST = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlaybackActivityWindow(t *testing.T) {
+	s, _ := newTestServer(t)
+	if s.playbackActive() {
+		t.Fatal("fresh server should not be playback-active")
+	}
+	s.notePlaybackActivity()
+	if !s.playbackActive() {
+		t.Fatal("just-noted playback should be active")
+	}
+	s.playbackMu.Lock()
+	s.playbackAt = time.Now().Add(-time.Minute)
+	s.playbackMu.Unlock()
+	if s.playbackActive() {
+		t.Fatal("stale playback should be idle")
 	}
 }
 
@@ -567,8 +653,8 @@ func TestThumbsActualGeneration(t *testing.T) {
 	                            VALUES (?, ?, 'video', 1000, 'clip.mp4', 'clip.mp4', 'matched', 1, 3, ?)`, libID, workID, now)
 	h := s.routes()
 	path := "/api/files/" + strconv.FormatInt(fileID, 10) + "/thumbs"
-	rec := doRequest(h, http.MethodGet, path+"?generate=1", "")
-	if rec.Code != http.StatusOK {
+	rec := doRequest(h, http.MethodPost, path, "")
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("generate request = %d %s", rec.Code, rec.Body.String())
 	}
 	deadline := time.Now().Add(15 * time.Second)

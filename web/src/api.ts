@@ -403,8 +403,6 @@ export type GfriendsItem = {
 
 export type ThumbsMeta = {
   ready: boolean
-  generating: boolean
-  error?: string
   duration_sec: number
   interval_sec: number
   count: number

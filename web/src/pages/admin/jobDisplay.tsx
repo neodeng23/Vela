@@ -23,7 +23,7 @@ export function jobStatus(status: string): { label: string; cls: string; Icon: I
 }
 
 export function jobTitle(j: Job, libraries: Library[]): string {
-  const type = j.type === 'scan' ? '扫描' : j.type === 'scrape' ? '刮削' : j.type === 'frame_cover' ? '截帧' : j.type === 'organize' ? '整理' : j.type
+  const type = j.type === 'scan' ? '扫描' : j.type === 'scrape' ? '刮削' : j.type === 'frame_cover' ? '截帧' : j.type === 'thumbs' ? '时间轴预览' : j.type === 'organize' ? '整理' : j.type
   const lib = j.library_id ? libraries.find((l) => l.id === j.library_id) : undefined
   return `${type}${lib ? ` · ${lib.name}` : ''}`
 }

@@ -58,6 +58,17 @@ describe('jobProgressInfo', () => {
     expect(preparing.label).toContain('准备刮削')
   })
 
+  it('shows thumbs preview generation progress and the playback-waiting state', () => {
+    const running = jobProgressInfo({ type: 'thumbs', status: 'running', detail: { phase: 'running', done: 24, total: 240 } })
+    expect(running).toMatchObject({ pct: 10, indeterminate: false })
+    expect(running.label).toContain('时间轴预览')
+    const waiting = jobProgressInfo({ type: 'thumbs', status: 'running', detail: { phase: 'waiting', done: 24, total: 240 } })
+    expect(waiting.pct).toBe(10)
+    expect(waiting.label).toContain('等待播放')
+    const queued = jobProgressInfo({ type: 'thumbs', status: 'queued', detail: { phase: 'queued', done: 0, total: 240 } })
+    expect(queued.label).toContain('时间轴预览')
+  })
+
   it('shows organize scanning as indeterminate with directory count', () => {
     const info = jobProgressInfo({ type: 'organize', status: 'running', detail: { phase: 'scanning', dirs_scanned: 12 } })
     expect(info.indeterminate).toBe(true)

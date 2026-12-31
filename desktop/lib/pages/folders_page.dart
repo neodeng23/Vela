@@ -1589,6 +1589,11 @@ class _FolderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
+      onLongPress: longPressAsContextMenu(
+        context,
+        onLongPress: null,
+        onSecondaryTapDown: onSecondaryTapDown,
+      ).$1,
       child: Container(
         decoration: BoxDecoration(
           color: VelaColors.surface,
@@ -1734,6 +1739,11 @@ class _FolderFileCard extends StatelessWidget {
         // 作品被删（返回 true）→ 重拉当前目录，别留一个点进去就 404 的卡片。
         if (removed == true) onWorkRemoved?.call();
       },
+      onLongPress: longPressAsContextMenu(
+        context,
+        onLongPress: null,
+        onSecondaryTapDown: onSecondaryTapDown,
+      ).$1,
       onSecondaryTapDown: onSecondaryTapDown,
       borderRadius: BorderRadius.circular(4),
       child: Column(

@@ -658,15 +658,10 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     final enabled =
         selection.selectableSubtitles.isNotEmpty ||
         selection.unsupportedSubtitles.isNotEmpty;
-    return PopupMenuButton<String>(
+    return _menuButton<String>(
       tooltip: '字幕',
       enabled: enabled,
-      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
-      useRootNavigator: true,
-      onOpened: _onMenuOpened,
-      onCanceled: _onMenuClosed,
       onSelected: (key) {
-        _onMenuClosed();
         if (key.startsWith('__disabled')) return;
         unawaited(selection.selectSubtitle(key));
       },
@@ -678,18 +673,88 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   Widget? _audioMenu() {
     final selection = widget.trackSelection;
     if (selection.audioTracks.length <= 1) return null;
-    return PopupMenuButton<String>(
+    return _menuButton<String>(
       tooltip: '音轨',
-      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
-      useRootNavigator: true,
-      onOpened: _onMenuOpened,
-      onCanceled: _onMenuClosed,
-      onSelected: (v) {
-        _onMenuClosed();
-        unawaited(selection.selectAudio(int.tryParse(v) ?? 0));
-      },
+      onSelected: (v) => unawaited(selection.selectAudio(int.tryParse(v) ?? 0)),
       itemBuilder: (_) => buildAudioMenuItems(selection),
       child: _menuLabel(Icons.audiotrack, '音轨'),
+    );
+  }
+
+  /// A control-bar menu button. Desktop: a PopupMenuButton anchored to the
+  /// button (pushed to the root navigator so it sits above the fullscreen
+  /// overlay). Android touch: the same button opens a modal bottom sheet
+  /// listing the same items — easier to hit on a tablet, and it never
+  /// fights the fullscreen overlay for z-order. Both keep the control bar
+  /// visible while open (see _onMenuOpened/_onMenuClosed).
+  Widget _menuButton<T>({
+    required String tooltip,
+    required PopupMenuItemSelected<T> onSelected,
+    required List<PopupMenuEntry<T>> Function(BuildContext) itemBuilder,
+    required Widget child,
+    bool enabled = true,
+  }) {
+    if (!isAndroidShell) {
+      return PopupMenuButton<T>(
+        tooltip: tooltip,
+        enabled: enabled,
+        // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
+        useRootNavigator: true,
+        onOpened: _onMenuOpened,
+        onCanceled: _onMenuClosed,
+        onSelected: (v) {
+          _onMenuClosed();
+          onSelected(v);
+        },
+        itemBuilder: itemBuilder,
+        child: child,
+      );
+    }
+    return InkWell(
+      onTap: enabled
+          ? () async {
+              _onMenuOpened();
+              final items = itemBuilder(context);
+              final rootNav = Navigator.of(context, rootNavigator: true);
+              final T? picked = await showModalBottomSheet<T>(
+                context: context,
+                useRootNavigator: true,
+                backgroundColor: VelaColors.surface,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+                ),
+                builder: (ctx) => SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                        child: Text(
+                          tooltip,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: VelaColors.muted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      for (final it in items)
+                        if (it is PopupMenuItem<T>)
+                          ListTile(
+                            enabled: it.enabled,
+                            title: it.child,
+                            onTap: () => rootNav.pop(it.value),
+                          ),
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
+              );
+              _onMenuClosed();
+              if (picked != null) onSelected(picked);
+            }
+          : null,
+      child: child,
     );
   }
 
@@ -860,12 +925,19 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     Color color = Colors.white,
     bool enabled = true,
   }) {
+    // Touch targets: 44dp on Android (Material's 48 would make the bar
+    // too tall for a tablet held in portrait); desktop stays compact.
+    final min = isAndroidShell ? 44.0 : 34.0;
     return IconButton(
       tooltip: tooltip,
       onPressed: enabled ? onTap : null,
-      icon: Icon(icon, size: size, color: enabled ? color : Colors.white24),
+      icon: Icon(
+        icon,
+        size: isAndroidShell ? size + 2 : size,
+        color: enabled ? color : Colors.white24,
+      ),
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+      constraints: BoxConstraints(minWidth: min, minHeight: min),
       visualDensity: VisualDensity.compact,
     );
   }
@@ -885,16 +957,9 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
 
   Widget _rateMenu() {
     const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-    return PopupMenuButton<double>(
+    return _menuButton<double>(
       tooltip: '倍速',
-      // 窗口全屏层挂在根 Overlay 上；菜单必须压到根 Navigator 才能显示在它上面。
-      useRootNavigator: true,
-      onOpened: _onMenuOpened,
-      onCanceled: _onMenuClosed,
-      onSelected: (r) {
-        _onMenuClosed();
-        unawaited(_setRate(r));
-      },
+      onSelected: (r) => unawaited(_setRate(r)),
       itemBuilder: (_) => [
         for (final r in rates)
           PopupMenuItem(

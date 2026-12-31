@@ -9,8 +9,37 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'models.dart';
-export 'platform_shell.dart' show WindowControls;
+import 'platform_shell.dart';
+export 'platform_shell.dart' show WindowControls, isAndroidShell;
 import 'theme.dart';
+
+/// Maps a card's long-press / secondary-tap affordances onto the current
+/// platform. Touch has no right button, so on Android a long press fires
+/// [onSecondaryTapDown] with the widget's centre as the anchor (the menu
+/// is positioned from `details.globalPosition`). Desktop keeps long-press
+/// for the caller (multi-select) and the menu on right-click. Cards that
+/// have no menu keep their plain long-press on both.
+(VoidCallback?, GestureTapDownCallback?) longPressAsContextMenu(
+  BuildContext context, {
+  required VoidCallback? onLongPress,
+  required GestureTapDownCallback? onSecondaryTapDown,
+}) {
+  if (!isAndroidShell || onSecondaryTapDown == null) {
+    return (onLongPress, onSecondaryTapDown);
+  }
+  return (
+    () {
+      final box = context.findRenderObject() as RenderBox?;
+      if (box == null) return;
+      onSecondaryTapDown(
+        TapDownDetails(
+          globalPosition: box.localToGlobal(box.size.center(Offset.zero)),
+        ),
+      );
+    },
+    onSecondaryTapDown,
+  );
+}
 
 /// Single platform-wide size format: always xx.xx + unit, 1024-based.
 String formatBytes(int bytes) {
@@ -149,10 +178,18 @@ class PosterCard extends StatelessWidget {
     final imgUrl = item.posterId > 0
         ? api.imageUrl(item.posterId, width: 300)
         : '';
-    return InkWell(
-      onTap: onTap,
+    // Touch has no secondary button: a long press opens the same context
+    // menu, anchored at the card's centre. Desktop keeps long-press for
+    // the caller (multi-select) and the menu on right-click.
+    final (longPress, secondary) = longPressAsContextMenu(
+      context,
       onLongPress: onLongPress,
       onSecondaryTapDown: onSecondaryTapDown,
+    );
+    return InkWell(
+      onTap: onTap,
+      onLongPress: longPress,
+      onSecondaryTapDown: secondary,
       borderRadius: BorderRadius.circular(4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

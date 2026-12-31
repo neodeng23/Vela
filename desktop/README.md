@@ -37,7 +37,7 @@ desktop/
 │   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope；tab 定义单源（shellTabs / allTabs / tabsWithoutAdmin / shellTabButtonKey）
 │   ├── route_observer.dart 每个 Navigator 独立的 RouteObserver（离开详情页自动暂停播放）
 │   ├── library_scope.dart 媒体库显示开关（对齐 web 侧栏：单击开关 / 双击只看 / 全部显示 / 全不选）
-│   ├── widgets.dart       海报网格、常用组件、showAppDialog、文字选区（WindowControls 从 platform_shell 导出）
+│   ├── widgets.dart       海报网格、常用组件、showAppDialog、文字选区、longPressAsContextMenu（安卓长按=右键菜单）（WindowControls 从 platform_shell 导出）
 │   ├── track_selection.dart 详情卡片与播放器共用的音轨/字幕选择状态
 │   ├── player_prefs.dart  播放偏好（vela-data\player_prefs.json，对齐 web prefs.ts）
 │   ├── resume.dart        续播判定（>10s 且剩余 >30s 才提示，对齐 web resume.ts）
@@ -70,7 +70,8 @@ desktop/
 │       │   └── player_touch_layer.dart 触摸手势状态机（单击显隐 / 双击 ±10s / 横滑 seek 松手提交 / 长按 2× / 右半屏竖滑音量仅全屏 / HUD）
 │       ├── admin_page.dart    管理控制台子页容器；pages/admin/ 下 13 个 tab（概览/媒体库/未匹配/重复/整理/无效/演员/标签/任务/刮削源/115 账号/设置/日志）
 │       ├── admin_nav.dart     管理区导航（4 组 13 项，壳左栏与 AdminPage 共用，对齐 web Admin NAV）
-│       ├── settings_page.dart 模式/地址切换、打开管理区/VR 页、嵌入「更新」区
+│   ├── settings_page.dart 模式/地址切换、打开管理区/VR 页、嵌入「更新」区与「存储」区
+│   ├── settings_storage_section.dart 存储：本机应用数据 / 本地缓存（更新下载 + tmp + imageCache）/ 服务器派生缓存（/api/cache/stats、/clean，三端同 API）
 │       ├── settings_playback_page.dart 播放设置（字幕外观、记住/默认音轨与字幕）
 │       └── settings_update_section.dart 设置页「更新」区（当前版本/检查/下载/立即更新/上次结果/发布页）
 └── windows/               Windows runner（无边框窗口：WM_NCCALCSIZE）+ vela_libmpv.cmake（自动恢复完整版 libmpv）

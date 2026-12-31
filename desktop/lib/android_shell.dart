@@ -17,8 +17,6 @@ import 'shell_parts.dart';
 import 'sync_controller.dart';
 import 'task_dock.dart';
 import 'theme.dart';
-import 'updater/update_controller.dart';
-import 'updater/update_installer.dart';
 import 'widgets.dart';
 
 /// Android tablet shell. Connect mode only (no bundled server): a compact
@@ -40,11 +38,9 @@ class AndroidShell extends StatefulWidget {
   State<AndroidShell> createState() => _AndroidShellState();
 }
 
-class _AndroidShellState extends State<AndroidShell>
-    with WidgetsBindingObserver {
+class _AndroidShellState extends State<AndroidShell> {
   late final ShellNavigation _shellNav = ShellNavigation();
   late final AdminNavController _adminNav = AdminNavController();
-  late final UpdateController _updateController = UpdateController();
   late final SyncController _syncController = SyncController();
   ApiClient? _api;
   LibraryScope? _scope;
@@ -56,7 +52,6 @@ class _AndroidShellState extends State<AndroidShell>
   void initState() {
     super.initState();
     _shellNav.addListener(_onNavChanged);
-    unawaited(_updateController.initialize());
     _start();
   }
 
@@ -66,7 +61,6 @@ class _AndroidShellState extends State<AndroidShell>
     _shellNav.removeListener(_onNavChanged);
     _shellNav.dispose();
     _adminNav.dispose();
-    _updateController.dispose();
     _scope?.removeListener(_onScopeChangedForStacks);
     _scope?.dispose();
     _api?.close();
@@ -148,12 +142,7 @@ class _AndroidShellState extends State<AndroidShell>
     return true;
   }
 
-  Widget _tabRoot(
-    int i,
-    ApiClient api,
-    LibraryScope scope,
-    UpdateInstallHost host,
-  ) {
+  Widget _tabRoot(int i, ApiClient api, LibraryScope scope) {
     return switch (i) {
       0 => HomePage(api: api, scope: scope),
       1 => FoldersPage(api: api, scope: scope),
@@ -167,14 +156,16 @@ class _AndroidShellState extends State<AndroidShell>
         api: api,
         config: widget.config,
         onResetConfig: widget.onResetConfig,
-        updateController: _updateController,
-        updateHost: host,
+        // Stage 4 (online update) is not built for Android yet: no
+        // update section, so the Windows installer path is never
+        // reachable from this shell. Admin is browser-only here.
+        hasAdminTab: false,
       ),
       _ => const SizedBox.shrink(),
     };
   }
 
-  Widget _tabStacks(ApiClient api, LibraryScope scope, UpdateInstallHost host) {
+  Widget _tabStacks(ApiClient api, LibraryScope scope) {
     return IndexedStack(
       index: _shellNav.currentTab,
       children: [
@@ -193,7 +184,7 @@ class _AndroidShellState extends State<AndroidShell>
                       onGenerateRoute: (settings) => MaterialPageRoute<void>(
                         settings: settings,
                         builder: (_) =>
-                            velaSelectionArea(_tabRoot(i, api, scope, host)),
+                            velaSelectionArea(_tabRoot(i, api, scope)),
                       ),
                     ),
                   ),
@@ -267,20 +258,16 @@ class _AndroidShellState extends State<AndroidShell>
     }
     final api = _api!;
     final scope = _scope!;
-    final host = UpdateInstallHost(
-      mode: 'connect',
-      prepareForUpdate: () async => true,
-      closeWindow: () async {},
-      isSyncRunning: () async => false,
-    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final exit = await _onBack();
-        if (exit && mounted) {
-          Navigator.of(context).maybePop();
-        }
+        // Root of the tab stack: let the system finish the back gesture
+        // (moves the app to background / finishes the activity). Calling
+        // Navigator.maybePop() here would re-enter this callback on the same
+        // doNotPop route and spin forever.
+        if (exit && mounted) unawaited(SystemNavigator.pop());
       },
       child: ShellNavigationScope(
         navigation: _shellNav,
@@ -293,10 +280,13 @@ class _AndroidShellState extends State<AndroidShell>
                 children: [
                   Column(
                     children: [
-                      _AndroidTopBar(
-                        tab: _shellNav.currentTab,
-                        canPop: _shellNav.canPopCurrent,
-                        onBack: _onBack,
+                      SafeArea(
+                        bottom: false,
+                        child: _AndroidTopBar(
+                          tab: _shellNav.currentTab,
+                          canPop: _shellNav.canPopCurrent,
+                          onBack: _onBack,
+                        ),
                       ),
                       Expanded(
                         child: LayoutBuilder(
@@ -314,7 +304,8 @@ class _AndroidShellState extends State<AndroidShell>
                                         SideLibraryRail(
                                           scope: scope,
                                           expanded: true,
-                                          onToggleExpand: () {},
+                                          // No collapse on Android: wide
+                                          // screens keep the rail fixed.
                                         ),
                                       ),
                                     ),
@@ -323,7 +314,7 @@ class _AndroidShellState extends State<AndroidShell>
                                     thickness: 1,
                                     color: VelaColors.line,
                                   ),
-                                  Expanded(child: _tabStacks(api, scope, host)),
+                                  Expanded(child: _tabStacks(api, scope)),
                                 ],
                               );
                             }
@@ -343,7 +334,7 @@ class _AndroidShellState extends State<AndroidShell>
                                   height: 1,
                                   color: VelaColors.line,
                                 ),
-                                Expanded(child: _tabStacks(api, scope, host)),
+                                Expanded(child: _tabStacks(api, scope)),
                               ],
                             );
                           },
@@ -582,6 +573,15 @@ class _AndroidSetupPageState extends State<AndroidSetupPage> {
                     decoration: const InputDecoration(
                       hintText: 'http://192.168.1.10:7788',
                     ),
+                    // A tested address must not stay "tested" once edited.
+                    onChanged: (_) {
+                      if (_ok || _message != null) {
+                        setState(() {
+                          _ok = false;
+                          _message = null;
+                        });
+                      }
+                    },
                     onSubmitted: (_) => _test(),
                   ),
                   const SizedBox(height: 16),

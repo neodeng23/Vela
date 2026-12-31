@@ -357,7 +357,11 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _bufferingSub?.cancel();
     _completedSub?.cancel();
     _focusNode.dispose();
-    unawaited(resetShellFullScreen());
+    // Only undo OS fullscreen if we actually entered it: on Windows an
+    // unconditional setFullScreen(false) re-applies GWL_STYLE / DWM margins
+    // / SetWindowPos even when the window was never fullscreen, which can
+    // flicker the borderless chrome of any page hosting this player.
+    if (_fullscreen) unawaited(resetShellFullScreen());
     _tracksSub?.cancel();
     _volumeSub?.cancel();
     _positionSub?.cancel();
@@ -1056,12 +1060,16 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                     _rateMenu(),
                     _subtitleMenu(),
                     if (audioMenu != null) audioMenu,
-                    _controlButton(
-                      Icons.open_in_full,
-                      _windowFullscreen ? '退出窗口全屏（Esc）' : '窗口全屏（W）',
-                      _toggleWindowFullscreen,
-                      size: 20,
-                    ),
+                    // Window fullscreen (overlay inside the OS window) is a
+                    // desktop-only affordance; on Android the real fullscreen
+                    // button below already goes landscape + immersive.
+                    if (!isAndroidShell)
+                      _controlButton(
+                        Icons.open_in_full,
+                        _windowFullscreen ? '退出窗口全屏（Esc）' : '窗口全屏（W）',
+                        _toggleWindowFullscreen,
+                        size: 20,
+                      ),
                     _controlButton(
                       _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
                       _fullscreen ? '退出全屏（Esc）' : '全屏（F）',

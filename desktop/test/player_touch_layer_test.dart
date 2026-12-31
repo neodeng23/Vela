@@ -184,6 +184,35 @@ void main() {
     expect(host.togglePlayCalls, 0);
   });
 
+  testWidgets('second finger cancels a volume swipe and restores the volume', (
+    tester,
+  ) async {
+    host._vol = 50;
+    await pumpLayer(tester);
+    final o = layerOrigin(tester);
+    final g1 = await tester.startGesture(
+      o + const Offset(800, 500),
+      pointer: 1,
+    );
+    await g1.moveTo(o + const Offset(800, 480));
+    await g1.moveTo(o + const Offset(800, 200));
+    await tester.pump();
+    expect(host.volumes.last, closeTo(100, 0.01));
+    final g2 = await tester.startGesture(
+      o + const Offset(600, 300),
+      pointer: 2,
+    );
+    await tester.pump();
+    expect(
+      host.volumes.last,
+      50,
+      reason: 'cancel must undo the half-applied volume',
+    );
+    await g2.up();
+    await g1.up();
+    await tester.pump();
+  });
+
   testWidgets('second finger cancels an in-flight hold and restores the rate', (
     tester,
   ) async {

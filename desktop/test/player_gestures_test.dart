@@ -31,6 +31,13 @@ void main() {
       expect(swipeSeekTarget(10, 0, 1000, 0), isNull);
     });
 
+    test(
+      'swipe seek with dx == 0 mirrors web Math.sign(0) and returns from',
+      () {
+        expect(swipeSeekTarget(100, 0, 1000, 7200), 100);
+      },
+    );
+
     test('vertical swipe maps full height to the full volume range', () {
       expect(swipeVolumeTarget(50, -1000, 1000), 100);
       expect(swipeVolumeTarget(50, 1000, 1000), 0);

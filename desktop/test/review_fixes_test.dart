@@ -20,7 +20,7 @@ import 'package:vela_desktop/sync_controller.dart';
 import 'package:vela_desktop/theme.dart';
 import 'package:vela_desktop/widgets.dart';
 
-Map<String, dynamic> _libJson(int id, String name, String kind) => {
+Map<String, dynamic> libJson(int id, String name, String kind) => {
   'id': id,
   'name': name,
   'kind': kind,
@@ -50,7 +50,7 @@ Map<String, dynamic> _cardJson(int id, String title) => {
   'finished': false,
 };
 
-class _MockState {
+class MockState {
   List<Map<String, dynamic>> libraries = [];
   List<Map<String, dynamic>> batchRequests = [];
   List<Map<String, String>> workRequests = [];
@@ -161,7 +161,7 @@ class _MockState {
   }
 }
 
-Future<void> _pumpReal(WidgetTester tester, int ms) async {
+Future<void> pumpReal(WidgetTester tester, int ms) async {
   final end = DateTime.now().add(Duration(milliseconds: ms));
   while (DateTime.now().isBefore(end)) {
     await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -170,7 +170,7 @@ Future<void> _pumpReal(WidgetTester tester, int ms) async {
   await tester.pump();
 }
 
-Future<void> _waitUntil(
+Future<void> waitUntil(
   WidgetTester tester,
   bool Function() cond, {
   int timeoutMs = 10000,
@@ -184,7 +184,7 @@ Future<void> _waitUntil(
   await tester.pump();
 }
 
-void _installChannelMocks() {
+void installChannelMocksForTest() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), (
@@ -238,7 +238,7 @@ void _setupPaths() {
 }
 
 Future<({String base, ApiClient api, LibraryScope scope})> _makeScope(
-  _MockState mock,
+  MockState mock,
   MockServerHandle handle,
 ) async {
   final api = ApiClient(handle.baseUrl);
@@ -255,7 +255,7 @@ class MockServerHandle {
   final HttpServer server;
   final String baseUrl;
 
-  static Future<MockServerHandle> start(_MockState mock) async {
+  static Future<MockServerHandle> start(MockState mock) async {
     final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     s.listen(mock.handle, onError: (_) {});
     addTearDown(() => s.close(force: true));
@@ -267,7 +267,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     HttpOverrides.global = null;
-    _installChannelMocks();
+    installChannelMocksForTest();
   });
 
   test('PlayerPrefs.save 未加载时保留磁盘偏好，不被默认值覆盖', () async {
@@ -379,8 +379,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()
-        ..libraries = [_libJson(1, '库甲', 'movie'), _libJson(2, '库乙', 'movie')];
+      final mock = MockState()
+        ..libraries = [libJson(1, '库甲', 'movie'), libJson(2, '库乙', 'movie')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
 
@@ -392,16 +392,16 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
       await tester.tap(find.byKey(const ValueKey('folders-batch-toggle')));
-      await _pumpReal(tester, 150);
+      await pumpReal(tester, 150);
       await tester.tap(find.text('全选当前'));
-      await _pumpReal(tester, 150);
+      await pumpReal(tester, 150);
       expect(find.text('已选 2 项'), findsOneWidget);
 
       await tester.tap(find.text('库乙').first);
-      await _waitUntil(tester, () => find.text('库2片A').evaluate().isNotEmpty);
-      await _pumpReal(tester, 200);
+      await waitUntil(tester, () => find.text('库2片A').evaluate().isNotEmpty);
+      await pumpReal(tester, 200);
 
       // 勾选已清空：不再残留「已选 2 项」
       expect(find.text('已选 2 项'), findsNothing);
@@ -412,15 +412,15 @@ void main() {
 
       // 在库乙重新勾选后删除，只能带库乙的 ID
       await tester.tap(find.text('全选当前'));
-      await _pumpReal(tester, 100);
+      await pumpReal(tester, 100);
       await tester.tap(find.byKey(const ValueKey('folders-batch-delete')));
-      await _waitUntil(
+      await waitUntil(
         tester,
         () => find.widgetWithText(FilledButton, '删除').evaluate().isNotEmpty,
       );
-      await _pumpReal(tester, 100);
+      await pumpReal(tester, 100);
       await tester.tap(find.widgetWithText(FilledButton, '删除').last);
-      await _waitUntil(tester, () => mock.batchRequests.isNotEmpty);
+      await waitUntil(tester, () => mock.batchRequests.isNotEmpty);
       final ids = ((mock.batchRequests.single['work_ids'] as List?) ?? const [])
           .map((e) => '$e')
           .toSet();
@@ -435,7 +435,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()..libraries = [_libJson(1, '库甲', 'movie')];
+      final mock = MockState()..libraries = [libJson(1, '库甲', 'movie')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
       await tester.pumpWidget(
@@ -446,18 +446,18 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
       await tester.tap(find.byKey(const ValueKey('folders-batch-toggle')));
-      await _pumpReal(tester, 100);
+      await pumpReal(tester, 100);
       await tester.tap(find.text('全选当前'));
-      await _pumpReal(tester, 100);
+      await pumpReal(tester, 100);
       expect(find.text('已选 2 项'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const ValueKey('folders-works-search')),
         'xyz',
       );
-      await _pumpReal(tester, 700);
+      await pumpReal(tester, 700);
       expect(find.text('已选 2 项'), findsNothing);
       expect(mock.batchRequests, isEmpty);
       expect(tester.takeException(), isNull);
@@ -472,8 +472,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()
-        ..libraries = [_libJson(1, 'JAV库', 'jav'), _libJson(2, '混合库', 'mixed')];
+      final mock = MockState()
+        ..libraries = [libJson(1, 'JAV库', 'jav'), libJson(2, '混合库', 'mixed')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
       env.scope.selectOnly(1);
@@ -485,13 +485,13 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
       final dd = find.byType(DropdownButton<String>).first;
       tester.widget<DropdownButton<String>>(dd).onChanged!('climax');
-      await _pumpReal(tester, 400);
+      await pumpReal(tester, 400);
 
       env.scope.selectOnly(2);
-      await _pumpReal(tester, 600);
+      await pumpReal(tester, 600);
       expect(tester.takeException(), isNull);
       final ddAfter = tester.widget<DropdownButton<String>>(
         find.byType(DropdownButton<String>).first,
@@ -507,8 +507,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()
-        ..libraries = [_libJson(1, '库甲', 'movie'), _libJson(2, '库乙', 'movie')];
+      final mock = MockState()
+        ..libraries = [libJson(1, '库甲', 'movie'), libJson(2, '库乙', 'movie')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
       env.scope.selectOnly(1);
@@ -520,12 +520,12 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
       final tf = find.byKey(const ValueKey('folders-works-search'));
       await tester.enterText(tf, 'abc');
-      await _pumpReal(tester, 600);
+      await pumpReal(tester, 600);
       env.scope.toggle(2);
-      await _pumpReal(tester, 500);
+      await pumpReal(tester, 500);
       expect(tester.widget<TextField>(tf).controller?.text, 'abc');
       expect(tester.takeException(), isNull);
     });
@@ -537,7 +537,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()..libraries = [_libJson(1, '库甲', 'movie')];
+      final mock = MockState()..libraries = [libJson(1, '库甲', 'movie')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
       await tester.pumpWidget(
@@ -548,18 +548,18 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库1片A').evaluate().isNotEmpty);
       final tf = find.byKey(const ValueKey('folders-works-search'));
       await tester.enterText(tf, 'a');
-      await _waitUntil(tester, () => mock.slowAStarted, timeoutMs: 5000);
+      await waitUntil(tester, () => mock.slowAStarted, timeoutMs: 5000);
       await tester.enterText(tf, 'ab');
-      await _waitUntil(
+      await waitUntil(
         tester,
         () => find.text('快AB结果').evaluate().isNotEmpty,
         timeoutMs: 5000,
       );
-      await _waitUntil(tester, () => mock.slowACompleted, timeoutMs: 5000);
-      await _pumpReal(tester, 300);
+      await waitUntil(tester, () => mock.slowACompleted, timeoutMs: 5000);
+      await pumpReal(tester, 300);
       expect(find.text('快AB结果'), findsOneWidget);
       expect(find.text('慢A结果'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -572,13 +572,10 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()..libraries = [_libJson(1, '库甲', 'movie')];
+      final mock = MockState()..libraries = [libJson(1, '库甲', 'movie')];
       final handle = await MockServerHandle.start(mock);
       final env = await _makeScope(mock, handle);
-      mock.libraries = [
-        _libJson(1, '库甲', 'movie'),
-        _libJson(9, '新库9', 'movie'),
-      ];
+      mock.libraries = [libJson(1, '库甲', 'movie'), libJson(9, '新库9', 'movie')];
       await tester.pumpWidget(
         MaterialApp(
           theme: buildVelaTheme(),
@@ -591,7 +588,7 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(tester, () => find.text('库9片A').evaluate().isNotEmpty);
+      await waitUntil(tester, () => find.text('库9片A').evaluate().isNotEmpty);
       expect(find.textContaining('没有可浏览的媒体库'), findsNothing);
       expect(mock.workRequests.any((q) => q['library'] == '9'), isTrue);
       expect(tester.takeException(), isNull);
@@ -609,13 +606,13 @@ void main() {
         ),
       ),
     );
-    await _waitUntil(tester, () => find.byType(HomePage).evaluate().isNotEmpty);
-    await _pumpReal(tester, 700);
+    await waitUntil(tester, () => find.byType(HomePage).evaluate().isNotEmpty);
+    await pumpReal(tester, 700);
   }
 
   Future<void> cleanShell(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
-    await _pumpReal(tester, 300);
+    await pumpReal(tester, 300);
   }
 
   testWidgets('修复 D5：管理左栏点击在已 push 页面上会 pop 回管理根并切换', (tester) async {
@@ -624,33 +621,33 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()
-        ..libraries = [_libJson(1, '库甲', 'movie'), _libJson(2, '库乙', 'movie')];
+      final mock = MockState()
+        ..libraries = [libJson(1, '库甲', 'movie'), libJson(2, '库乙', 'movie')];
       final handle = await MockServerHandle.start(mock);
       await pumpShell(tester, handle.baseUrl);
       await tester.tap(find.byKey(shellTabButtonKey(3)));
-      await _waitUntil(
+      await waitUntil(
         tester,
         () => find.byKey(adminNavItemKey('libraries')).evaluate().isNotEmpty,
       );
       await tester.tap(find.byKey(adminNavItemKey('libraries')));
-      await _waitUntil(
+      await waitUntil(
         tester,
         () => find.widgetWithText(OutlinedButton, '打开').evaluate().isNotEmpty,
       );
-      await _pumpReal(tester, 300);
+      await pumpReal(tester, 300);
       final openBtn = find.widgetWithText(OutlinedButton, '打开').first;
       await tester.ensureVisible(openBtn);
       await tester.tap(openBtn);
-      await _waitUntil(
+      await waitUntil(
         tester,
         () => find.byType(FoldersPage).evaluate().isNotEmpty,
       );
-      await _pumpReal(tester, 400);
+      await pumpReal(tester, 400);
       expect(find.byType(FoldersPage), findsOneWidget);
 
       await tester.tap(find.byKey(adminNavItemKey('unmatched')));
-      await _pumpReal(tester, 700);
+      await pumpReal(tester, 700);
       expect(find.byType(FoldersPage), findsNothing, reason: '管理栈必须 pop 回根');
       final ctrl = AdminNavScope.maybeOf(
         tester.element(find.byKey(adminNavItemKey('unmatched'))),
@@ -667,7 +664,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      final mock = _MockState()..libraries = [_libJson(1, '库甲', 'movie')];
+      final mock = MockState()..libraries = [libJson(1, '库甲', 'movie')];
       final handle = await MockServerHandle.start(mock);
       await pumpShell(tester, handle.baseUrl);
 
@@ -678,7 +675,7 @@ void main() {
             const Scaffold(body: Center(child: Text('DETAIL_PAGE'))),
       );
       unawaited(innerNav.push(detailRoute));
-      await _pumpReal(tester, 500);
+      await pumpReal(tester, 500);
       final detailCtx = tester.element(find.text('DETAIL_PAGE'));
       unawaited(
         showAppDialog<void>(
@@ -686,12 +683,12 @@ void main() {
           builder: (_) => const AlertDialog(content: Text('DIALOG_OPEN')),
         ),
       );
-      await _pumpReal(tester, 400);
+      await pumpReal(tester, 400);
       expect(find.text('DIALOG_OPEN'), findsOneWidget);
       expect(innerNav.canPop(), isTrue);
 
       await tester.tap(find.byType(VelaBackButton));
-      await _pumpReal(tester, 500);
+      await pumpReal(tester, 500);
       expect(detailRoute.isActive, isTrue, reason: '详情页不能被顶栏返回 pop 掉');
       expect(find.text('DIALOG_OPEN'), findsNothing, reason: '弹窗应被关闭');
       expect(innerNav.canPop(), isTrue);
@@ -704,9 +701,9 @@ void main() {
           builder: (_) => const AlertDialog(content: Text('DIALOG_2')),
         ),
       );
-      await _pumpReal(tester, 400);
+      await pumpReal(tester, 400);
       await tester.tap(find.byKey(shellTabButtonKey(0)));
-      await _pumpReal(tester, 500);
+      await pumpReal(tester, 500);
       expect(find.text('DIALOG_2'), findsNothing);
       expect(detailRoute.isActive, isTrue);
       expect(innerNav.canPop(), isTrue);
@@ -719,9 +716,9 @@ void main() {
           builder: (_) => const AlertDialog(content: Text('DIALOG_3')),
         ),
       );
-      await _pumpReal(tester, 400);
+      await pumpReal(tester, 400);
       await tester.tap(find.byKey(shellTabButtonKey(1)));
-      await _pumpReal(tester, 600);
+      await pumpReal(tester, 600);
       expect(find.text('DIALOG_3'), findsNothing);
       final nav = ShellNavigationScope.maybeOf(
         tester.element(find.byKey(shellTabButtonKey(0))),

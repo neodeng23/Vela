@@ -17,15 +17,24 @@ class SettingsPage extends StatelessWidget {
     required this.api,
     required this.config,
     required this.onResetConfig,
-    required this.updateController,
-    required this.updateHost,
+    this.updateController,
+    this.updateHost,
+    this.hasAdminTab = true,
   });
 
   final ApiClient api;
   final AppConfig config;
   final Future<void> Function() onResetConfig;
-  final UpdateController updateController;
-  final UpdateInstallHost updateHost;
+
+  /// Null on platforms whose online update is not built yet (Android,
+  /// stage 4): the update section is omitted instead of exposing the
+  /// Windows installer path.
+  final UpdateController? updateController;
+  final UpdateInstallHost? updateHost;
+
+  /// Whether this shell has an in-app admin tab (Windows yes, Android
+  /// first release no — admin is browser-only there).
+  final bool hasAdminTab;
 
   Future<void> _openExternal(BuildContext context, String url) async {
     final ok = await launchUrl(
@@ -95,15 +104,17 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
         ),
-        const SectionTitle('更新'),
-        SettingsUpdateSection(
-          controller: updateController,
-          host: updateHost,
-          openExternal: (url) => _openExternal(context, url),
-        ),
+        if (updateController != null && updateHost != null) ...[
+          const SectionTitle('更新'),
+          SettingsUpdateSection(
+            controller: updateController!,
+            host: updateHost!,
+            openExternal: (url) => _openExternal(context, url),
+          ),
+        ],
         const SectionTitle('说明'),
         Text(
-          '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在顶部「管理」标签内；也可在浏览器打开 $base/admin。\n'
+          '${hasAdminTab ? '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在顶部「管理」标签内；也可在浏览器打开 $base/admin。' : '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在浏览器打开 $base/admin。'}\n'
           '• 连接模式若用 https://<Mac>:7789，浏览器/客户端使用 Mac 的自签证书；VR 入口由系统默认浏览器打开。\n'
           '• 进度每 5 秒及退出时自动保存；续播时播放器左下角会弹出「继续播放 / 从头播放」，8 秒不选则从头播放。',
           style: const TextStyle(

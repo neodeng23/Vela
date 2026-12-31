@@ -42,6 +42,8 @@ double? swipeSeekTarget(
   final distance = (dx.abs() / (width < 1 ? 1 : width)).clamp(0.0, 1.0);
   final steps = ((span * distance) / step).ceil();
   final n = steps < 1 ? 1 : steps;
+  // Mirrors web Math.sign(dx): a zero dx leaves `from` untouched.
+  if (dx == 0) return clampSeekTime(from, duration);
   final signed = dx > 0 ? n : -n;
   return clampSeekTime(from + signed * step, duration);
 }

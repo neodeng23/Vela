@@ -121,12 +121,15 @@ class SideLibraryRail extends StatefulWidget {
   const SideLibraryRail({
     required this.scope,
     required this.expanded,
-    required this.onToggleExpand,
+    this.onToggleExpand,
   });
 
   final LibraryScope scope;
   final bool expanded;
-  final VoidCallback onToggleExpand;
+
+  /// Null on platforms without a collapsible rail (Android): the collapse
+  /// button is then not rendered at all instead of being a dead control.
+  final VoidCallback? onToggleExpand;
 
   @override
   State<SideLibraryRail> createState() => SideLibraryRailState();
@@ -191,44 +194,48 @@ class SideLibraryRailState extends State<SideLibraryRail> {
                 ? const EdgeInsets.only(top: 12, bottom: 16)
                 : const EdgeInsets.fromLTRB(4, 12, 4, 16),
             children: [
-              RailButton(
-                expanded: expanded,
-                height: 40,
-                onTap: widget.onToggleExpand,
-                background: VelaColors.surface,
-                borderColor: VelaColors.line,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 0),
-                  child: Row(
-                    mainAxisAlignment: expanded
-                        ? MainAxisAlignment.start
-                        : MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        expanded ? Icons.chevron_left : Icons.chevron_right,
-                        size: expanded ? 16 : 18,
-                        color: VelaColors.muted,
-                      ),
-                      if (expanded) ...[
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            '收起媒体库',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: VelaColors.muted,
+              if (widget.onToggleExpand != null) ...[
+                RailButton(
+                  expanded: expanded,
+                  height: 40,
+                  onTap: widget.onToggleExpand!,
+                  background: VelaColors.surface,
+                  borderColor: VelaColors.line,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: expanded ? 12 : 0,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: expanded
+                          ? MainAxisAlignment.start
+                          : MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          expanded ? Icons.chevron_left : Icons.chevron_right,
+                          size: expanded ? 16 : 18,
+                          color: VelaColors.muted,
+                        ),
+                        if (expanded) ...[
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              '收起媒体库',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: VelaColors.muted,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
+                const SizedBox(height: 8),
+              ],
               Container(
                 height: 1,
                 margin: EdgeInsets.symmetric(horizontal: expanded ? 0 : 6),

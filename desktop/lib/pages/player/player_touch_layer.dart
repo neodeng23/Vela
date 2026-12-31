@@ -118,6 +118,10 @@ class _PlayerTouchLayerState extends State<PlayerTouchLayer> {
     final g = _g;
     if (g != null) {
       if (g.rate != null) unawaited(widget.host.setRate(g.rate!));
+      // Same as web cancel(): a volume swipe cut short is undone, not left
+      // half-applied.
+      if (g.axis == TouchAxis.volume)
+        unawaited(widget.host.setVolume(g.volume));
     }
     _g = null;
     _lastTap = null;

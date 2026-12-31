@@ -13,7 +13,6 @@ import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
 import 'shell_navigation.dart';
 import 'shell_parts.dart';
-import 'sync_controller.dart';
 import 'task_dock.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -41,7 +40,6 @@ class AndroidShell extends StatefulWidget {
 
 class _AndroidShellState extends State<AndroidShell> {
   late final ShellNavigation _shellNav = ShellNavigation();
-  late final SyncController _syncController = SyncController();
   ApiClient? _api;
   LibraryScope? _scope;
   String _scopeSig = '';
@@ -57,7 +55,6 @@ class _AndroidShellState extends State<AndroidShell> {
 
   @override
   void dispose() {
-    _syncController.dispose();
     _shellNav.removeListener(_onNavChanged);
     _shellNav.dispose();
     _scope?.removeListener(_onScopeChangedForStacks);
@@ -466,7 +463,9 @@ class _AndroidSetupPageState extends State<AndroidSetupPage> {
     final api = ApiClient(url);
     final ok = await api.ping();
     api.close();
-    if (!mounted) return;
+    // The address may have been edited while ping was in flight; only
+    // publish the result if it is still the one we tested.
+    if (!mounted || AppConfig.normalizeUrl(_urlCtrl.text) != url) return;
     setState(() {
       _testing = false;
       _ok = ok;
@@ -529,10 +528,11 @@ class _AndroidSetupPageState extends State<AndroidSetupPage> {
                     ),
                     // A tested address must not stay "tested" once edited.
                     onChanged: (_) {
-                      if (_ok || _message != null) {
+                      if (_ok || _message != null || _testing) {
                         setState(() {
                           _ok = false;
                           _message = null;
+                          _testing = false;
                         });
                       }
                     },

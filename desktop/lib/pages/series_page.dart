@@ -758,18 +758,39 @@ class _EpisodeRow extends StatelessWidget {
                 color: VelaColors.surface2,
                 borderRadius: BorderRadius.circular(6),
               ),
+              clipBehavior: Clip.antiAlias,
               alignment: Alignment.center,
               child: Stack(
-                alignment: Alignment.center,
+                fit: StackFit.expand,
                 children: [
-                  Text(
-                    ep.episodeNumber > 0
-                        ? 'E${ep.episodeNumber.toString().padLeft(2, '0')}'
-                        : 'EP',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: VelaColors.muted,
+                  if (ep.poster.isNotEmpty)
+                    VelaImage(api: api, url: ep.poster, width: 320),
+                  Align(
+                    alignment: ep.poster.isNotEmpty
+                        ? Alignment.bottomLeft
+                        : Alignment.center,
+                    child: Container(
+                      margin: ep.poster.isNotEmpty
+                          ? const EdgeInsets.all(3)
+                          : null,
+                      padding: ep.poster.isNotEmpty
+                          ? const EdgeInsets.symmetric(horizontal: 4)
+                          : null,
+                      color: ep.poster.isNotEmpty
+                          ? Colors.black.withValues(alpha: 0.7)
+                          : null,
+                      child: Text(
+                        ep.episodeNumber > 0
+                            ? 'E${ep.episodeNumber.toString().padLeft(2, '0')}'
+                            : 'EP',
+                        style: TextStyle(
+                          fontSize: ep.poster.isNotEmpty ? 11 : 14,
+                          fontWeight: FontWeight.w600,
+                          color: ep.poster.isNotEmpty
+                              ? Colors.white
+                              : VelaColors.muted,
+                        ),
+                      ),
                     ),
                   ),
                   if (ep.finished)

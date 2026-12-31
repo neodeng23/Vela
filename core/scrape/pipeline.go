@@ -91,11 +91,26 @@ func sourceForURL(rawURL string) (string, bool) {
 		return "", false
 	}
 	host := strings.ToLower(u.Hostname())
+	on := func(domain string) bool {
+		return host == domain || strings.HasSuffix(host, "."+domain)
+	}
 	switch {
-	case host == "javdb.com" || strings.HasSuffix(host, ".javdb.com"):
+	case on("javdb.com"):
 		return "javdb", true
-	case host == "javbus.com" || strings.HasSuffix(host, ".javbus.com"):
+	case on("javbus.com"):
 		return "javbus", true
+	case on("dmm.co.jp"):
+		return "dmm", true
+	case on("r18.dev"):
+		return "r18dev", true
+	case on("1pondo.tv"):
+		return "onepondo", true
+	case on("caribbeancom.com"):
+		return "caribbeancom", true
+	case on("fc2cmadb.com"):
+		return "fc2cmadb", true
+	case on("themoviedb.org"):
+		return "tmdb", true
 	}
 	return "", false
 }

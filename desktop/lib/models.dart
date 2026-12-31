@@ -536,6 +536,7 @@ class SeriesEpisode {
     this.finished = false,
     this.fileId = 0,
     this.relativePath = '',
+    this.poster = '',
   });
 
   final int id;
@@ -548,6 +549,9 @@ class SeriesEpisode {
   final int fileId;
   final String relativePath;
 
+  /// Episode still URL (scraped from TMDB) when one exists.
+  final String poster;
+
   factory SeriesEpisode.fromJson(Map<String, dynamic> j) => SeriesEpisode(
     id: asInt(j['id']),
     title: asStr(j['title']),
@@ -558,6 +562,7 @@ class SeriesEpisode {
     finished: asBool(j['finished']),
     fileId: asInt(j['file_id']),
     relativePath: asStr(j['relative_path']),
+    poster: asStr(j['poster']),
   );
 }
 

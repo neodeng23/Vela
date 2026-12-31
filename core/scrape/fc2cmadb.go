@@ -211,12 +211,24 @@ func (f *FC2CMADB) do(ctx context.Context, req *http.Request) (int, []byte, http
 }
 
 func (f *FC2CMADB) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		// Link scrape: https://fc2cmadb.com/articles/<id>
+		if m := fc2URLIDRe.FindStringSubmatch(u); m != nil {
+			id := fc2VideoID(m[1])
+			if id != "" {
+				return []Candidate{{Source: "fc2cmadb", ID: id, Title: m[1]}}, nil
+			}
+		}
+		return nil, nil
+	}
 	id := fc2VideoID(q.Number)
 	if id == "" {
 		return nil, nil
 	}
 	return []Candidate{{Source: "fc2cmadb", ID: id, Title: q.Number}}, nil
 }
+
+var fc2URLIDRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*fc2cmadb\.com/articles/(\d+)`)
 
 func (f *FC2CMADB) Fetch(ctx context.Context, c Candidate) (*Draft, error) {
 	want := fc2VideoID(c.ID)

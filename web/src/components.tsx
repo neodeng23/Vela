@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { TaskDock } from './TaskDock'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
@@ -384,12 +384,14 @@ export function PosterCard({
   selected = false,
   onToggle,
   shape,
+  onContextMenu,
 }: {
   work: WorkCard
   selectable?: boolean
   selected?: boolean
   onToggle?: () => void
   shape?: 'portrait' | 'landscape'
+  onContextMenu?: (e: MouseEvent<HTMLElement>) => void
 }) {
   const posterW = getDeviceProfile().posterWidth
   const coverShape = shape ?? (work.cover_shape === 'landscape' ? 'landscape' : 'portrait')
@@ -471,26 +473,43 @@ export function PosterCard({
   )
   if (selectable) {
     return (
-      <button type="button" onClick={onToggle} className="group block min-w-0 content-vis text-left">
+      <button type="button" onClick={onToggle} onContextMenu={onContextMenu} className="group block min-w-0 content-vis text-left">
         {body}
       </button>
     )
   }
   if (work.kind === 'series') {
     return (
-      <Link to="/series/$seriesId" params={{ seriesId: String(work.id) }} className="group block min-w-0 content-vis">
+      <Link
+        to="/series/$seriesId"
+        params={{ seriesId: String(work.id) }}
+        onContextMenu={onContextMenu}
+        className="group block min-w-0 content-vis"
+      >
         {body}
       </Link>
     )
   }
   return (
-    <Link to="/work/$workId" params={{ workId: String(work.id) }} className="group block min-w-0 content-vis">
+    <Link
+      to="/work/$workId"
+      params={{ workId: String(work.id) }}
+      onContextMenu={onContextMenu}
+      className="group block min-w-0 content-vis"
+    >
       {body}
     </Link>
   )
 }
 
-export function PosterGrid({ works }: { works: WorkCard[] }) {
+export function PosterGrid({
+  works,
+  onWorkContextMenu,
+}: {
+  works: WorkCard[]
+  /** Right-click on a card (used by the content page: 刮削 opens the dialog). */
+  onWorkContextMenu?: (e: MouseEvent<HTMLElement>, work: WorkCard) => void
+}) {
   if (!works.length) {
     return <EmptyState icon={<PlayCircle className="h-7 w-7" />} title="这里还没有内容" hint="换个媒体库或搜索其他关键词试试" />
   }
@@ -505,7 +524,12 @@ export function PosterGrid({ works }: { works: WorkCard[] }) {
   return (
     <div className="poster-grid">
       {works.map((w) => (
-        <PosterCard key={w.id} work={w} shape={shape} />
+        <PosterCard
+          key={w.id}
+          work={w}
+          shape={shape}
+          onContextMenu={onWorkContextMenu ? (e) => onWorkContextMenu(e, w) : undefined}
+        />
       ))}
     </div>
   )

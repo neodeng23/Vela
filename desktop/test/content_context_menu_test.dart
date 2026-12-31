@@ -242,7 +242,7 @@ void main() {
     HttpOverrides.global = null;
   });
 
-  testWidgets('作品卡片右键：菜单样式齐全，刮削直接走默认接口不弹窗', (tester) async {
+  testWidgets('作品卡片右键刮削：打开与影片内相同的刮削弹窗，弹窗里可重新刮削', (tester) async {
     await tester.runAsync(() async {
       final mock = _MockState();
       await _openFoldersPage(tester, mock);
@@ -252,13 +252,19 @@ void main() {
       expect(find.text('移动'), findsOneWidget);
       expect(find.text('删除'), findsOneWidget);
       await tester.tap(find.text('刮削'));
-      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
       await _pumpReal(tester, 400);
 
+      // 电影分类 → 影片布局（按名称手动刮削… / 重新刮削），不是直接后台刮。
+      expect(find.text('按名称手动刮削…'), findsOneWidget);
+      expect(find.text('重新刮削'), findsOneWidget);
+      expect(mock.scrapeCalls, isEmpty, reason: '弹窗打开时不自动刮削');
+
+      await tester.tap(find.text('重新刮削'));
+      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
       expect(mock.scrapeCalls, hasLength(1));
       expect(mock.scrapeCalls.first, isEmpty);
-      expect(find.textContaining('刮削完成'), findsOneWidget);
-      expect(find.text('刮削'), findsNothing, reason: '默认刮削不弹刮削面板');
+      expect(find.text('重新刮削'), findsNothing, reason: '刮削成功后弹窗关闭');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await _pumpReal(tester, 100);
@@ -344,9 +350,24 @@ void main() {
 
       await _rightClick(tester, find.text('文件A'));
       await tester.tap(find.text('刮削'));
-      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
+      // 无作品 kind：名称为「名称搜索 / 链接搜索」双 tab 弹窗。
+      expect(find.text('名称搜索'), findsOneWidget);
+      expect(find.text('链接搜索'), findsOneWidget);
+      await tester.tap(find.text('链接搜索'));
       await _pumpReal(tester, 300);
+      final urlField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '粘贴作品页 URL',
+      );
+      expect(urlField, findsOneWidget);
+      await tester.enterText(urlField, 'https://javdb.com/v/abc');
+      await _pumpReal(tester, 200);
+      await tester.tap(find.text('通过此地址获取'));
+      await _waitUntil(tester, () => mock.scrapeCalls.isNotEmpty);
+      await _pumpReal(tester, 400);
       expect(mock.scrapeCalls, hasLength(1));
+      expect(mock.scrapeCalls.first['url'], 'https://javdb.com/v/abc');
+      expect(find.text('通过此地址获取'), findsNothing, reason: '成功后弹窗关闭');
 
       await _rightClick(tester, find.text('文件A'));
       await tester.tap(find.text('删除'));

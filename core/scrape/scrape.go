@@ -83,6 +83,10 @@ type Query struct {
 	Title  string
 	Year   int
 	URL    string // link scrape: the work page URL supplied by the user
+	// Manual marks an interactive search from the manual scrape dialog:
+	// sources may use the free-text Title as the query when Number is empty
+	// and never auto-pick a hit.
+	Manual bool
 }
 
 // Actor is one cast / crew entry in a Draft.

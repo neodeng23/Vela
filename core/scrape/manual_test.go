@@ -86,8 +86,39 @@ func TestServiceManualSearchAndCandidatePick(t *testing.T) {
 	if _, _, err := svc.SearchCandidates(ctx, 99999, "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown work err = %v", err)
 	}
-	if _, _, err := svc.SearchCandidates(ctx, javID, "x"); !errors.Is(err, ErrManualUnsupported) {
-		t.Fatalf("jav work err = %v", err)
+	// JAV works: the query doubles as number and title, sources get Manual.
+	javFake := &fakeScraper{
+		name:  "javdb",
+		draft: &Draft{Source: "javdb", SourceID: "abc123", Title: "JAV 标题"},
+		search: func(_ context.Context, q Query) ([]Candidate, error) {
+			if !q.Manual || q.Title != "ABP-001" || q.Number != "ABP-001" || q.Kind != KindJAVCensored {
+				t.Fatalf("jav search query = %+v", q)
+			}
+			return []Candidate{{Source: "javdb", ID: "abc123", Title: "JAV 标题"}}, nil
+		},
+	}
+	svc.SetSource(javFake)
+	delete(svc.sources, "r18dev")
+	delete(svc.sources, "dmm")
+	javItems, javSources, err := svc.SearchCandidates(ctx, javID, " ABP-001 ")
+	if err != nil {
+		t.Fatalf("jav search: %v", err)
+	}
+	if len(javItems) != 1 || javItems[0].Source != "javdb" || javItems[0].ID != "abc123" ||
+		len(javSources) != 1 || javSources[0].Status != "ok" {
+		t.Fatalf("jav items = %+v sources = %+v", javItems, javSources)
+	}
+	if out, err := svc.ScrapeCandidate(ctx, javID, "javdb", "abc123"); err != nil || out.Status != "ok" {
+		t.Fatalf("jav candidate scrape = %+v %v", out, err)
+	}
+	// A kind with no route at all (western JAV) has nothing to search.
+	westRes, err := db.Exec(`INSERT INTO work (kind, title, release_family, created_at, updated_at) VALUES ('jav', 'W', 'western', ?, ?)`, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	westID, _ := westRes.LastInsertId()
+	if _, _, err := svc.SearchCandidates(ctx, westID, "x"); !errors.Is(err, ErrManualUnsupported) {
+		t.Fatalf("western jav work err = %v", err)
 	}
 	if _, err := svc.ScrapeCandidate(ctx, movieID, "nope", "movie:1"); !errors.Is(err, ErrUnknownSource) {
 		t.Fatalf("unknown source err = %v", err)

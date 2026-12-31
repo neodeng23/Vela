@@ -11,6 +11,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
+import 'work/work_scrape_dialog.dart';
 import 'folder_image_lightbox.dart';
 import 'series_page.dart';
 import '../tag_filter.dart';
@@ -58,9 +59,7 @@ class _FoldersPageState extends State<FoldersPage> {
   bool _selecting = false;
   final Set<int> _selectedIds = <int>{};
   bool _deleting = false;
-  bool _moving = false;
   bool _ctxBusy = false;
-  int _targetLib = 0;
   LibraryScope? _boundScope;
   bool _started = false;
   String _lastFilterSig = '';
@@ -294,47 +293,35 @@ class _FoldersPageState extends State<FoldersPage> {
 
   Future<void> _moveSelected() async {
     if (_selectedIds.isEmpty) return;
-    if (_targetLib == 0) {
-      showSnack(context, '先选择目标媒体库');
-      return;
-    }
-    final target = _libraries.where((l) => l.id == _targetLib).firstOrNull;
-    final ok = await confirmAction(
-      context,
-      title: '批量移动',
-      message:
-          '把选中的 ${_selectedIds.length} 部作品的全部媒体文件移动到「${target?.name ?? _targetLib}」根目录？',
-      confirmLabel: '移动',
-    );
-    if (!ok || !mounted) return;
-    setState(() => _moving = true);
-    var failed = 0;
     final ids = _selectedIds.toList();
-    try {
-      final res = await widget.api.batchWorks(
-        action: 'move',
-        workIds: ids,
-        targetLibraryId: _targetLib,
-      );
-      final map = asMap(res);
-      failed = asInt(map['failed']);
-      if (failed == 0 && map['results'] is List) {
-        for (final r in asMapList(map['results'])) {
-          if (!asBool(r['ok'])) failed++;
-        }
-      }
-    } catch (_) {
-      failed = ids.length;
-    }
-    if (!mounted) return;
+    final ok = await showAppDialog<bool>(
+      context: context,
+      builder: (_) => MoveDialog(
+        api: widget.api,
+        title: '批量移动',
+        sourceLibraryId: _worksCtrl.libId,
+        itemLabel: '选中的 ${ids.length} 部作品的全部媒体文件',
+        onMove: (targetLibraryId, targetCid, targetPath) async {
+          final res = await widget.api.batchWorks(
+            action: 'move',
+            workIds: ids,
+            targetLibraryId: targetLibraryId,
+            targetCid: targetCid,
+            targetPath: targetPath,
+          );
+          final failed = asInt(asMap(res)['failed']);
+          if (failed > 0) {
+            throw ApiException(0, '$failed 个文件移动失败');
+          }
+        },
+      ),
+    );
+    if (ok != true || !mounted) return;
     setState(() {
-      _moving = false;
-      if (failed == 0) {
-        _selecting = false;
-        _selectedIds.clear();
-      }
+      _selecting = false;
+      _selectedIds.clear();
     });
-    showSnack(context, failed == 0 ? '已移动' : '移动完成，$failed 部失败');
+    showSnack(context, '已移动');
     _worksCtrl.load(reset: true);
   }
 
@@ -460,7 +447,14 @@ class _FoldersPageState extends State<FoldersPage> {
     if (!mounted || action == null) return;
     switch (action) {
       case 'scrape':
-        await _runCtxAction(() => _ctxScrape(w.id, w.title));
+        await _runCtxAction(
+          () => _ctxScrape(
+            workId: w.id,
+            title: w.title,
+            kind: w.kind,
+            query: w.javNumber.isNotEmpty ? w.javNumber : w.title,
+          ),
+        );
         break;
       case 'move':
         await _runCtxAction(() => _ctxMoveWork(w));
@@ -510,7 +504,14 @@ class _FoldersPageState extends State<FoldersPage> {
         await _runCtxAction(() => _ctxRenameFile(f));
         break;
       case 'scrape':
-        await _runCtxAction(() => _ctxScrape(f.workId, f.displayTitle));
+        await _runCtxAction(
+          () => _ctxScrape(
+            workId: f.workId,
+            title: f.displayTitle,
+            kind: '',
+            query: f.title,
+          ),
+        );
         break;
       case 'move':
         await _runCtxAction(() => _ctxMoveFile(f));
@@ -545,38 +546,23 @@ class _FoldersPageState extends State<FoldersPage> {
     await _refreshAfterMediaChange();
   }
 
-  Future<void> _ctxScrape(int workId, String title) async {
-    showSnack(context, '正在刮削「$title」…');
-    var ok = false;
-    String msg;
-    try {
-      final res = await widget.api.scrapeWork(workId);
-      final m = asMap(res);
-      final status = asStr(m['status']);
-      final sources = asMapList(m['sources'])
-          .map((s) {
-            final name = asStr(s['source']);
-            final st = asStr(s['status']);
-            final e = asStr(s['error']);
-            if (name.isEmpty) return '';
-            return e.isEmpty ? '$name: $st' : '$name: $st（$e）';
-          })
-          .where((e) => e.isNotEmpty)
-          .join('；');
-      if (status == 'ok') {
-        ok = true;
-        final n = m['fields'] is List ? (m['fields'] as List).length : 0;
-        msg = '刮削完成：更新 $n 个字段${sources.isEmpty ? '' : ' · $sources'}';
-      } else {
-        msg =
-            '刮削未生效：${status.isEmpty ? '未知状态' : status}${sources.isEmpty ? '' : ' · $sources'}';
-      }
-    } catch (e) {
-      msg = '刮削失败：${friendlyError(e)}';
-    }
-    if (!mounted) return;
-    showSnack(context, msg);
-    if (ok) await _refreshAfterMediaChange();
+  Future<void> _ctxScrape({
+    required int workId,
+    required String title,
+    required String kind,
+    required String query,
+  }) async {
+    await showWorkScrapeDialog(
+      context,
+      api: widget.api,
+      workId: workId,
+      kind: kind,
+      title: title,
+      query: query,
+      records: const [],
+      onDone: () {},
+    );
+    if (mounted) await _refreshAfterMediaChange();
   }
 
   Future<void> _ctxDeleteWork(WorkCard w) async {
@@ -1117,9 +1103,6 @@ class _FoldersPageState extends State<FoldersPage> {
 
   Widget _buildWorksSliver() {
     final c = _worksCtrl;
-    final targetLibId = _libraries.any((l) => l.id == _targetLib)
-        ? _targetLib
-        : null;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
@@ -1279,35 +1262,17 @@ class _FoldersPageState extends State<FoldersPage> {
                       ),
                       child: const Text('清空'),
                     ),
-                    DropdownButton<int>(
-                      value: targetLibId,
-                      hint: const Text('目标库', style: TextStyle(fontSize: 12)),
-                      dropdownColor: VelaColors.surface2,
-                      underline: const SizedBox.shrink(),
-                      isDense: true,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: VelaColors.fg,
-                      ),
-                      items: [
-                        for (final l in _libraries)
-                          DropdownMenuItem(value: l.id, child: Text(l.name)),
-                      ],
-                      onChanged: (v) => setState(() => _targetLib = v ?? 0),
-                    ),
                     OutlinedButton(
                       key: const ValueKey('folders-batch-move'),
-                      onPressed: _moving || _selectedIds.isEmpty
-                          ? null
-                          : _moveSelected,
+                      onPressed: _selectedIds.isEmpty ? null : _moveSelected,
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
-                      child: Text(_moving ? '移动中…' : '批量移动'),
+                      child: const Text('批量移动'),
                     ),
                     FilledButton.icon(
                       key: const ValueKey('folders-batch-delete'),
-                      onPressed: _deleting || _moving || _selectedIds.isEmpty
+                      onPressed: _deleting || _selectedIds.isEmpty
                           ? null
                           : _deleteSelected,
                       style: FilledButton.styleFrom(
@@ -2215,7 +2180,7 @@ class _ContentWorksController extends ChangeNotifier {
   bool singleLibrary = false;
   String initialCategory = '';
 
-  String sort = 'random';
+  String sort = 'added';
   String order = 'desc';
   int seed = Random().nextInt(99999) + 1;
   final Set<int> tagIds = <int>{};
@@ -2269,7 +2234,7 @@ class _ContentWorksController extends ChangeNotifier {
     if (!started) {
       this.libId = libId;
       this.libKind = libKind;
-      if (libKind == 'mixed' && sort == 'climax') sort = 'random';
+      if (libKind == 'mixed' && sort == 'climax') sort = 'added';
       this.singleLibrary = singleLibrary;
       this.initialCategory = initialCategory;
       category = initialCategory;
@@ -2291,7 +2256,7 @@ class _ContentWorksController extends ChangeNotifier {
       loadingMore = false;
       this.libId = libId;
       this.libKind = libKind;
-      if (libKind == 'mixed' && sort == 'climax') sort = 'random';
+      if (libKind == 'mixed' && sort == 'climax') sort = 'added';
       this.singleLibrary = singleLibrary;
       this.initialCategory = initialCategory;
       tagIds.clear();

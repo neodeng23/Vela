@@ -518,6 +518,11 @@ class ApiClient {
     );
   }
 
+  /// Uploads a custom cover image for a work (multipart field "file").
+  Future<void> uploadWorkCover(int workId, String filePath) async {
+    await _multipart('POST', '/api/works/$workId/cover', filePath: filePath);
+  }
+
   Future<Tag> tag(int id) async {
     final j = await _request('GET', '/api/tags/$id');
     return Tag.fromJson(asMap(j));
@@ -630,6 +635,10 @@ class ApiClient {
       body: {'token': token, 'fields': fields},
     );
   }
+
+  /// Link-scrapable sources for this work's kind with their own-site URLs.
+  Future<dynamic> scrapeLinks(int id) async =>
+      _request('GET', '/api/works/$id/scrape/links');
 
   Future<dynamic> scrapeSearch(int id, String query) async {
     return _request(

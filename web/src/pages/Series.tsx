@@ -379,8 +379,25 @@ export function SeriesPage() {
                   }}
                   className="relative flex cursor-pointer items-center gap-3 rounded-xl border border-white/[0.06] bg-surface px-3 py-2.5 text-left transition-colors hover:border-white/15"
                 >
-                  <span className="flex h-9 w-12 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-xs font-semibold tabular-nums text-muted">
-                    {ep.episode_number > 0 ? `E${String(ep.episode_number).padStart(2, '0')}` : '—'}
+                  <span className="relative flex h-[54px] w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-xs font-semibold tabular-nums text-muted">
+                    {ep.poster ? (
+                      <img
+                        src={ep.poster + '?w=320'}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    ) : null}
+                    <span
+                      className={
+                        ep.poster
+                          ? 'relative rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-white'
+                          : 'relative'
+                      }
+                    >
+                      {ep.episode_number > 0 ? `E${String(ep.episode_number).padStart(2, '0')}` : '—'}
+                    </span>
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-fg">{ep.title || `第 ${ep.episode_number} 集`}</div>

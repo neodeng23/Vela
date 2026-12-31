@@ -10,6 +10,7 @@ import {
   type FolderDir,
   type FolderFile,
   type Tag,
+  type WorkCard,
   type WorkFile,
   type WorkList,
 } from '../api'
@@ -19,6 +20,7 @@ import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
 import { TagFilterBar } from '../TagFilter'
+import { ScrapeDialog } from '../Scrape'
 import { useSyncUrlQuery } from '../urlSync'
 import { ImageLightbox } from './ImageLightbox'
 import { RenameFileDialog } from './work/RenameFileDialog'
@@ -364,7 +366,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   const initial = useRef(new URLSearchParams(window.location.search)).current
   const initialSort: ContentSort = CONTENT_SORTS.some((s) => s.key === initial.get('sort'))
     ? (initial.get('sort') as ContentSort)
-    : 'random'
+    : 'added'
   const [sort, setSort] = useState<ContentSort>(initialSort)
   const [order, setOrder] = useState<'asc' | 'desc'>(initial.get('order') === 'asc' ? 'asc' : 'desc')
   const [seed, setSeed] = useState<number>(() => {
@@ -387,6 +389,20 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   const scrollRestored = useRef(false)
   const firstLib = useRef(libId)
   const qc = useQueryClient()
+  const [ctxMenu, setCtxMenu] = useState<{ work: WorkCard; x: number; y: number } | null>(null)
+  const [scrapeWork, setScrapeWork] = useState<WorkCard | null>(null)
+  useEffect(() => {
+    if (!ctxMenu) return
+    const close = () => setCtxMenu(null)
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('keydown', close)
+    }
+  }, [ctxMenu])
   const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}`
 
   // 视图重置统一入口：清页数/滚动恢复标记/sessionStorage 并显式回顶。
@@ -428,7 +444,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   // 影视库不做高潮次数（详情页也不显示）
   const sorts = CONTENT_SORTS.filter((s) => !(s.key === 'climax' && libKind === 'mixed'))
   useEffect(() => {
-    if (libKind === 'mixed' && sort === 'climax') setSort('random')
+    if (libKind === 'mixed' && sort === 'climax') setSort('added')
   }, [libKind, sort])
 
   const list = useInfiniteQuery({
@@ -668,8 +684,48 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
           加载失败：{(list.error as Error).message}
         </div>
       ) : (
-        <PosterGrid works={items} />
+        <PosterGrid
+          works={items}
+          onWorkContextMenu={(e, w) => {
+            e.preventDefault()
+            setCtxMenu({ work: w, x: Math.min(e.clientX, window.innerWidth - 140), y: Math.min(e.clientY, window.innerHeight - 60) })
+          }}
+        />
       )}
+      {ctxMenu ? (
+        <div
+          role="menu"
+          className="fixed z-50 min-w-[120px] overflow-hidden rounded-lg border border-white/10 bg-surface py-1 shadow-xl"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              const w = ctxMenu.work
+              setCtxMenu(null)
+              setScrapeWork(w)
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg hover:bg-surface2"
+          >
+            刮削
+          </button>
+        </div>
+      ) : null}
+      {scrapeWork ? (
+        <ScrapeDialog
+          workId={scrapeWork.id}
+          kind={scrapeWork.kind}
+          title={scrapeWork.title}
+          records={[]}
+          initialQuery={scrapeWork.jav_number || scrapeWork.title}
+          onClose={() => setScrapeWork(null)}
+          onDone={() => {
+            void qc.invalidateQueries({ queryKey: ['content-works'] })
+          }}
+        />
+      ) : null}
       <div ref={setSentinel} aria-hidden className="h-px" />
       {list.isFetchingNextPage ? (
         <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div>

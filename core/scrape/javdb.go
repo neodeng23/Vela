@@ -197,15 +197,25 @@ func (j *JavDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
 		}
 		return []Candidate{{Source: "javdb", ID: m[1], Title: m[1]}}, nil
 	}
-	if strings.TrimSpace(q.Number) == "" {
+	term := strings.TrimSpace(q.Number)
+	want := numberKey(q.Number)
+	if q.Manual {
+		// Interactive search from the scrape dialog: the user may type a
+		// free-text title instead of a number; all hits are offered and the
+		// user picks one (no number filter, no auto-pick).
+		if t := strings.TrimSpace(q.Title); t != "" {
+			term = t
+		}
+		want = ""
+	}
+	if term == "" {
 		return nil, nil
 	}
-	page, err := j.get(ctx, "/search?"+url.Values{"q": {q.Number}, "f": {"all"}}.Encode(), true)
+	page, err := j.get(ctx, "/search?"+url.Values{"q": {term}, "f": {"all"}}.Encode(), true)
 	if err != nil {
 		return nil, err
 	}
 	var out []Candidate
-	want := numberKey(q.Number)
 	for _, m := range jdbSearchItem.FindAllStringSubmatch(page, 20) {
 		id, title, number := m[1], stripTags(m[2]), strings.TrimSpace(m[3])
 		if want != "" && numberKey(number) != want {

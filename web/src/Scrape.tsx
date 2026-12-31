@@ -231,9 +231,13 @@ type ScrapeDialogProps = {
   kind: string
   title: string
   records: { source: string; status: string; scraped_at?: string; message?: string }[]
+  /** Prefill for the name search tab (JAV number or title). */
+  initialQuery?: string
   onClose: () => void
   onDone: () => void
 }
+
+type ScrapeLink = { source: string; url: string }
 
 /**
  * Scrape dialog opened from the "刮削" button in the media-source row: link
@@ -241,7 +245,7 @@ type ScrapeDialogProps = {
  * Unlike the old inline box it never reloads the page, so the result of every
  * action (including source errors / cooldowns) stays visible.
  */
-export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: ScrapeDialogProps) {
+export function ScrapeDialog({ workId, kind, title, records, initialQuery, onClose, onDone }: ScrapeDialogProps) {
   const [url, setUrl] = useState('')
   const [source, setSource] = useState('')
   const [msg, setMsg] = useState('')
@@ -251,6 +255,14 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const isFilm = kind === 'movie' || kind === 'series'
   const sources = useQuerySources()
+  const [tab, setTab] = useState<'name' | 'link'>('name')
+  const links = useQuery({
+    queryKey: ['scrape-links', workId],
+    enabled: !isFilm,
+    queryFn: () => api<{ items: ScrapeLink[] }>(`/api/works/${workId}/scrape/links`),
+  })
+  const linkItems = links.data?.items ?? []
+  const activeLink = linkItems.find((i) => i.source === source) ?? linkItems[0] ?? null
 
   const setMessage = (text: string, k: 'ok' | 'warn' | 'err' = 'ok') => {
     setMsg(text)
@@ -330,6 +342,184 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
   }
 
   const msgCls = msgKind === 'err' ? 'text-red-300' : msgKind === 'warn' ? 'text-amber-300' : 'text-muted'
+
+  const previewSection = preview ? (
+      <section className="rounded-xl border border-white/10 bg-bg/60 p-3">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="text-[13px] font-semibold text-fg">手动刮削预览</span>
+          {preview.sources.map((s) => (
+            <span key={s.source} className="rounded bg-surface2 px-2 py-0.5 text-muted" title={s.error || ''}>
+              {s.source}: {s.status}
+            </span>
+          ))}
+          {preview.token ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, f.changed])))}
+                className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+              >
+                只勾变更
+              </button>
+              <button
+                type="button"
+                onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, true])))}
+                className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyPreview()}
+                disabled={busy !== ''}
+                className="ml-auto rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
+              >
+                {busy === 'apply' ? '应用中…' : `应用勾选（${preview.fields.filter((f) => checked[f.key]).length}）`}
+              </button>
+            </>
+          ) : null}
+        </div>
+        {preview.fields.length === 0 ? (
+          <div className="text-muted">{preview.message || '没有可预览的字段'}</div>
+        ) : (
+          <div className="max-h-72 space-y-0.5 overflow-auto">
+            {preview.fields.map((f) => (
+              <label
+                key={f.key}
+                className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-surface/60"
+              >
+                <input
+                  type="checkbox"
+                  checked={!!checked[f.key]}
+                  onChange={() => setChecked((c) => ({ ...c, [f.key]: !c[f.key] }))}
+                  className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-accent)]"
+                />
+                <span className="w-16 shrink-0 text-muted">{FIELD_LABELS[f.key] || f.key}</span>
+                <span className="min-w-0 flex-1 truncate text-dim line-through decoration-white/20" title={fmtPreviewValue(f.current)}>
+                  {fmtPreviewValue(f.current)}
+                </span>
+                <span className="shrink-0">→</span>
+                <span className={`min-w-0 flex-1 truncate ${f.changed ? 'text-fg' : 'text-muted'}`} title={fmtPreviewValue(f.proposed)}>
+                  {fmtPreviewValue(f.proposed)}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </section>
+  ) : null
+
+  const tabCls = (active: boolean) =>
+    `h-8 rounded-full px-3.5 text-xs transition-colors ${active ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'}`
+
+  if (!isFilm) {
+    return (
+      <Modal
+        open
+        title="刮削"
+        subtitle={
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="max-w-[26rem] truncate">{title}</span>
+            {records.length === 0 ? <span>· 暂无刮削记录</span> : null}
+            {records.map((r) => (
+              <span key={r.source} className="rounded bg-surface2 px-1.5 py-0.5 text-[10px]" title={r.message || ''}>
+                {r.source}: {r.status}
+              </span>
+            ))}
+          </span>
+        }
+        onClose={onClose}
+        widthClass="max-w-2xl"
+      >
+        <div className="space-y-4 text-xs">
+          <div role="tablist" aria-label="刮削方式" className="flex items-center gap-1.5 border-b border-white/[0.06] pb-2">
+            <button type="button" role="tab" aria-selected={tab === 'name'} onClick={() => setTab('name')} className={tabCls(tab === 'name')}>
+              名称搜索
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'link'} onClick={() => setTab('link')} className={tabCls(tab === 'link')}>
+              链接搜索
+            </button>
+          </div>
+          {tab === 'name' ? (
+            <ManualScrapePanel
+              workId={workId}
+              kind={kind}
+              initialQuery={(initialQuery || '').trim() || title}
+              onDone={() => {
+                onDone()
+                onClose()
+              }}
+            />
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted">刮削源</span>
+                <select
+                  value={activeLink?.source ?? ''}
+                  onChange={(e) => setSource(e.target.value)}
+                  aria-label="刮削源"
+                  className="h-9 rounded-lg border border-white/10 bg-bg px-2 text-xs text-fg outline-none focus:border-white/30"
+                >
+                  {linkItems.map((i) => (
+                    <option key={i.source} value={i.source}>
+                      {i.source}
+                    </option>
+                  ))}
+                </select>
+                {activeLink ? (
+                  <a
+                    href={activeLink.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex h-9 items-center gap-1 rounded-full border border-white/15 px-3 text-xs text-accent transition-colors hover:text-fg"
+                  >
+                    打开 {activeLink.source} 搜作品 ↗
+                  </a>
+                ) : null}
+              </div>
+              <div className="text-muted">到站点里搜到对应作品后，把作品页地址填到下面，再点「通过此地址获取」。</div>
+              <div className="flex items-center gap-2">
+                <input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="粘贴作品页 URL"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-bg px-2.5 text-xs text-fg outline-none focus:border-white/30"
+                />
+                <button
+                  type="button"
+                  onClick={() => void runScrape(true)}
+                  disabled={!url.trim() || busy !== ''}
+                  className="h-9 shrink-0 rounded-full bg-accent px-4 text-xs font-medium text-white disabled:opacity-40"
+                >
+                  {busy === 'apply' && url.trim() ? '获取中…' : '通过此地址获取'}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+            <button
+              type="button"
+              onClick={() => void doPreview()}
+              disabled={busy !== ''}
+              className="h-8 rounded-full border border-white/15 px-3.5 text-xs text-muted hover:text-fg disabled:opacity-40"
+            >
+              {busy === 'preview' ? '预览中…' : '预览字段'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runScrape(false)}
+              disabled={busy !== ''}
+              className="h-8 rounded-full border border-white/15 px-3.5 text-xs text-muted hover:text-fg disabled:opacity-40"
+            >
+              按路由重新刮削
+            </button>
+            {msg ? <span className={msgCls}>{msg}</span> : null}
+          </div>
+          {previewSection}
+        </div>
+      </Modal>
+    )
+  }
 
   return (
     <Modal
@@ -417,71 +607,7 @@ export function ScrapeDialog({ workId, kind, title, records, onClose, onDone }: 
           <div className={`mt-2 min-h-4 leading-relaxed ${msgCls}`}>{msg}</div>
         </section>
 
-        {preview ? (
-          <section className="rounded-xl border border-white/10 bg-bg/60 p-3">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-semibold text-fg">手动刮削预览</span>
-              {preview.sources.map((s) => (
-                <span key={s.source} className="rounded bg-surface2 px-2 py-0.5 text-muted" title={s.error || ''}>
-                  {s.source}: {s.status}
-                </span>
-              ))}
-              {preview.token ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, f.changed])))}
-                    className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
-                  >
-                    只勾变更
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChecked(Object.fromEntries(preview.fields.map((f) => [f.key, true])))}
-                    className="rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-muted hover:text-fg"
-                  >
-                    全选
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void applyPreview()}
-                    disabled={busy !== ''}
-                    className="ml-auto rounded-full bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-40"
-                  >
-                    {busy === 'apply' ? '应用中…' : `应用勾选（${preview.fields.filter((f) => checked[f.key]).length}）`}
-                  </button>
-                </>
-              ) : null}
-            </div>
-            {preview.fields.length === 0 ? (
-              <div className="text-muted">{preview.message || '没有可预览的字段'}</div>
-            ) : (
-              <div className="max-h-72 space-y-0.5 overflow-auto">
-                {preview.fields.map((f) => (
-                  <label
-                    key={f.key}
-                    className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-surface/60"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!!checked[f.key]}
-                      onChange={() => setChecked((c) => ({ ...c, [f.key]: !c[f.key] }))}
-                      className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-accent)]"
-                    />
-                    <span className="w-16 shrink-0 text-muted">{FIELD_LABELS[f.key] || f.key}</span>
-                    <span className="min-w-0 flex-1 truncate text-dim line-through decoration-white/20" title={fmtPreviewValue(f.current)}>
-                      {fmtPreviewValue(f.current)}
-                    </span>
-                    <span className="shrink-0">→</span>
-                    <span className={`min-w-0 flex-1 truncate ${f.changed ? 'text-fg' : 'text-muted'}`} title={fmtPreviewValue(f.proposed)}>
-                      {fmtPreviewValue(f.proposed)}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </section>
-        ) : null}
+        {previewSection}
       </div>
     </Modal>
   )

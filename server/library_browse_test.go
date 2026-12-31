@@ -31,6 +31,7 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 	_ = epFile
 	_ = ep2
 	_ = ep3
+	epStill := mustInsert(t, db, `INSERT INTO image (kind, work_id, path, created_at) VALUES ('still', ?, 'images/work_x/still.jpg', ?)`, ep1, now)
 
 	h := s.routes()
 	rec := doRequest(h, http.MethodGet, "/api/libraries/"+itoa(libID)+"/categories", "")
@@ -73,6 +74,12 @@ func TestLibraryCategoriesAndSeries(t *testing.T) {
 	}
 	if got := series.Seasons[0].Episodes[0].RelativePath; got != "国剧/国产剧集/E01.mp4" {
 		t.Fatalf("episode relative_path = %q", got)
+	}
+	if got := series.Seasons[0].Episodes[0].Poster; got != "/image/"+strconv.FormatInt(epStill, 10) {
+		t.Fatalf("episode still poster = %q", got)
+	}
+	if got := series.Seasons[0].Episodes[1].Poster; got != "" {
+		t.Fatalf("episode without still poster = %q, want empty", got)
 	}
 
 	rec = doRequest(h, http.MethodGet, "/api/works/"+itoa(ep1), "")

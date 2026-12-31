@@ -94,6 +94,9 @@ type dmmContent struct {
 var (
 	dmmCodeRe = regexp.MustCompile(`^(\d{3})?([A-Z]{2,8})-?(\d{1,5})([A-Z]{0,2})$`)
 	dmmCIDRe  = regexp.MustCompile(`^(?:h_\d+|\d+)?([a-z]+)(\d+)([a-z]*)$`)
+	// dmmURLIDRe extracts the content id from a DMM work page URL:
+	// video.dmm.co.jp/av/content/?id=ssis00123 or …/detail/=/cid=ssis00123/.
+	dmmURLIDRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*dmm\.co\.jp/\S*?(?:[?&]id=|[?&/]cid=)([a-z0-9_]+)`)
 )
 
 func dmmCodeParts(code string) (prefix, letters, num, suffix string, ok bool) {
@@ -270,6 +273,15 @@ func dmmContentNumber(c *dmmContent) string {
 }
 
 func (d *DMM) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		// Link scrape: a DMM work page (video.dmm.co.jp/av/content/?id=… or the
+		// legacy dmm.co.jp/…/detail/=/cid=…) names the content id directly.
+		m := dmmURLIDRe.FindStringSubmatch(u)
+		if m == nil {
+			return nil, nil
+		}
+		return []Candidate{{Source: "dmm", ID: m[1]}}, nil
+	}
 	if strings.TrimSpace(q.Number) == "" {
 		return nil, nil
 	}

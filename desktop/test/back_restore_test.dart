@@ -321,6 +321,13 @@ void main() {
             find.textContaining('片').evaluate().isNotEmpty,
       );
       await _pumpReal(tester, 500);
+      // 默认排序已改为入库时间；这里显式切到随机排序验证 seed 保持。
+      tester
+          .widget<DropdownButton<String>>(
+            find.byType(DropdownButton<String>).first,
+          )
+          .onChanged!('random');
+      await _pumpReal(tester, 500);
       final seedsBefore = _seeds(mock.worksRequests, '8');
       expect(seedsBefore, isNotEmpty);
 
@@ -420,6 +427,13 @@ void main() {
             find.byType(FoldersPage).evaluate().isNotEmpty &&
             find.textContaining('片').evaluate().isNotEmpty,
       );
+      await _pumpReal(tester, 500);
+      // 默认排序已改为入库时间；这里显式切到随机排序验证「同 seed 重拉」。
+      tester
+          .widget<DropdownButton<String>>(
+            find.byType(DropdownButton<String>).first,
+          )
+          .onChanged!('random');
       await _pumpReal(tester, 500);
       final seedsBefore = _seeds(mock.worksRequests, '8');
       final firstCard = tester

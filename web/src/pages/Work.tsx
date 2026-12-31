@@ -320,6 +320,7 @@ export function WorkPage() {
           kind={w.kind}
           title={w.title}
           records={w.scrape_records ?? []}
+          initialQuery={w.jav_number || w.title}
           onClose={() => setScrapeOpen(false)}
           onDone={() => qc.invalidateQueries({ queryKey: ['work', workId] })}
         />

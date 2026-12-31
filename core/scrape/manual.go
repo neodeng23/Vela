@@ -9,9 +9,9 @@ import (
 )
 
 // ErrManualUnsupported / ErrManualQueryRequired / ErrManualCandidateRequired
-// guard the manual scrape dialog for movie / series works.
+// guard the manual scrape dialog.
 var (
-	ErrManualUnsupported       = errors.New("scrape: manual name search supports movie and series works only")
+	ErrManualUnsupported       = errors.New("scrape: no manual search source for this work kind")
 	ErrManualQueryRequired     = errors.New("scrape: query is required")
 	ErrManualCandidateRequired = errors.New("scrape: candidate source and id are required")
 )
@@ -35,8 +35,10 @@ type CandidateSource struct {
 }
 
 // SearchCandidates runs the name the user typed in the manual scrape dialog
-// against the sources routed for the work's kind (movie / series). It never
-// filters by year and never auto-picks: the user chooses from the hits.
+// against the sources routed for the work's kind. Movie/series search by
+// title; JAV kinds use the text as the number/code (free text falls back to
+// JavDB's full-text search). It never filters by year and never auto-picks:
+// the user chooses from the hits.
 func (s *Service) SearchCandidates(ctx context.Context, workID int64, query string) ([]ManualCandidate, []CandidateSource, error) {
 	w, err := s.Q.GetWork(ctx, workID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,7 +48,7 @@ func (s *Service) SearchCandidates(ctx context.Context, workID int64, query stri
 		return nil, nil, err
 	}
 	kind := classify(w)
-	if kind != KindMovie && kind != KindSeries {
+	if kind == "" || len(s.Route(kind)) == 0 {
 		return nil, nil, ErrManualUnsupported
 	}
 	query = strings.TrimSpace(query)
@@ -69,7 +71,11 @@ func (s *Service) SearchCandidates(ctx context.Context, workID int64, query stri
 			continue
 		}
 		qctx := withRequestBudget(ctx, pol.MaxRequests)
-		cands, err := sc.Search(qctx, Query{Kind: kind, Title: query})
+		q := Query{Kind: kind, Title: query, Manual: true}
+		if kind != KindMovie && kind != KindSeries {
+			q.Number = query
+		}
+		cands, err := sc.Search(qctx, q)
 		if err != nil {
 			cs.Status = "error"
 			cs.Error = err.Error()

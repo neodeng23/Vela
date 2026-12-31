@@ -290,7 +290,7 @@ void main() {
               tester
                   .widget<DropdownButton<String>>(_sortDropdownFinder())
                   .value,
-              'random',
+              'added',
             );
 
             // 切到评分排序（产生多条数据以便滚动）。
@@ -621,20 +621,17 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(flutterErrors, isEmpty);
 
-            // 批量移动到库 2。
-            final targetDropdown = find.byType(DropdownButton<int>);
-            expect(targetDropdown, findsOneWidget);
-            tester.widget<DropdownButton<int>>(targetDropdown).onChanged!(2);
-            await tester.pump();
-
+            // 批量移动：点按钮弹选择弹窗，选目标媒体库（+文件夹）后提交。
             await tester.tap(find.byKey(const ValueKey('folders-batch-move')));
-            await _waitUntil(
-              tester,
-              () =>
-                  find.widgetWithText(FilledButton, '移动').evaluate().isNotEmpty,
-            );
-            await _pumpReal(tester, 250);
-            await tester.tap(find.widgetWithText(FilledButton, '移动').last);
+            await _pumpReal(tester, 500);
+            expect(find.text('移动到此处'), findsOneWidget);
+            final targetDropdown = find.byType(DropdownButtonFormField<int>);
+            expect(targetDropdown, findsOneWidget);
+            await tester.tap(targetDropdown);
+            await _pumpReal(tester, 400);
+            await tester.tap(find.text('库2（local）').last);
+            await _pumpReal(tester, 400);
+            await tester.tap(find.text('移动到此处'));
             await _waitUntil(tester, () => mock.batchRequests.isNotEmpty);
             final moveBody = mock.batchRequests.first;
             expect(moveBody['action'], 'move');

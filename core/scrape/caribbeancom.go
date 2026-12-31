@@ -95,12 +95,24 @@ func decodeCaribBody(body []byte) string {
 // Search has no search endpoint: the page URL is built from the code, and
 // only "-" date codes belong to this studio.
 func (c *Caribbeancom) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		// Link scrape: https://www.caribbeancom.com/moviepages/<code>/index.html
+		if m := caribURLCodeRe.FindStringSubmatch(u); m != nil {
+			code := strings.TrimSpace(m[1])
+			if caribCodeRe.MatchString(code) {
+				return []Candidate{{Source: "caribbeancom", ID: code, Title: code}}, nil
+			}
+		}
+		return nil, nil
+	}
 	code := strings.TrimSpace(q.Number)
 	if !caribCodeRe.MatchString(code) {
 		return nil, nil
 	}
 	return []Candidate{{Source: "caribbeancom", ID: code, Title: code}}, nil
 }
+
+var caribURLCodeRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*caribbeancom\.com/moviepages/([A-Za-z0-9_-]+)`)
 
 func (c *Caribbeancom) Fetch(ctx context.Context, cand Candidate) (*Draft, error) {
 	code := strings.TrimSpace(cand.ID)

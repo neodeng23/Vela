@@ -58,12 +58,24 @@ var onePondoCodeRe = regexp.MustCompile(`^(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3
 // Search has no search endpoint: the JSON lookup is by code, and only "_"
 // date codes belong to this studio, so the query itself is the candidate.
 func (o *OnePondo) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		// Link scrape: https://www.1pondo.tv/movies/<code>/ names the code.
+		if m := onepondoURLCodeRe.FindStringSubmatch(u); m != nil {
+			code := strings.TrimSpace(m[1])
+			if onePondoCodeRe.MatchString(code) {
+				return []Candidate{{Source: "1pondo", ID: code, Title: code}}, nil
+			}
+		}
+		return nil, nil
+	}
 	code := strings.TrimSpace(q.Number)
 	if !onePondoCodeRe.MatchString(code) {
 		return nil, nil
 	}
 	return []Candidate{{Source: "1pondo", ID: code, Title: code}}, nil
 }
+
+var onepondoURLCodeRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*1pondo\.tv/movies/([A-Za-z0-9_]+)`)
 
 // flexFloat accepts a JSON number or a numeric string.
 type flexFloat float64

@@ -32,6 +32,24 @@ export function WorkHero({
   const [descExpanded, setDescExpanded] = useState(false)
   const [descClamped, setDescClamped] = useState(false)
   const descRef = useRef<HTMLParagraphElement>(null)
+  const coverInputRef = useRef<HTMLInputElement>(null)
+  const [coverBusy, setCoverBusy] = useState(false)
+  const [coverErr, setCoverErr] = useState('')
+  const uploadCover = async (file: File) => {
+    setCoverBusy(true)
+    setCoverErr('')
+    try {
+      const fd = new FormData()
+      fd.append('file', file, file.name)
+      const res = await fetch(`/api/works/${work.id}/cover`, { method: 'POST', body: fd })
+      if (!res.ok) throw new Error((await res.text()).slice(0, 160))
+      await qc.invalidateQueries({ queryKey: ['work', String(work.id)] })
+    } catch (e) {
+      setCoverErr('上传封面失败：' + (e as Error).message)
+    } finally {
+      setCoverBusy(false)
+    }
+  }
   useEffect(() => {
     // 折叠态才能测出是否超过 4 行；展开后保持之前的结果（否则 scrollHeight == clientHeight 会把「收起」吞掉）。
     if (descExpanded) return
@@ -172,6 +190,26 @@ export function WorkHero({
             >
               {editing ? '取消编辑' : '编辑字段'}
             </button>
+            <button
+              type="button"
+              onClick={() => coverInputRef.current?.click()}
+              disabled={coverBusy}
+              className="flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm text-fg transition-colors hover:bg-white/10 disabled:opacity-50"
+            >
+              {coverBusy ? '上传中…' : '上传封面'}
+            </button>
+            <input
+              ref={coverInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void uploadCover(f)
+              }}
+            />
+            {coverErr ? <span className="text-xs text-red-300">{coverErr}</span> : null}
           </div>
           <UserDims work={work} onChanged={() => qc.invalidateQueries({ queryKey: ['work', String(work.id)] })} />
           {work.kind === 'jav' || (work.tags && work.tags.length > 0) ? (

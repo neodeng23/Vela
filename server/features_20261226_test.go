@@ -348,9 +348,9 @@ func TestScrapeManualSearchAndCandidate(t *testing.T) {
 	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(workID)+"/scrape/candidate", `{"source":"tmdb","id":""}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty candidate = %d", rec.Code)
 	}
-	javID := mustInsert(t, db, `INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav','X','ABC-001',?,?)`, now, now)
+	javID := mustInsert(t, db, `INSERT INTO work (kind, title, release_family, jav_number, created_at, updated_at) VALUES ('jav','W','western','ABC-001',?,?)`, now, now)
 	if rec = doRequest(h, http.MethodPost, "/api/works/"+itoa(javID)+"/scrape/search", `{"query":"x"}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("jav search = %d", rec.Code)
+		t.Fatalf("unsupported jav search = %d", rec.Code)
 	}
 	if rec = doRequest(h, http.MethodPost, "/api/works/999999/scrape/search", `{"query":"x"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown work = %d", rec.Code)

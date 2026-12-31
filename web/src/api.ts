@@ -129,6 +129,8 @@ export type SeriesEpisode = {
   finished?: boolean
   file_id?: number
   relative_path?: string
+  /** Episode still (scraped from TMDB) when one exists. */
+  poster?: string
 }
 
 export type SeriesSeason = {

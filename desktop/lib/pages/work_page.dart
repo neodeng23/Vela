@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../file_picker.dart';
 import '../models.dart';
 import '../resume.dart';
 import '../shell_navigation.dart';
@@ -14,12 +15,11 @@ import 'folders_page.dart';
 import 'entity_page.dart';
 import 'player_page.dart';
 import 'series_page.dart';
+import 'work/work_scrape_dialog.dart';
 
 part 'work/media_sources.dart';
 part 'work/edit_panel.dart';
-part 'work/scrape_panel.dart';
 part 'work/dialogs.dart';
-part 'work/manual_scrape_dialog.dart';
 part 'work/user_dims.dart';
 part 'work/climax_button.dart';
 part 'work/decrack_toggle.dart';
@@ -59,6 +59,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   SeriesDetail? _seriesDetail;
   MediaFileRef? _activeFile;
   bool _editing = false;
+  bool _uploadingCover = false;
   bool _descExpanded = false;
   bool _redirecting = false;
   bool _autoplayConsumed = false;
@@ -661,6 +662,16 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 icon: const Icon(Icons.edit_outlined, size: 16),
                                 label: Text(_editing ? '取消编辑' : '编辑字段'),
                               ),
+                              OutlinedButton.icon(
+                                onPressed: _uploadingCover
+                                    ? null
+                                    : () => _uploadCover(d),
+                                icon: const Icon(
+                                  Icons.image_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(_uploadingCover ? '上传中…' : '上传封面'),
+                              ),
                               _DetailTrackMenu(
                                 icon: Icons.subtitles_outlined,
                                 label: '字幕',
@@ -866,52 +877,33 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     );
   }
 
+  Future<void> _uploadCover(WorkDetail d) async {
+    final path = await pickImageFile();
+    if (path == null || !mounted) return;
+    setState(() => _uploadingCover = true);
+    try {
+      await widget.api.uploadWorkCover(d.id, path);
+      if (mounted) showSnack(context, '已更新封面');
+      await _load(silent: true);
+    } catch (e) {
+      if (mounted) showSnack(context, '上传封面失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _uploadingCover = false);
+    }
+  }
+
   Future<void> _openScrapeDialog(WorkDetail d) async {
-    await showAppDialog<void>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: VelaColors.surface,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820, maxHeight: 720),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      '刮削',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      icon: const Icon(Icons.close, size: 18),
-                    ),
-                  ],
-                ),
-                _ScrapePanel(
-                  api: widget.api,
-                  workId: d.id,
-                  kind: d.kind,
-                  title: d.title,
-                  records: d.scrapeRecords,
-                  onDone: () {
-                    _load(silent: true);
-                    if (dialogContext.mounted)
-                      Navigator.of(dialogContext).pop();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    await showWorkScrapeDialog(
+      context,
+      api: widget.api,
+      workId: d.id,
+      kind: d.kind,
+      title: d.title,
+      query: d.javNumber,
+      records: d.scrapeRecords,
+      onDone: () {
+        _load(silent: true);
+      },
     );
   }
 }

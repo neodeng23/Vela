@@ -464,7 +464,7 @@ void main() {
     });
   });
 
-  testWidgets('修复 D6：切到 mixed 库排序回落 random 不抛 DropdownButton 越界', (
+  testWidgets('修复 D6：切到 mixed 库排序回落 added 不抛 DropdownButton 越界', (
     tester,
   ) async {
     _setupPaths();
@@ -496,8 +496,8 @@ void main() {
       final ddAfter = tester.widget<DropdownButton<String>>(
         find.byType(DropdownButton<String>).first,
       );
-      expect(ddAfter.value, 'random');
-      expect(mock.workRequests.last['sort'], 'random');
+      expect(ddAfter.value, 'added');
+      expect(mock.workRequests.last['sort'], 'added');
     });
   });
 

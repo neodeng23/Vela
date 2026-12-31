@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -121,7 +122,17 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	return nil
 }
 
+var tmdbURLRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*themoviedb\.org/(?:(?:[a-z]{2}(?:-[a-z]{2})?)/)?(movie|tv)/(\d+)`)
+
 func (t *TMDB) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		// Link scrape: https://www.themoviedb.org/movie/<id> or /tv/<id>
+		m := tmdbURLRe.FindStringSubmatch(u)
+		if m == nil {
+			return nil, nil
+		}
+		return []Candidate{{Source: "tmdb", ID: m[1] + ":" + m[2]}}, nil
+	}
 	if strings.TrimSpace(q.Title) == "" {
 		return nil, nil
 	}

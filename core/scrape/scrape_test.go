@@ -1946,3 +1946,58 @@ func TestServiceScrapeSeriesMergesTmdbConflict(t *testing.T) {
 		t.Fatalf("movie conflict err = %v", err)
 	}
 }
+
+
+// TestScrapeURLHostsAndSourceURLs: every link-capable source maps its work-page
+// URL host to the source and turns the pasted URL into exactly its candidate.
+func TestScrapeURLHostsAndSourceURLs(t *testing.T) {
+	hostCases := map[string]string{
+		"https://javdb.com/v/33VQ3": "javdb",
+		"https://www.javbus.com/SSIS-001": "javbus",
+		"https://video.dmm.co.jp/av/content/?id=ssis00123": "dmm",
+		"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00123/": "dmm",
+		"https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/": "r18dev",
+		"https://www.1pondo.tv/movies/010119_001/": "onepondo",
+		"https://www.caribbeancom.com/moviepages/010119-001/index.html": "caribbeancom",
+		"https://fc2cmadb.com/articles/1234567": "fc2cmadb",
+		"https://www.themoviedb.org/movie/550": "tmdb",
+		"https://www.themoviedb.org/tv/1399/season/1": "tmdb",
+	}
+	for raw, want := range hostCases {
+		got, ok := sourceForURL(raw)
+		if !ok || got != want {
+			t.Fatalf("sourceForURL(%q) = %q,%v want %q", raw, got, ok, want)
+		}
+	}
+	if _, ok := sourceForURL("https://example.com/v/x"); ok {
+		t.Fatalf("example.com should stay unsupported")
+	}
+
+	dir := t.TempDir()
+	cases := []struct {
+		src    Source
+		url    string
+		wantID string
+	}{
+		{NewJavDB(dir), "https://javdb.com/v/33VQ3", "33VQ3"},
+		{NewJavBus(dir, func(context.Context) string { return "" }), "https://www.javbus.com/SSIS-001", "SSIS-001"},
+		{NewDMM(dir), "https://video.dmm.co.jp/av/content/?id=ssis00123", "ssis00123"},
+		{NewR18Dev(dir), "https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/", "SSIS-001"},
+		{NewOnePondo(dir), "https://www.1pondo.tv/movies/010119_001/", "010119_001"},
+		{NewCaribbeancom(dir), "https://www.caribbeancom.com/moviepages/010119-001/index.html", "010119-001"},
+		{NewFC2CMADB(dir), "https://fc2cmadb.com/articles/1234567", "1234567"},
+		{NewTMDB(func(context.Context) string { return defaultTMDBKey }, dir), "https://www.themoviedb.org/movie/550", "movie:550"},
+		{NewTMDB(func(context.Context) string { return defaultTMDBKey }, dir), "https://www.themoviedb.org/tv/1399", "tv:1399"},
+	}
+	for _, c := range cases {
+		cands, err := c.src.Search(context.Background(), Query{URL: c.url})
+		if err != nil || len(cands) != 1 || cands[0].ID != c.wantID {
+			t.Fatalf("%s Search(URL=%s) = %+v, %v; want id %s", c.src.Name(), c.url, cands, err, c.wantID)
+		}
+		// An unrelated URL for the same source yields no candidate.
+		cands, err = c.src.Search(context.Background(), Query{URL: "https://example.com/nope"})
+		if err != nil || len(cands) != 0 {
+			t.Fatalf("%s Search(garbage URL) = %+v, %v; want none", c.src.Name(), cands, err)
+		}
+	}
+}

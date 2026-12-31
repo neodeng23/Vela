@@ -8,9 +8,30 @@ import (
 	"github.com/neodeng23/Vela/core/scrape"
 )
 
-// handleScrapeSearch powers the manual scrape dialog for movie / series
-// works: the user typed a name, the response lists the candidates of every
-// routed source so the user can pick one.
+// handleScrapeLinks lists, for the work's kind, the sources that accept a
+// pasted work-page URL together with the URL to open on the source's own site
+// (the link-scrape tab of the scrape dialog shows it for the chosen source).
+func (s *server) handleScrapeLinks(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid work id")
+		return
+	}
+	items, err := s.scrapeService().WorkLinks(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, scrape.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "work not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// handleScrapeSearch powers the manual scrape dialog: the user typed a name,
+// the response lists the candidates of every routed source so the user can
+// pick one.
 func (s *server) handleScrapeSearch(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {

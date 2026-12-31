@@ -236,6 +236,8 @@ type seriesEpisodeJSON struct {
 	Finished      bool   `json:"finished,omitempty"`
 	FileID        int64  `json:"file_id,omitempty"`
 	RelativePath  string `json:"relative_path,omitempty"`
+	// Poster is the episode still (scraped from TMDB) when one exists.
+	Poster string `json:"poster,omitempty"`
 }
 
 type seriesSeasonJSON struct {
@@ -338,7 +340,8 @@ SELECT ew.id, ew.title, COALESCE(ew.episode_number, 0), COALESCE(ew.season_id, 0
        COALESCE(ew.duration_sec, COALESCE((SELECT mf.duration_sec FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 ORDER BY mf.id LIMIT 1), 0), 0),
        COALESCE(p.position_sec, 0), COALESCE(p.duration_sec, 0), COALESCE(p.finished, 0),
        COALESCE((SELECT mf.id FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), 0),
-       COALESCE((SELECT mf.relative_path FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), '')
+       COALESCE((SELECT mf.relative_path FROM media_file mf WHERE mf.work_id = ew.id AND mf.valid = 1 AND mf.file_kind = 'video' ORDER BY mf.id LIMIT 1), ''),
+       COALESCE((SELECT i.id FROM image i WHERE i.work_id = ew.id AND i.kind IN ('still', 'poster') ORDER BY CASE i.kind WHEN 'still' THEN 0 ELSE 1 END, i.id LIMIT 1), 0)
 FROM work ew
 LEFT JOIN season s ON s.id = ew.season_id
 LEFT JOIN play_progress p ON p.work_id = ew.id
@@ -355,14 +358,18 @@ ORDER BY COALESCE(s.season_number, 0) ASC, COALESCE(ew.episode_number, 0) ASC, e
 		var seasonID, seasonNumber int64
 		var seasonName string
 		var pos, pdur, finished int64
+		var posterID int64
 		if err := rows.Scan(&ep.ID, &ep.Title, &ep.EpisodeNumber, &seasonID, &seasonNumber, &seasonName,
-			&ep.DurationSec, &pos, &pdur, &finished, &ep.FileID, &ep.RelativePath); err != nil {
+			&ep.DurationSec, &pos, &pdur, &finished, &ep.FileID, &ep.RelativePath, &posterID); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		ep.PositionSec = pos
 		ep.ProgressDur = pdur
 		ep.Finished = finished != 0
+		if posterID > 0 {
+			ep.Poster = posterURL(posterID)
+		}
 		idx, ok := seasonIndex[seasonID]
 		if !ok {
 			out.Seasons = append(out.Seasons, seriesSeasonJSON{ID: seasonID, SeasonNumber: seasonNumber, Name: seasonName, Episodes: []seriesEpisodeJSON{}})

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -62,9 +63,20 @@ func (r *R18Dev) base() string {
 	return "https://r18.dev"
 }
 
+// r18URLCodeRe pulls dvd_id out of an r18.dev detail URL:
+// https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/
+var r18URLCodeRe = regexp.MustCompile(`(?i)^https?://(?:[a-z0-9-]+\.)*r18\.dev/\S*?dvd_id=([A-Za-z0-9_-]+)`)
+
 // Search has no search endpoint: the dvd_id lookup is by code, so the query
 // itself is the only candidate; Fetch decides whether the entry exists.
 func (r *R18Dev) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	if u := strings.TrimSpace(q.URL); u != "" {
+		m := r18URLCodeRe.FindStringSubmatch(u)
+		if m == nil {
+			return nil, nil
+		}
+		return []Candidate{{Source: "r18dev", ID: m[1], Title: m[1]}}, nil
+	}
 	code := strings.TrimSpace(q.Number)
 	if code == "" {
 		return nil, nil

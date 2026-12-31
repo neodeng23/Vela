@@ -22,6 +22,14 @@ import '../widgets.dart';
 /// Inline player embedded below the work intro. Media_kit (libmpv) handles
 /// playback; resume prompt, server tracks (subtitle/audio) and PGS hints mirror
 /// the web player.
+/// 播放器底部控件区高度（进度条行 48 + 按钮行 40 + 下边距 4，另加进度条上方
+/// 「一点点」20）：单击落在这条带里不切换播放/暂停，留给操作进度条和控制按钮。
+const double kPlayerControlsDeadZone = 112;
+
+/// 单击播放画面坐标 [localY]（画面高度 [height]）是否应该切换播放/暂停。
+bool isPlayerToggleZone(double localY, double height) =>
+    localY < height - kPlayerControlsDeadZone;
+
 class PlayerPanel extends StatefulWidget {
   const PlayerPanel({
     super.key,
@@ -1087,21 +1095,31 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
             // 全屏路由里叠出第二组按钮。
             controls: null,
           ),
-          // 点击视频 = 播放/暂停，双击 = 全屏，滚轮 = 音量。
+          // 点击视频 = 播放/暂停（底部控件区除外），双击 = 全屏，滚轮 = 音量。
           Positioned.fill(
-            child: Listener(
-              onPointerSignal: _onPointerSignal,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  _focusNode.requestFocus();
-                  unawaited(_togglePlay());
-                },
-                onDoubleTap: () {
-                  _focusNode.requestFocus();
-                  unawaited(_toggleFullscreen());
-                },
-                child: const SizedBox.expand(),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Listener(
+                onPointerSignal: _onPointerSignal,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) {
+                    if (!isPlayerToggleZone(
+                      details.localPosition.dy,
+                      constraints.maxHeight,
+                    )) {
+                      // 进度条 + 上方一小条 + 下方按钮行：不切暂停，顺手把控制条亮出来。
+                      _bumpControls();
+                      return;
+                    }
+                    _focusNode.requestFocus();
+                    unawaited(_togglePlay());
+                  },
+                  onDoubleTap: () {
+                    _focusNode.requestFocus();
+                    unawaited(_toggleFullscreen());
+                  },
+                  child: const SizedBox.expand(),
+                ),
               ),
             ),
           ),

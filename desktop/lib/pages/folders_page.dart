@@ -389,40 +389,80 @@ class _FoldersPageState extends State<FoldersPage> {
             as RenderBox?;
     if (overlayBox == null) return null;
     final local = overlayBox.globalToLocal(globalPos);
-    final position = RelativeRect.fromLTRB(
-      local.dx,
-      local.dy,
-      overlayBox.size.width - local.dx,
-      overlayBox.size.height - local.dy,
-    );
-    const style = TextStyle(fontSize: 13, color: VelaColors.fg);
-    const dangerColor = Color(0xFFFF8A80);
     // 压掉 SelectionArea 同时弹的文字选区菜单（只有「全选」）。
     suppressSelectionContextMenu();
-    // 朴素的原生右键菜单样子：无图标、紧凑行高、小圆角。
-    return showMenu<String>(
+    const itemHeight = 32.0;
+    const menuWidth = 132.0;
+    final menuHeight = items.length * itemHeight;
+    // 贴边别溢出：右边放不下往左收，下边放不下往上翻。
+    final left =
+        (local.dx + menuWidth > overlayBox.size.width
+                ? overlayBox.size.width - menuWidth
+                : local.dx)
+            .clamp(0.0, overlayBox.size.width - menuWidth)
+            .toDouble();
+    final top =
+        (local.dy + menuHeight > overlayBox.size.height
+                ? local.dy - menuHeight
+                : local.dy)
+            .clamp(0.0, overlayBox.size.height - menuHeight)
+            .toDouble();
+    // 即时弹出：showMenu 自带 300ms 从上往下长的动画，右键菜单要直接。
+    const dangerColor = Color(0xFFFF8A80);
+    return showGeneralDialog<String>(
       context: context,
-      position: position,
       useRootNavigator: true,
-      color: VelaColors.surface2,
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: VelaColors.border),
-      ),
-      constraints: const BoxConstraints(minWidth: 112),
-      items: [
-        for (final it in items)
-          PopupMenuItem<String>(
-            value: it.value,
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
-              it.label,
-              style: it.danger ? style.copyWith(color: dangerColor) : style,
+      barrierDismissible: true,
+      barrierLabel: '关闭菜单',
+      barrierColor: Colors.transparent,
+      transitionDuration: Duration.zero,
+      pageBuilder: (dialogContext, _, __) => Stack(
+        children: [
+          Positioned(
+            left: left,
+            top: top,
+            child: Material(
+              color: VelaColors.surface2,
+              elevation: 6,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                width: menuWidth,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: VelaColors.border),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final it in items)
+                      InkWell(
+                        onTap: () => Navigator.of(dialogContext).pop(it.value),
+                        child: SizedBox(
+                          height: itemHeight,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                it.label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: it.danger
+                                      ? dangerColor
+                                      : VelaColors.fg,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 

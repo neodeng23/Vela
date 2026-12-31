@@ -103,6 +103,12 @@ func needsProbeRetry(row model.ListMediaFilesByLibraryRow, now time.Time) bool {
 
 // ---- snapshots -------------------------------------------------------------
 
+// ProbeLocalRoot runs the same open+readdir probe the local scanner runs
+// before walking a root. The server calls it at startup so macOS raises its
+// "allow access to network volumes" (TCC) prompt when vela-server launches
+// instead of the first time a PVR video is played.
+func (s *Scanner) ProbeLocalRoot(root string) error { return s.probeLocalRoot(root) }
+
 // probeLocalRoot performs the real open+readdir that os.Stat cannot stand in
 // for. It runs in its own goroutine so a blocked open is left behind on
 // timeout instead of taking the scan with it; the abandoned goroutine holds

@@ -433,6 +433,7 @@ class _SettingRowState extends State<_SettingRow> {
   late final bool _secret;
   late final TextEditingController _ctrl;
   bool _busy = false;
+  bool _testing = false;
 
   @override
   void initState() {
@@ -465,6 +466,25 @@ class _SettingRowState extends State<_SettingRow> {
       if (mounted) widget.onMsg('保存失败：${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _test() async {
+    if (_testing) return;
+    setState(() => _testing = true);
+    try {
+      final r = await widget.api.testSetting(
+        asStr(widget.item['key']),
+        _ctrl.text.trim(),
+      );
+      if (!mounted) return;
+      widget.onMsg(
+        '${asBool(r['ok']) ? '测试通过' : '测试失败'}：${asStr(r['detail'])}',
+      );
+    } catch (e) {
+      if (mounted) widget.onMsg('测试失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _testing = false);
     }
   }
 
@@ -523,9 +543,23 @@ class _SettingRowState extends State<_SettingRow> {
             ],
           ),
           const SizedBox(height: 4),
-          Text(
-            asStr(it['description']),
-            style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  asStr(it['description']),
+                  style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+                ),
+              ),
+              if (asStr(it['help_url']).isNotEmpty)
+                TextButton(
+                  onPressed: () => launchUrl(
+                    Uri.parse(asStr(it['help_url'])),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  child: const Text('去获取 ↗', style: TextStyle(fontSize: 12)),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
           Row(
@@ -549,6 +583,12 @@ class _SettingRowState extends State<_SettingRow> {
                 onPressed: canSave ? () => _save(_ctrl.text) : null,
                 icon: const Icon(Icons.save_outlined, size: 15),
                 label: Text(_busy ? '保存中…' : '保存'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _testing ? null : _test,
+                icon: const Icon(Icons.science_outlined, size: 15),
+                label: Text(_testing ? '测试中…' : '测试'),
               ),
               if (isSet) ...[
                 const SizedBox(width: 8),

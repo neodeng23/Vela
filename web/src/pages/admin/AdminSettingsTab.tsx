@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Save } from 'lucide-react'
+import { FlaskConical, Loader2, Save } from 'lucide-react'
 import { api } from '../../api'
 import { panel, btn, input, PageHead, Notice, LoadingBox, ErrorBox } from './shared'
 
-type SettingItem = { key: string; label: string; description: string; secret: boolean; is_set: boolean; value?: string }
+type SettingItem = { key: string; label: string; description: string; secret: boolean; is_set: boolean; value?: string; help_url?: string }
 
 export function SettingsTab() {
   const qc = useQueryClient()
@@ -13,7 +13,7 @@ export function SettingsTab() {
   const items = q.data?.items ?? []
   return (
     <div>
-      <PageHead title="服务端设置" desc="保存在数据库 setting 表；改动立即生效（TMDB key / JavBus cookie 每次请求现读）。" />
+      <PageHead title="服务端设置" desc="保存在数据库 setting 表；改动立即生效（TMDB key / JavBus / JavDB cookie 每次请求现读）。" />
       <Notice text={msg} />
       {q.isLoading ? <LoadingBox /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="space-y-3">
@@ -27,6 +27,7 @@ export function SettingsTab() {
 function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => void }) {
   const [value, setValue] = useState(item.secret ? '' : (item.value ?? ''))
   const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
   const save = async (v: string) => {
     setBusy(true)
     try {
@@ -39,12 +40,31 @@ function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => 
       setBusy(false)
     }
   }
+  const test = async () => {
+    setTesting(true)
+    try {
+      const r = await api<{ ok: boolean; detail: string }>('/api/settings/test', {
+        method: 'POST',
+        body: JSON.stringify({ key: item.key, value: value.trim() }),
+      })
+      onMsg((r.ok ? '测试通过：' : '测试失败：') + r.detail)
+    } catch (e) {
+      onMsg('测试失败：' + (e as Error).message)
+    } finally {
+      setTesting(false)
+    }
+  }
   return (
     <div className={`${panel} p-4`}>
       <div className="text-sm font-semibold">{item.label} <span className="ml-1 font-mono text-[11px] text-dim">{item.key}</span>
         <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${item.is_set ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-muted'}`}>{item.is_set ? '已设置' : '未设置'}</span>
       </div>
-      <div className="mt-1 text-xs text-muted">{item.description}</div>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>{item.description}</span>
+        {item.help_url ? (
+          <a href={item.help_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">去获取 ↗</a>
+        ) : null}
+      </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
           type={item.secret ? 'password' : 'text'}
@@ -68,6 +88,9 @@ function SettingRow({ item, onMsg }: { item: SettingItem; onMsg: (m: string) => 
           className={`${btn} h-8`}
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
+        </button>
+        <button type="button" onClick={test} disabled={testing} className={`${btn} h-8`}>
+          {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />} 测试
         </button>
         {item.is_set ? (
           <button type="button" onClick={() => save('')} disabled={busy} className={`${btn} h-8`}>清空</button>

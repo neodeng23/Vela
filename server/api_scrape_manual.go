@@ -45,7 +45,7 @@ func (s *server) handleScrapeSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	items, sources, err := s.scrapeService().SearchCandidates(r.Context(), id, req.Query)
+	items, sources, err := s.scrapeService().SearchCandidates(scrape.WithManualSession(r.Context()), id, req.Query)
 	if err != nil {
 		switch {
 		case errors.Is(err, scrape.ErrNotFound):
@@ -76,7 +76,7 @@ func (s *server) handleScrapeCandidate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	res, err := s.scrapeService().ScrapeCandidate(r.Context(), id, req.Source, req.ID)
+	res, err := s.scrapeService().ScrapeCandidate(scrape.WithManualSession(r.Context()), id, req.Source, req.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, scrape.ErrNotFound):

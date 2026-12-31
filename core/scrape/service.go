@@ -37,6 +37,15 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		v, _ := q.GetSetting(ctx, "javbus.cookie")
 		return v
 	}
+	javdbCookie := func(ctx context.Context) string {
+		// Only the interactive manual dialog carries the login cookie; library
+		// batch scrapes stay anonymous (Peach lesson: cookie + bulk = suspend).
+		if !manualSession(ctx) {
+			return ""
+		}
+		v, _ := q.GetSetting(ctx, "javdb.cookie")
+		return v
+	}
 	s := &Service{Q: q, DB: db, DataDir: dataDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	s.sources = map[string]Source{}
 	s.personSources = map[string]PersonSource{}
@@ -54,7 +63,7 @@ func NewService(q *model.Queries, db *sql.DB, dataDir string) *Service {
 		NewR18Dev(dataDir),
 		NewOnePondo(dataDir),
 		NewCaribbeancom(dataDir),
-		NewJavDB(dataDir),
+		NewJavDB(dataDir, javdbCookie),
 		javbus,
 		NewDMM(dataDir),
 		NewFC2CMADB(dataDir),
@@ -247,6 +256,23 @@ func nsStr(s string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: s, Valid: true}
+}
+
+// manualSessionKey marks a scrape context as user-initiated interactive work
+// (the manual scrape dialog: name search, candidate pick, link scrape,
+// preview) as opposed to automatic library batch scrapes.
+type manualSessionKey struct{}
+
+// WithManualSession marks ctx as an interactive manual scrape. Sources holding
+// a login cookie (javdb.cookie) attach it only then; background batch scrapes
+// keep the anonymous path so a long run cannot burn the account.
+func WithManualSession(ctx context.Context) context.Context {
+	return context.WithValue(ctx, manualSessionKey{}, true)
+}
+
+func manualSession(ctx context.Context) bool {
+	ok, _ := ctx.Value(manualSessionKey{}).(bool)
+	return ok
 }
 
 const browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"

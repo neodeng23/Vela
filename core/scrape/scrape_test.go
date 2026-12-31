@@ -96,7 +96,7 @@ func TestJavDBSearchAndFetch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	j := NewJavDB(t.TempDir())
+	j := NewJavDB(t.TempDir(), nil)
 	j.HTTP = srv.Client()
 	j.Base = srv.URL
 	j.slot = NewSlot("", "javdb-test", 0)
@@ -185,7 +185,7 @@ func TestJavDBThrottleIsRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		srv := httptest.NewServer(tc.handler)
-		j := NewJavDB(t.TempDir())
+		j := NewJavDB(t.TempDir(), nil)
 		j.HTTP = srv.Client()
 		j.Base = srv.URL
 		j.slot = NewSlot("", "javdb-test", 0)
@@ -952,7 +952,7 @@ func TestJavDBSourceRefusalAndRetryAfter(t *testing.T) {
 		w.WriteHeader(mode)
 	}))
 	defer srv.Close()
-	j := NewJavDB(t.TempDir())
+	j := NewJavDB(t.TempDir(), nil)
 	j.HTTP = srv.Client()
 	j.Base = srv.URL
 	j.slot = NewSlot("", "jb-refusal", 0)
@@ -1947,21 +1947,20 @@ func TestServiceScrapeSeriesMergesTmdbConflict(t *testing.T) {
 	}
 }
 
-
 // TestScrapeURLHostsAndSourceURLs: every link-capable source maps its work-page
 // URL host to the source and turns the pasted URL into exactly its candidate.
 func TestScrapeURLHostsAndSourceURLs(t *testing.T) {
 	hostCases := map[string]string{
-		"https://javdb.com/v/33VQ3": "javdb",
-		"https://www.javbus.com/SSIS-001": "javbus",
-		"https://video.dmm.co.jp/av/content/?id=ssis00123": "dmm",
+		"https://javdb.com/v/33VQ3":                                      "javdb",
+		"https://www.javbus.com/SSIS-001":                                "javbus",
+		"https://video.dmm.co.jp/av/content/?id=ssis00123":               "dmm",
 		"https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ssis00123/": "dmm",
-		"https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/": "r18dev",
-		"https://www.1pondo.tv/movies/010119_001/": "1pondo",
-		"https://www.caribbeancom.com/moviepages/010119-001/index.html": "caribbeancom",
-		"https://fc2cmadb.com/articles/1234567": "fc2cmadb",
-		"https://www.themoviedb.org/movie/550": "tmdb",
-		"https://www.themoviedb.org/tv/1399/season/1": "tmdb",
+		"https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/":    "r18dev",
+		"https://www.1pondo.tv/movies/010119_001/":                       "1pondo",
+		"https://www.caribbeancom.com/moviepages/010119-001/index.html":  "caribbeancom",
+		"https://fc2cmadb.com/articles/1234567":                          "fc2cmadb",
+		"https://www.themoviedb.org/movie/550":                           "tmdb",
+		"https://www.themoviedb.org/tv/1399/season/1":                    "tmdb",
 	}
 	for raw, want := range hostCases {
 		got, ok := sourceForURL(raw)
@@ -1979,7 +1978,7 @@ func TestScrapeURLHostsAndSourceURLs(t *testing.T) {
 		url    string
 		wantID string
 	}{
-		{NewJavDB(dir), "https://javdb.com/v/33VQ3", "33VQ3"},
+		{NewJavDB(dir, nil), "https://javdb.com/v/33VQ3", "33VQ3"},
 		{NewJavBus(dir, func(context.Context) string { return "" }), "https://www.javbus.com/SSIS-001", "SSIS-001"},
 		{NewDMM(dir), "https://video.dmm.co.jp/av/content/?id=ssis00123", "ssis00123"},
 		{NewR18Dev(dir), "https://r18.dev/videos/vod/movies/detail/-/dvd_id=SSIS-001/", "SSIS-001"},

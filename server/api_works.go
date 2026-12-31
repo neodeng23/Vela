@@ -150,7 +150,7 @@ func workToJSON(w model.Work) workDetailJSON {
 		CriticRatingSource: ratingSourceFromOwners(w.FieldOwners),
 		IsDecoded:          w.IsDecoded,
 		IsFavorite:         w.IsFavorite, IsWatched: w.IsWatched, UserRating: w.UserRating.Int64, ClimaxCount: w.ClimaxCount.Int64,
-		Scrapable: w.Scrapable,
+		Scrapable:   w.Scrapable,
 		FieldOwners: rawOrEmpty(w.FieldOwners), UpdatedAt: w.UpdatedAt, CreatedAt: w.CreatedAt,
 		Persons: []personRefJSON{}, Tags: []tagRefJSON{}, Images: []imageRefJSON{},
 		Files: []fileRefJSON{}, ScrapeRecords: []scrapeRecordJSON{},
@@ -305,10 +305,11 @@ func (s *server) handleScrapeWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var res *scrape.Result
+	ctx := scrape.WithManualSession(r.Context())
 	if req.URL != "" {
-		res, err = s.scrapeService().ScrapeURL(r.Context(), id, req.URL)
+		res, err = s.scrapeService().ScrapeURL(ctx, id, req.URL)
 	} else {
-		res, err = s.scrapeService().Scrape(r.Context(), id)
+		res, err = s.scrapeService().Scrape(ctx, id)
 	}
 	switch {
 	case errors.Is(err, scrape.ErrNotFound):

@@ -15,6 +15,7 @@ import (
 
 	"github.com/neodeng23/Vela/core/c115"
 	"github.com/neodeng23/Vela/core/model"
+	"github.com/neodeng23/Vela/core/scan"
 	"github.com/neodeng23/Vela/core/scrape"
 	"github.com/neodeng23/Vela/core/transcode"
 )
@@ -260,6 +261,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/logs/archive", s.handleLogsArchive)
 	mux.HandleFunc("GET /api/settings", s.handleListSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
+	mux.HandleFunc("POST /api/settings/test", s.handleTestSetting)
 	mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("POST /api/sync/export", s.handleSyncExport)
@@ -407,6 +409,9 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 	}
 	s.backfillImageDimensions(ctx)
 	s.backfillPersonCategories(ctx)
+	// Touch local library roots at startup: on macOS this raises the TCC
+	// network-volume permission prompt now rather than at first PVR play.
+	s.warmLocalLibraryAccess(serveCtx)
 
 	go s.runScheduler(serveCtx)
 	handler := s.routes()
@@ -462,6 +467,35 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 			return nil
 		}
 		return err
+	}
+}
+
+// warmLocalLibraryAccess opens every local library root once at startup so
+// macOS shows its "allow access to network volumes" (TCC) prompt when the
+// server launches instead of the first time a local video is played. Probes
+// run in the background; a blocked probe times out and leaves the (still
+// pending) system prompt on screen.
+func (s *server) warmLocalLibraryAccess(ctx context.Context) {
+	libs, err := s.q.ListLibraries(ctx)
+	if err != nil {
+		return
+	}
+	probe := &scan.Scanner{Q: s.q}
+	for _, lib := range libs {
+		if lib.Source != "local" {
+			continue
+		}
+		root := strings.TrimSpace(lib.RootPath.String)
+		if root == "" {
+			continue
+		}
+		go func(name, root string) {
+			if err := probe.ProbeLocalRoot(root); err != nil {
+				slog.Warn("local library root not accessible yet", "library", name, "root", root, "err", err)
+				return
+			}
+			slog.Info("local library root accessible", "library", name, "root", root)
+		}(lib.Name, root)
 	}
 }
 

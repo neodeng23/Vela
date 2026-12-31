@@ -31,17 +31,22 @@ var javdbPolicy = Policy{
 // cookie needed. host is rate-limited hard (Peach ADR notes: 403 means a 3–7
 // day block counted per exit IP), so the source cools down through its policy.
 type JavDB struct {
-	HTTP       *http.Client
-	Base       string // default https://javdb.com
-	slot       *Slot  // javdb.com page cadence
-	searchSlot *Slot  // extra cadence for search pages only
+	HTTP *http.Client
+	Base string // default https://javdb.com
+	// Cookie supplies the "javdb.cookie" setting at request time (logged-in
+	// session). Optional: empty keeps the anonymous fetch.
+	Cookie     func(ctx context.Context) string
+	slot       *Slot // javdb.com page cadence
+	searchSlot *Slot // extra cadence for search pages only
 }
 
 // NewJavDB builds the JavDB source; its slots are shared through dataDir so
-// the server and CLI keep one cadence on javdb.com.
-func NewJavDB(dataDir string) *JavDB {
+// the server and CLI keep one cadence on javdb.com. cookie supplies the
+// "javdb.cookie" setting at request time.
+func NewJavDB(dataDir string, cookie func(context.Context) string) *JavDB {
 	return &JavDB{
 		HTTP:       newSourceHTTPClient(),
+		Cookie:     cookie,
 		slot:       NewSlot(dataDir, "javdb.com", javdbPolicy.HostInterval),
 		searchSlot: NewSlot(dataDir, "javdb.com-search", javdbPolicy.SearchInterval),
 	}
@@ -66,6 +71,11 @@ func (j *JavDB) get(ctx context.Context, path string, search bool) (string, erro
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if j.Cookie != nil {
+		if ck := strings.TrimSpace(j.Cookie(ctx)); ck != "" {
+			req.Header.Set("Cookie", ck)
+		}
+	}
 	if err := spendRequest(ctx); err != nil {
 		return "", err
 	}

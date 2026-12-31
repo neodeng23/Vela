@@ -1023,6 +1023,16 @@ class ApiClient {
     await _request('PUT', '/api/settings', body: {'key': key, 'value': value});
   }
 
+  /// 试一下某个设置值是否真的可用（不保存）。
+  Future<Map<String, dynamic>> testSetting(String key, String value) async {
+    final j = await _request(
+      'POST',
+      '/api/settings/test',
+      body: {'key': key, 'value': value},
+    );
+    return asMap(j);
+  }
+
   Future<Map<String, dynamic>> syncStatus() async {
     final j = await _request('GET', '/api/sync/status');
     return asMap(j);

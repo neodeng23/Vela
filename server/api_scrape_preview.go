@@ -38,7 +38,7 @@ func (s *server) handleScrapePreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	svc := s.scrapeService()
-	res, err := svc.Preview(r.Context(), id, req.Source, req.URL)
+	res, err := svc.Preview(scrape.WithManualSession(r.Context()), id, req.Source, req.URL)
 	if err != nil {
 		switch {
 		case errors.Is(err, scrape.ErrNotFound):

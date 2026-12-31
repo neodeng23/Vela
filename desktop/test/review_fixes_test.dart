@@ -56,6 +56,12 @@ class MockState {
   List<Map<String, String>> workRequests = [];
   bool slowAStarted = false;
   bool slowACompleted = false;
+  // /api/cache/* fixtures (storage section tests).
+  int cachePlaybackBytes = 0;
+  int cacheThumbBytes = 0;
+  List<String> cacheCleans = [];
+  List<String> cacheCleanBodies = [];
+  bool failCacheStats = false;
 
   Future<void> handle(HttpRequest req) async {
     final path = req.uri.path;
@@ -141,6 +147,31 @@ class MockState {
         };
       } else if (path == '/api/logs') {
         payload = {'lines': <dynamic>[], 'exists': false};
+      } else if (path == '/api/cache/stats') {
+        if (failCacheStats) {
+          req.response.statusCode = HttpStatus.internalServerError;
+          await req.response.close();
+          return;
+        }
+        payload = {
+          'playback_bytes': cachePlaybackBytes,
+          'playback_files': 3,
+          'image_thumbs_bytes': cacheThumbBytes,
+          'image_thumb_files': 1,
+          'max_bytes': 20 << 30,
+          'image_thumbs_max_bytes': 1 << 30,
+        };
+      } else if (path == '/api/cache/clean') {
+        cacheCleans.add(query.isEmpty ? path : '$path?${req.uri.query}');
+        final body = await utf8.decodeStream(req);
+        cacheCleanBodies.add(body);
+        payload = {
+          'target': 'playback',
+          'removed_files': 3,
+          'skipped_files': 0,
+          'freed_bytes': cachePlaybackBytes,
+          'remaining_bytes': 0,
+        };
       } else if (req.method != 'GET') {
         payload = {'ok': true};
       } else {

@@ -16,6 +16,11 @@ void useAndroidDataDir(String dir) {
   _androidDataDir = p.normalize(dir);
 }
 
+/// Drops the override (tests); Windows never sets one.
+void resetDataDirOverride() {
+  _androidDataDir = null;
+}
+
 /// All persistent client/server data on Windows lives inside the tool
 /// directory: `<exe dir>\vela-data`. Nothing is written to C:\Users\...\AppData.
 /// On Android it is the app's support directory (private to this app, not

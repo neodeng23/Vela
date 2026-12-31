@@ -1042,6 +1042,54 @@ class ApiClient {
     await _request('PUT', '/api/settings', body: {'key': key, 'value': value});
   }
 
+  /// Derived-cache usage on the server (plan §8.2). Both caches are
+  /// regenerated on demand; user data is never under these roots.
+  Future<
+    ({
+      int playbackBytes,
+      int playbackFiles,
+      int imageThumbsBytes,
+      int imageThumbFiles,
+      int maxBytes,
+      int imageThumbsMaxBytes,
+    })
+  >
+  cacheStats() async {
+    final j = asMap(await _request('GET', '/api/cache/stats'));
+    return (
+      playbackBytes: asInt(j['playback_bytes']),
+      playbackFiles: asInt(j['playback_files']),
+      imageThumbsBytes: asInt(j['image_thumbs_bytes']),
+      imageThumbFiles: asInt(j['image_thumb_files']),
+      maxBytes: asInt(j['max_bytes']),
+      imageThumbsMaxBytes: asInt(j['image_thumbs_max_bytes']),
+    );
+  }
+
+  /// Empties one derived cache on the server (`playback` | `image_thumbs`).
+  /// Files still being written are skipped, not an error.
+  Future<
+    ({
+      String target,
+      int removedFiles,
+      int skippedFiles,
+      int freedBytes,
+      int remainingBytes,
+    })
+  >
+  cacheClean(String target) async {
+    final j = asMap(
+      await _request('POST', '/api/cache/clean', body: {'target': target}),
+    );
+    return (
+      target: j['target'] as String? ?? target,
+      removedFiles: asInt(j['removed_files']),
+      skippedFiles: asInt(j['skipped_files']),
+      freedBytes: asInt(j['freed_bytes']),
+      remainingBytes: asInt(j['remaining_bytes']),
+    );
+  }
+
   /// 试一下某个设置值是否真的可用（不保存）。
   Future<Map<String, dynamic>> testSetting(String key, String value) async {
     final j = await _request(

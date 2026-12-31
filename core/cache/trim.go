@@ -87,3 +87,61 @@ func TrimMaxBytes(root string, maxBytes int64) TrimResult {
 	}
 	return res
 }
+
+// Stats reports how many regular files live under root and their total
+// size. A missing root reports zeros (nothing cached yet).
+func Stats(root string) (files int, bytes int64) {
+	if root == "" {
+		return 0, 0
+	}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		files++
+		bytes += info.Size()
+		return nil
+	})
+	return files, bytes
+}
+
+// RemoveAll deletes every regular file under root and returns how many were
+// removed plus how many could not be (a file being written on Windows
+// stays locked and is skipped, not an error). Empty subdirectories are
+// removed too; root itself is kept.
+func RemoveAll(root string) (removed, skipped int) {
+	if root == "" {
+		return 0, 0
+	}
+	type dirEntry struct {
+		path string
+	}
+	var dirs []dirEntry
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root {
+				dirs = append(dirs, dirEntry{p})
+			}
+			return nil
+		}
+		if os.Remove(p) == nil {
+			removed++
+		} else {
+			skipped++
+		}
+		return nil
+	})
+	// Deepest first so parents become empty by the time we reach them.
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+	for _, d := range dirs {
+		_ = os.Remove(d.path) // fails on a non-empty dir (locked file): fine
+	}
+	return removed, skipped
+}

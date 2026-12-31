@@ -77,3 +77,47 @@ func TestCleanOlderThan(t *testing.T) {
 		t.Fatalf("missing root clean = %d", n)
 	}
 }
+
+func TestStatsAndRemoveAll(t *testing.T) {
+	root := t.TempDir()
+	if f, b := Stats(root); f != 0 || b != 0 {
+		t.Fatalf("empty root: files=%d bytes=%d", f, b)
+	}
+	if _, b := Stats(filepath.Join(root, "missing")); b != 0 {
+		t.Fatal("missing root must report zeros")
+	}
+	mk := func(rel string, n int) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("hls/a/seg1.ts", 100)
+	mk("hls/a/seg2.ts", 200)
+	mk("remux/f1.mp4", 300)
+	f, b := Stats(root)
+	if f != 3 || b != 600 {
+		t.Fatalf("stats: files=%d bytes=%d, want 3/600", f, b)
+	}
+	removed, skipped := RemoveAll(root)
+	if removed != 3 || skipped != 0 {
+		t.Fatalf("removed=%d skipped=%d", removed, skipped)
+	}
+	if f, b := Stats(root); f != 0 || b != 0 {
+		t.Fatalf("after remove: files=%d bytes=%d", f, b)
+	}
+	// Empty subdirs gone, root kept.
+	if _, err := os.Stat(filepath.Join(root, "hls")); !os.IsNotExist(err) {
+		t.Fatal("empty subdir not removed")
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal("root must be kept")
+	}
+	// Idempotent.
+	if r, s := RemoveAll(root); r != 0 || s != 0 {
+		t.Fatalf("second remove: removed=%d skipped=%d", r, s)
+	}
+}

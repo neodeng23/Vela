@@ -277,6 +277,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.handleListSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSetting)
 	mux.HandleFunc("POST /api/settings/test", s.handleTestSetting)
+	mux.HandleFunc("GET /api/cache/stats", s.handleCacheStats)
+	mux.HandleFunc("POST /api/cache/clean", s.handleCacheClean)
 	mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("POST /api/sync/export", s.handleSyncExport)

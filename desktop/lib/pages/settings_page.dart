@@ -9,6 +9,7 @@ import '../updater/update_controller.dart';
 import '../updater/update_installer.dart';
 import '../widgets.dart';
 import 'settings_playback_page.dart';
+import 'settings_storage_section.dart';
 import 'settings_update_section.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -112,6 +113,8 @@ class SettingsPage extends StatelessWidget {
             openExternal: (url) => _openExternal(context, url),
           ),
         ],
+        const SectionTitle('存储'),
+        SettingsStorageSection(api: api),
         const SectionTitle('说明'),
         Text(
           '${hasAdminTab ? '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在顶部「管理」标签内；也可在浏览器打开 $base/admin。' : '• 管理区（媒体库、任务、未匹配、重复媒体、演员、标签、刮削源、115 账号）在浏览器打开 $base/admin。'}\n'

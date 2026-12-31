@@ -67,6 +67,8 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "logs.archive", "method": "GET", "path": "/api/logs/archive", "description": "下载服务端日志 gzip 归档"},
 			{"id": "settings.list", "method": "GET", "path": "/api/settings", "description": "列出可编辑系统设置（tmdb.api_key / javbus.cookie / gfriends.index_path；secret 只返回是否已设置）"},
 			{"id": "settings.put", "method": "PUT", "path": "/api/settings", "body": map[string]any{"key": "tmdb.api_key", "value": ""}, "description": "写入或清空一个系统设置（白名单）"},
+			{"id": "cache.stats", "method": "GET", "path": "/api/cache/stats", "description": "派生缓存占用：cache/（播放转码 HLS/remux/字幕/缩略图）与 image-thumbs/ 的字节数、文件数与上限"},
+			{"id": "cache.clean", "method": "POST", "path": "/api/cache/clean", "body": map[string]any{"target": "playback"}, "description": "清空一个派生缓存（target = playback | image_thumbs）；正在写的文件跳过，返回 removed/skipped/freed/remaining"},
 			{"id": "jobs.cancel", "method": "POST", "path": "/api/jobs/{id}/cancel", "description": "取消本进程正在运行的扫描/刮削任务（运行中的任务立即停止，状态置 canceled）"},
 			{"id": "unmatched.attach", "method": "POST", "path": "/api/unmatched/{id}/attach", "body": map[string]any{"work_id": 0}, "description": "未匹配池出口：把未匹配文件挂到已有作品"},
 			{"id": "unmatched.create", "method": "POST", "path": "/api/unmatched/{id}/create", "body": map[string]any{"kind": "movie", "title": "", "year": 0}, "description": "未匹配池出口：新建作品并挂上该文件"},

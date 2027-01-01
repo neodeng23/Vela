@@ -381,100 +381,21 @@ class _FoldersPageState extends State<FoldersPage> {
     }
   }
 
-  Future<String?> _showCtxMenu(
-    Offset globalPos,
-    List<_CtxMenuItem> items,
-  ) async {
-    final overlayBox =
-        Overlay.of(context, rootOverlay: true).context.findRenderObject()
-            as RenderBox?;
-    if (overlayBox == null) return null;
-    final local = overlayBox.globalToLocal(globalPos);
-    // 压掉 SelectionArea 同时弹的文字选区菜单（只有「全选」）。
-    suppressSelectionContextMenu();
-    const itemHeight = 32.0;
-    const menuWidth = 132.0;
-    final menuHeight = items.length * itemHeight;
-    // 贴边别溢出：右边放不下往左收，下边放不下往上翻。
-    final left =
-        (local.dx + menuWidth > overlayBox.size.width
-                ? overlayBox.size.width - menuWidth
-                : local.dx)
-            .clamp(0.0, overlayBox.size.width - menuWidth)
-            .toDouble();
-    final top =
-        (local.dy + menuHeight > overlayBox.size.height
-                ? local.dy - menuHeight
-                : local.dy)
-            .clamp(0.0, overlayBox.size.height - menuHeight)
-            .toDouble();
-    // 即时弹出：showMenu 自带 300ms 从上往下长的动画，右键菜单要直接。
-    const dangerColor = Color(0xFFFF8A80);
-    return showGeneralDialog<String>(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: true,
-      barrierLabel: '关闭菜单',
-      barrierColor: Colors.transparent,
-      transitionDuration: Duration.zero,
-      pageBuilder: (dialogContext, _, __) => Stack(
-        children: [
-          Positioned(
-            left: left,
-            top: top,
-            child: Material(
-              color: VelaColors.surface2,
-              elevation: 6,
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                width: menuWidth,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: VelaColors.border),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final it in items)
-                      InkWell(
-                        onTap: () => Navigator.of(dialogContext).pop(it.value),
-                        child: SizedBox(
-                          height: itemHeight,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                it.label,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: it.danger
-                                      ? dangerColor
-                                      : VelaColors.fg,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _showWorkMenu(WorkCard w, Offset pos) async {
-    final action = await _showCtxMenu(pos, const [
-      _CtxMenuItem('scrape', '刮削'),
-      _CtxMenuItem('move', '移动'),
-      _CtxMenuItem('delete', '删除', danger: true),
+    final action = await showVelaCtxMenu(context, pos, const [
+      VelaCtxMenuItem('select', '多选'),
+      VelaCtxMenuItem('scrape', '刮削'),
+      VelaCtxMenuItem('move', '移动'),
+      VelaCtxMenuItem('delete', '删除', danger: true),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
+      case 'select':
+        setState(() {
+          _selecting = true;
+          _selectedIds.add(w.id);
+        });
+        break;
       case 'scrape':
         await _runCtxAction(
           () => _ctxScrape(
@@ -498,12 +419,12 @@ class _FoldersPageState extends State<FoldersPage> {
     // 整个子树已经全不可刮削 → 提供「可刮削」重新打开；否则提供「不可刮削」一次
     // 性全部关掉（不是文件夹级锁，之后仍可进详情单独开回来）。
     final allDisabled = d.workCount > 0 && d.unscrapableCount >= d.workCount;
-    final action = await _showCtxMenu(pos, [
-      const _CtxMenuItem('cover', '设置封面'),
-      _CtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削'),
-      const _CtxMenuItem('frame', '截帧封面'),
-      const _CtxMenuItem('move', '移动'),
-      const _CtxMenuItem('delete', '删除', danger: true),
+    final action = await showVelaCtxMenu(context, pos, [
+      const VelaCtxMenuItem('cover', '设置封面'),
+      VelaCtxMenuItem('scrapable', allDisabled ? '可刮削' : '不可刮削'),
+      const VelaCtxMenuItem('frame', '截帧封面'),
+      const VelaCtxMenuItem('move', '移动'),
+      const VelaCtxMenuItem('delete', '删除', danger: true),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -557,17 +478,17 @@ class _FoldersPageState extends State<FoldersPage> {
   Future<void> _showFileMenu(FolderFile f, Offset pos) async {
     final items = f.isImage
         ? const [
-            _CtxMenuItem('rename', '重命名'),
-            _CtxMenuItem('move', '移动'),
-            _CtxMenuItem('delete', '删除', danger: true),
+            VelaCtxMenuItem('rename', '重命名'),
+            VelaCtxMenuItem('move', '移动'),
+            VelaCtxMenuItem('delete', '删除', danger: true),
           ]
         : const [
-            _CtxMenuItem('scrape', '刮削'),
-            _CtxMenuItem('frame', '截帧封面'),
-            _CtxMenuItem('move', '移动'),
-            _CtxMenuItem('delete', '删除', danger: true),
+            VelaCtxMenuItem('scrape', '刮削'),
+            VelaCtxMenuItem('frame', '截帧封面'),
+            VelaCtxMenuItem('move', '移动'),
+            VelaCtxMenuItem('delete', '删除', danger: true),
           ];
-    final action = await _showCtxMenu(pos, items);
+    final action = await showVelaCtxMenu(context, pos, items);
     if (!mounted || action == null) return;
     switch (action) {
       case 'rename':
@@ -2518,11 +2439,4 @@ class _ContentWorksController extends ChangeNotifier {
     query = q;
     load(reset: true);
   }
-}
-
-class _CtxMenuItem {
-  const _CtxMenuItem(this.value, this.label, {this.danger = false});
-  final String value;
-  final String label;
-  final bool danger;
 }

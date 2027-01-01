@@ -69,8 +69,15 @@ func (q WorkListQuery) Where() (string, []any) {
 		where = append(where, "w.kind != 'episode'")
 	}
 	if q.Search != "" {
-		where = append(where, "(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)")
-		args = append(args, "%"+q.Search+"%", "%"+q.Search+"%")
+		// 搜索覆盖 标题 / 番号 / 演员名（含别名）/ 标签名：内容页搜索框和搜索页
+		// 的占位文案都写着能搜演员，只比 title 时搜「佐山爱」一条都没有。
+		like := "%" + q.Search + "%"
+		where = append(where, `(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?
+   OR w.id IN (SELECT wp.work_id FROM work_person wp JOIN person p ON p.id = wp.person_id
+               LEFT JOIN person_alias pa ON pa.person_id = p.id
+               WHERE p.name LIKE ? OR pa.alias LIKE ?)
+   OR w.id IN (SELECT wt.work_id FROM work_tag wt JOIN tag tg ON tg.id = wt.tag_id WHERE tg.name LIKE ?))`)
+		args = append(args, like, like, like, like, like)
 	}
 	if q.PersonID > 0 {
 		where = append(where, "w.id IN (SELECT wp.work_id FROM work_person wp WHERE wp.person_id = ?)")

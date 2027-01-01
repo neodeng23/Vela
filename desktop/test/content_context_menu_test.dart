@@ -319,6 +319,24 @@ void main() {
     });
   });
 
+  testWidgets('作品卡片右键「多选」：进入批量模式并选中该作品', (tester) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      await _openFoldersPage(tester, mock);
+
+      await _rightClick(tester, find.text('片A'));
+      expect(find.text('多选'), findsOneWidget);
+      await tester.tap(find.text('多选'));
+      await _pumpReal(tester, 300);
+
+      expect(find.text('退出批量'), findsOneWidget);
+      expect(find.text('已选 1 项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
   testWidgets('文件夹右键：刮削提示不支持；删除/移动走文件夹接口', (tester) async {
     await tester.runAsync(() async {
       final mock = _MockState();

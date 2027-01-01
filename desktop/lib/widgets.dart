@@ -85,6 +85,99 @@ void suppressSelectionContextMenu() {
   _selectionMenuSuppressUntilMs = DateTime.now().millisecondsSinceEpoch + 1000;
 }
 
+/// 右键菜单项：value 由调用方定义；danger 用警告色显示。
+class VelaCtxMenuItem {
+  const VelaCtxMenuItem(this.value, this.label, {this.danger = false});
+  final String value;
+  final String label;
+  final bool danger;
+}
+
+/// 即时弹出的右键菜单（无 300ms 生长动画）。返回选中项 value；点空白关闭返回 null。
+Future<String?> showVelaCtxMenu(
+  BuildContext context,
+  Offset globalPos,
+  List<VelaCtxMenuItem> items,
+) async {
+  final overlayBox =
+      Overlay.of(context, rootOverlay: true).context.findRenderObject()
+          as RenderBox?;
+  if (overlayBox == null) return null;
+  final local = overlayBox.globalToLocal(globalPos);
+  // 压掉 SelectionArea 同时弹的文字选区菜单（只有「全选」）。
+  suppressSelectionContextMenu();
+  const itemHeight = 32.0;
+  const menuWidth = 132.0;
+  final menuHeight = items.length * itemHeight;
+  // 贴边别溢出：右边放不下往左收，下边放不下往上翻。
+  final left =
+      (local.dx + menuWidth > overlayBox.size.width
+              ? overlayBox.size.width - menuWidth
+              : local.dx)
+          .clamp(0.0, overlayBox.size.width - menuWidth)
+          .toDouble();
+  final top =
+      (local.dy + menuHeight > overlayBox.size.height
+              ? local.dy - menuHeight
+              : local.dy)
+          .clamp(0.0, overlayBox.size.height - menuHeight)
+          .toDouble();
+  const dangerColor = Color(0xFFFF8A80);
+  return showGeneralDialog<String>(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: true,
+    barrierLabel: '关闭菜单',
+    barrierColor: Colors.transparent,
+    transitionDuration: Duration.zero,
+    pageBuilder: (dialogContext, _, __) => Stack(
+      children: [
+        Positioned(
+          left: left,
+          top: top,
+          child: Material(
+            color: VelaColors.surface2,
+            elevation: 6,
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              width: menuWidth,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: VelaColors.border),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final it in items)
+                    InkWell(
+                      onTap: () => Navigator.of(dialogContext).pop(it.value),
+                      child: SizedBox(
+                        height: itemHeight,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              it.label,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: it.danger ? dangerColor : VelaColors.fg,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// 选区右键菜单：Flutter 默认按钮文案是英文 Copy / Select all，这里统一中文。
 Widget _velaSelectionContextMenu(
   BuildContext context,

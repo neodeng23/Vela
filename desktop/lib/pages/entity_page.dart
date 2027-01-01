@@ -59,6 +59,9 @@ class _EntityPageState extends State<EntityPage> {
   bool _started = false;
   final Set<int> _tagFilterIds = <int>{};
   List<Tag> _contentTags = const [];
+  bool _selecting = false;
+  final Set<int> _selectedIds = <int>{};
+  bool _deleting = false;
 
   @override
   void initState() {
@@ -95,8 +98,110 @@ class _EntityPageState extends State<EntityPage> {
 
   void _onScopeChanged() {
     if (!mounted) return;
+    // 切库后选中项可能已不在列表里：退出批量并清空。
+    if (_selecting || _selectedIds.isNotEmpty) {
+      setState(() {
+        _selecting = false;
+        _selectedIds.clear();
+      });
+    }
     _reloadWorks();
     _loadContentTags();
+  }
+
+  void _toggleSelecting() {
+    setState(() {
+      _selecting = !_selecting;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectItem(WorkCard item) {
+    setState(() {
+      if (!_selectedIds.remove(item.id)) _selectedIds.add(item.id);
+    });
+  }
+
+  // 右键作品 →「多选」：进入批量模式并选中这一部。
+  Future<void> _showWorkMenu(WorkCard w, Offset pos) async {
+    final action = await showVelaCtxMenu(context, pos, const [
+      VelaCtxMenuItem('select', '多选'),
+    ]);
+    if (!mounted || action != 'select') return;
+    setState(() {
+      _selecting = true;
+      _selectedIds.add(w.id);
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final ok = await confirmAction(
+      context,
+      title: '删除作品',
+      message:
+          '将删除选中的 ${_selectedIds.length} 部作品的媒体文件。\n115 文件进入回收站，本地文件直接删除且不可恢复。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    var failed = 0;
+    final ids = _selectedIds.toList();
+    try {
+      final res = await widget.api.batchWorks(action: 'delete', workIds: ids);
+      final map = asMap(res);
+      failed = asInt(map['failed']);
+      if (failed == 0 && map['results'] is List) {
+        for (final r in asMapList(map['results'])) {
+          if (!asBool(r['ok'])) failed++;
+        }
+      }
+    } catch (_) {
+      failed = ids.length;
+    }
+    if (!mounted) return;
+    setState(() {
+      _deleting = false;
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    showSnack(context, failed == 0 ? '已删除' : '删除完成，$failed 部失败');
+    _reloadWorks();
+  }
+
+  Future<void> _moveSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final ids = _selectedIds.toList();
+    final ok = await showAppDialog<bool>(
+      context: context,
+      builder: (_) => MoveDialog(
+        api: widget.api,
+        title: '批量移动',
+        sourceLibraryId: 0,
+        itemLabel: '选中的 ${ids.length} 部作品的全部媒体文件',
+        onMove: (targetLibraryId, targetCid, targetPath) async {
+          final res = await widget.api.batchWorks(
+            action: 'move',
+            workIds: ids,
+            targetLibraryId: targetLibraryId,
+            targetCid: targetCid,
+            targetPath: targetPath,
+          );
+          final failed = asInt(asMap(res)['failed']);
+          if (failed > 0) {
+            throw ApiException(0, '$failed 个文件移动失败');
+          }
+        },
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    showSnack(context, '已移动');
+    _reloadWorks();
   }
 
   Future<WorkPage> _fetchWorks(int page) {
@@ -412,6 +517,19 @@ class _EntityPageState extends State<EntityPage> {
                                   color: VelaColors.muted,
                                 ),
                               ),
+                            if (works != null && works.items.isNotEmpty)
+                              OutlinedButton.icon(
+                                key: const ValueKey('entity-batch-toggle'),
+                                onPressed: _toggleSelecting,
+                                icon: Icon(
+                                  _selecting ? Icons.close : Icons.checklist,
+                                  size: 15,
+                                ),
+                                label: Text(_selecting ? '退出批量' : '批量选择'),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
                           ],
                         ),
                         if (person != null && person.profileFacts.isNotEmpty)
@@ -657,6 +775,61 @@ class _EntityPageState extends State<EntityPage> {
                   },
                 ),
               ],
+              if (_selecting) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '已选 ${_selectedIds.length} 项',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: VelaColors.muted,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _selectedIds.addAll(
+                          (works?.items ?? const <WorkCard>[]).map((e) => e.id),
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('全选当前'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(_selectedIds.clear),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('清空'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('entity-batch-move'),
+                      onPressed: _selectedIds.isEmpty ? null : _moveSelected,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('批量移动'),
+                    ),
+                    FilledButton.icon(
+                      key: const ValueKey('entity-batch-delete'),
+                      onPressed: _deleting || _selectedIds.isEmpty
+                          ? null
+                          : _deleteSelected,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.red.shade700,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 15),
+                      label: Text(_deleting ? '删除中…' : '删除所选'),
+                    ),
+                  ],
+                ),
+              ],
               if (works != null && works.items.isNotEmpty)
                 const SizedBox(height: 8),
             ]),
@@ -667,7 +840,14 @@ class _EntityPageState extends State<EntityPage> {
             api: widget.api,
             items: works.items,
             padding: const EdgeInsets.symmetric(horizontal: 24),
+            selecting: _selecting,
+            selectedIds: _selectedIds,
+            onSecondaryTapDown: (w, d) => _showWorkMenu(w, d.globalPosition),
             onTap: (w) {
+              if (_selecting) {
+                _toggleSelectItem(w);
+                return;
+              }
               Navigator.of(context).push(
                 velaPageRoute<void>(
                   builder: (_) => WorkDetailPage(

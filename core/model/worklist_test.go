@@ -76,7 +76,10 @@ func TestWorkWhereFragments(t *testing.T) {
 	for _, want := range []string{
 		"mf.library_id IN (?,?)",
 		"w.kind != 'episode'",
-		"(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?)",
+		"(w.title LIKE ? OR COALESCE(w.jav_number, '') LIKE ?",
+		"FROM work_person wp JOIN person p ON p.id = wp.person_id",
+		"pa.alias LIKE ?",
+		"FROM work_tag wt JOIN tag tg ON tg.id = wt.tag_id WHERE tg.name LIKE ?",
 		"wt.tag_id IN (?,?)",
 		"COALESCE(w.year, 0) >= ?",
 		"COALESCE(w.is_favorite, 0) = ?",
@@ -86,8 +89,9 @@ func TestWorkWhereFragments(t *testing.T) {
 			t.Errorf("where missing %q\nwhere = %s", want, w)
 		}
 	}
-	// args: library ids twice, search twice, 2 tag ids, year, favorite, watched
-	if len(args) != 11 {
+	// args: library ids twice, search five (title, jav_number, person name,
+	// alias, tag name), 2 tag ids, year, favorite, watched
+	if len(args) != 14 {
 		t.Errorf("args len = %d (%v)", len(args), args)
 	}
 	// favorite=0 is the "not favorited" filter (tri-state like watched).

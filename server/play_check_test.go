@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -306,5 +307,42 @@ func TestPlayCheck115Unconfigured(t *testing.T) {
 	}
 	if len(got.PlayCheckDetail) == 0 || got.PlayCheckDetail[0].Text != "115 未配置" {
 		t.Fatalf("detail = %+v, want 115 未配置", got.PlayCheckDetail)
+	}
+}
+
+// playCheckTimeout must bound a check even when the read itself is wedged:
+// local file reads (os.Open / ReadAt on a stalled network mount) ignore ctx.
+func TestCheckWithTimeoutAbandonsWedgedRead(t *testing.T) {
+	saved := playCheckTimeout
+	playCheckTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { playCheckTimeout = saved })
+
+	block := make(chan struct{})
+	defer close(block) // let the abandoned goroutine finish after the test
+	start := time.Now()
+	status, detail := checkWithTimeout(func(ctx context.Context) (string, string) {
+		<-block
+		return playCheckOK, ""
+	})
+	if status != playCheckError {
+		t.Fatalf("status = %q, want error (%s)", status, detail)
+	}
+	var issues []playCheckIssue
+	if err := json.Unmarshal([]byte(detail), &issues); err != nil || len(issues) != 1 || issues[0].Code != "error" {
+		t.Fatalf("detail = %q", detail)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("timeout took %v, want ~80ms", elapsed)
+	}
+}
+
+// A finished check comes back as-is, never as a timeout.
+func TestCheckWithTimeoutReturnsResult(t *testing.T) {
+	const wantDetail = `[{"code":"av-drift","text":"x"}]`
+	status, detail := checkWithTimeout(func(ctx context.Context) (string, string) {
+		return playCheckBad, wantDetail
+	})
+	if status != playCheckBad || detail != wantDetail {
+		t.Fatalf("got %q %q, want %q %q", status, detail, playCheckBad, wantDetail)
 	}
 }

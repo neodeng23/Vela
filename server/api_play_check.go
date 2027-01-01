@@ -31,12 +31,12 @@ const (
 	// unchecked (the server restarted or the job died mid-flight).
 	playCheckStaleAfter = 2 * time.Minute
 
-	// playCheckTimeout bounds one file's check.
-	playCheckTimeout = 45 * time.Second
-
 	// playCheckConcurrency caps simultaneous file checks server-wide.
 	playCheckConcurrency = 2
 )
+
+// playCheckTimeout bounds one file's check (var so tests can shrink it).
+var playCheckTimeout = 45 * time.Second
 
 // playCheckIssue is one stored finding (one element of play_check_detail).
 type playCheckIssue struct {
@@ -267,9 +267,43 @@ func playCheckErrorDetail(text string) string {
 }
 
 // checkPlayFile reads one file's MP4 index and returns (status, detailJSON).
+// The work runs in a goroutine bounded by playCheckTimeout: local file reads
+// (os.Open / ReadAt on a stalled network mount) ignore context cancellation,
+// so a wedged read must not hold the caller — a playCheckSem slot — forever.
 func (s *server) checkPlayFile(fileID int64) (status, detail string) {
+	return checkWithTimeout(func(ctx context.Context) (string, string) {
+		return s.runPlayCheck(ctx, fileID)
+	})
+}
+
+// checkWithTimeout runs fn and gives up after playCheckTimeout. The goroutine
+// is abandoned on timeout (a blocked local read cannot be interrupted).
+func checkWithTimeout(fn func(ctx context.Context) (string, string)) (status, detail string) {
 	ctx, cancel := context.WithTimeout(context.Background(), playCheckTimeout)
 	defer cancel()
+	type outcome struct{ status, detail string }
+	done := make(chan outcome, 1)
+	go func() {
+		st, dt := fn(ctx)
+		done <- outcome{st, dt}
+	}()
+	select {
+	case r := <-done:
+		return r.status, r.detail
+	case <-ctx.Done():
+		// fn may have finished right as the timer fired; prefer its result.
+		select {
+		case r := <-done:
+			return r.status, r.detail
+		default:
+			return playCheckError, playCheckErrorDetail("检查超时（" + playCheckTimeout.String() + "）")
+		}
+	}
+}
+
+// runPlayCheck does the actual work. ctx bounds network reads (115); local
+// reads may outlive it (see checkPlayFile).
+func (s *server) runPlayCheck(ctx context.Context, fileID int64) (status, detail string) {
 	f, err := s.q.GetMediaFile(ctx, fileID)
 	if err != nil {
 		return playCheckError, playCheckErrorDetail("读取文件信息失败：" + err.Error())
@@ -312,6 +346,11 @@ func (s *server) checkPlayFile(fileID int64) (status, detail string) {
 		return playCheckError, playCheckErrorDetail("不支持的媒体库来源：" + lib.Source)
 	}
 	issues := mp4check.Check(f.SizeBytes, rr)
+	if ctx.Err() != nil {
+		// A read cut short by the timeout surfaces inside Check as an
+		// unreadable moov; report it as a timeout error, not a bad file.
+		return playCheckError, playCheckErrorDetail("检查超时")
+	}
 	if len(issues) == 0 {
 		return playCheckOK, ""
 	}

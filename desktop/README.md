@@ -33,7 +33,7 @@ desktop/
 │   ├── sync_controller.dart 独立模式同步：同一时间一个同步，跨页面保留进度，轮询 /api/sync/status，暂停/继续/取消
 │   ├── app_shutdown.dart  统一的优雅停机事务（关窗 / 在线更新 / 切模式 / 重启本地服务共用）
 │   ├── shell.dart         Windows 壳：无边框顶栏 + 5 个 tab + 窗口状态记忆 + 关窗清理 + 同步互斥/启动握手
-│   ├── android_shell.dart Android 壳：两档布局（≥900dp 侧栏 + 顶栏 tab / <900dp 顶部库条 + 底部导航），一期无管理 tab（浏览器开 /admin）；系统返回键；AndroidSetupPage 只填服务器地址
+│   ├── android_shell.dart Android 壳：两档布局（≥900dp 侧栏 + 顶栏 tab / <900dp 顶部库条 + 底部导航，宽屏顶栏左侧图标按钮可收起/展开媒体库栏），一期无管理 tab（浏览器开 /admin）；系统返回键；AndroidSetupPage 只填服务器地址
 │   ├── shell_parts.dart   两个壳共用：媒体库侧栏/顶栏、管理区侧栏、ShellTabBar / ShellBottomNav（tab 按同一份 ShellNavigation.shellTabs 渲染）
 │   ├── shell_navigation.dart 每 tab 独立 Navigator 栈 / 壳导航与 tab 可见性 Scope；tab 定义单源（shellTabs / allTabs / tabsWithoutAdmin / shellTabButtonKey）
 │   ├── route_observer.dart 每个 Navigator 独立的 RouteObserver（离开详情页自动暂停播放）
@@ -44,7 +44,7 @@ desktop/
 │   ├── resume.dart        续播判定（>10s 且剩余 >30s 才提示，对齐 web resume.ts）
 │   ├── desktop_state.dart 界面持久状态（vela-data\desktop_state.json）；json_file_store.dart 为原子 JSON 读写通道
 │   ├── job_progress.dart  后台任务进度文案（对齐 web jobProgress.ts）；task_dock.dart 右下角任务浮窗
-│   ├── tag_filter.dart    内容页 / 演员页共用标签筛选条（无码破解固定第一，两行折叠）
+│   ├── tag_filter.dart    内容页 / 演员页共用标签筛选条（无码破解固定第一，两行折叠）；ContentMakerBar 片商筛选条
 │   ├── file_picker.dart   系统原生文件选择（封面上传 / 头像上传）
 │   ├── updater/           在线更新（v0.0.2；Android APK 更新 v0.0.5）
 │   │   ├── app_version.dart        版本解析与当前版本读取
@@ -60,9 +60,10 @@ desktop/
 │   └── pages/
 │       ├── setup_page.dart    首次启动：连接后端 / 独立模式
 │       ├── home_page.dart     继续观看 + 媒体库 + 最近添加
-│       ├── folders_page.dart  统一库/内容浏览（影片/文件夹模式、排序筛选、库内搜索、批量管理、收藏/已看三态）
+│       ├── folders_page.dart  统一库/内容浏览（影片/文件夹模式、排序 + 标签/片商筛选、库内搜索、批量管理、收藏/已看三态）
 │       ├── folder_image_lightbox.dart 文件夹视图的图片灯箱（方向键切换、右侧移动/重命名/删除）
 │       ├── entity_page.dart   演员页（作品列表带库过滤与标签筛选条）
+│       ├── maker_page.dart    片商页（该片商全部作品，跟随媒体库过滤）
 │       ├── series_page.dart   剧集详情（分季 tab、分集、内嵌播放器 + 自动连播下一集）
 │       ├── search_page.dart   搜索标题 / 编号
 │       ├── work_page.dart     详情 + 媒体源文件 + 字幕/音轨选择 + 编辑/刮削/手改字段（pages/work/ 下按 part 拆分）

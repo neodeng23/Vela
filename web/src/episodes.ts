@@ -1,4 +1,4 @@
-import type { SeriesDetail, SeriesEpisode } from './api'
+import type { SeriesDetail, SeriesEpisode, SeriesSeason } from './api'
 
 export type EpisodePosition = {
   episode: SeriesEpisode
@@ -50,4 +50,10 @@ export function previousEpisodeBefore(
   currentId: number,
 ): EpisodePosition | null {
   return episodeNeighbors(series, currentId).prev
+}
+
+/** Index of the season holding the episode (0 when unknown). */
+export function seasonIndexOfEpisode(seasons: SeriesSeason[], episodeId: number): number {
+  const idx = seasons.findIndex((season) => season.episodes.some((ep) => ep.id > 0 && ep.id === episodeId))
+  return idx < 0 ? 0 : idx
 }

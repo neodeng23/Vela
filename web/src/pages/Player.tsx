@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ChevronLeft, ChevronRight, Expand, History, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Expand, History, ListVideo, Loader2, Maximize, Minimize, Pause, Play, Shrink, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import { fmtClock } from '../api'
 import { patchPlayPrefs } from '../prefs'
 import { Modal } from '../Modal'
@@ -18,8 +18,9 @@ import { useThumbs } from './player/useThumbs'
 import { useWebFullscreen } from './player/useWebFullscreen'
 import { useScreenshot } from './player/useScreenshot'
 import { useGestures } from './player/useGestures'
+import { EpisodePicker, type EpisodePickerSource } from './player/EpisodePicker'
 
-export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded, episodeNav = false, onPrevEpisode, onNextEpisode }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void; episodeNav?: boolean; onPrevEpisode?: () => void; onNextEpisode?: () => void }) {
+export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded, episodeNav = false, onPrevEpisode, onNextEpisode, episodePicker }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void; episodeNav?: boolean; onPrevEpisode?: () => void; onNextEpisode?: () => void; episodePicker?: EpisodePickerSource }) {
   const refs = usePlayerRefs()
   const { videoRef, containerRef, prefsRef } = refs
   const onEndedRef = useRef(onEnded)
@@ -45,6 +46,10 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
   const [muted, setMuted] = useState(prefsRef.current.muted)
   const [rate, setRate] = useState(prefsRef.current.rate)
   const [resumePrompt, setResumePrompt] = useState<number | null>(null)
+  const [epPickerOpen, setEpPickerOpen] = useState(false)
+  useEffect(() => {
+    setEpPickerOpen(false)
+  }, [workId])
 
   const { isFullscreen, toggleFullscreen } = useMonitorFullscreen(videoRef)
   const { detail, files, fileId, fileIndex, hasDiscs, switchDisc, onSelectFile } = useWorkFiles({
@@ -144,6 +149,8 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
   const loadingPlan = !plan.data && !plan.error
   const noFiles = !files.length && !detail.isLoading
   const controlsVisible = showControls || !playing
+  const showEpisodePicker =
+    (episodePicker?.seasons.some((season) => season.episodes.some((ep) => ep.id > 0)) ?? false) || hasDiscs
 
   return (
     <div>
@@ -318,6 +325,25 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
             </div>
           ) : null}
 
+          {epPickerOpen && showEpisodePicker && plan.data && !error ? (
+            <EpisodePicker
+              seasons={episodePicker?.seasons ?? []}
+              currentEpisodeId={episodePicker?.currentEpisodeId ?? 0}
+              onSelectEpisode={(pos) => {
+                setEpPickerOpen(false)
+                episodePicker?.onSelect(pos)
+              }}
+              discCount={files.length}
+              currentDisc={fileIndex < 0 ? 0 : fileIndex}
+              onSelectDisc={(i) => {
+                const f = files[i]
+                if (!f) return
+                setEpPickerOpen(false)
+                onSelectFile(f.id)
+              }}
+            />
+          ) : null}
+
           {controlsVisible ? (
             <div data-player-controls className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-3 pb-2.5 pt-12 text-white">
               <input
@@ -473,6 +499,19 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
                         ))}
                       </select>
                     </label>
+                  ) : null}
+                  {showEpisodePicker ? (
+                    <button
+                      type="button"
+                      onClick={() => setEpPickerOpen((v) => !v)}
+                      title="选集"
+                      aria-label="选集"
+                      aria-pressed={epPickerOpen}
+                      className={`${ctlBtnWide} ${epPickerOpen ? 'bg-white/15' : ''}`}
+                    >
+                      <ListVideo className={`h-5 w-5 ${epPickerOpen ? 'text-accent' : ''}`} />
+                      <span className="text-[11px]">选集</span>
+                    </button>
                   ) : null}
                   <label className="flex items-center gap-1 text-[11px] text-white/70" title="倍速">
                     <span>倍速</span>

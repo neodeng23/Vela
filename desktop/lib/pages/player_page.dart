@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../platform_shell.dart';
+import 'player/episode_picker.dart';
 import 'player/player_touch_layer.dart';
 
 import '../api.dart';
@@ -44,6 +45,7 @@ class PlayerPanel extends StatefulWidget {
     this.episodeNav = false,
     this.onPrevEpisode,
     this.onNextEpisode,
+    this.episodePicker,
     required this.trackSelection,
   });
 
@@ -61,6 +63,9 @@ class PlayerPanel extends StatefulWidget {
   final bool episodeNav;
   final VoidCallback? onPrevEpisode;
   final VoidCallback? onNextEpisode;
+
+  /// 选集面板：剧集的季/集数据；面板里的多碟片直接用 [files]。
+  final EpisodePickerData? episodePicker;
 
   /// 详情卡片与播放器共用的音轨/字幕选择状态。
   final TrackSelection trackSelection;
@@ -120,6 +125,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   double _lastVolume = 100;
   double _rate = 1.0;
   bool _showControls = true;
+  bool _epPickerOpen = false;
   bool _seekDragging = false;
   double _seekValue = 0;
 
@@ -639,13 +645,17 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     }
   }
 
-  Widget _menuLabel(IconData icon, String text) {
+  Widget _menuLabel(IconData icon, String text, {bool active = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 17, color: Colors.white70),
+          Icon(
+            icon,
+            size: 17,
+            color: active ? VelaColors.accent : Colors.white70,
+          ),
           const SizedBox(width: 4),
           Text(text, style: const TextStyle(fontSize: 12, color: Colors.white)),
         ],
@@ -780,13 +790,31 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     if (!mounted) return;
     if (!_showControls) setState(() => _showControls = true);
     // 菜单展开期间保持控制条可见：按钮一旦被卸载，PopupMenuButton 会丢弃选中项。
-    if (_playing && !_seekDragging && !_menuOpen) {
+    if (_playing && !_seekDragging && !_menuOpen && !_epPickerOpen) {
       _controlsTimer = Timer(const Duration(milliseconds: 2600), () {
-        if (mounted && !_seekDragging && _playing && !_menuOpen) {
+        if (mounted &&
+            !_seekDragging &&
+            _playing &&
+            !_menuOpen &&
+            !_epPickerOpen) {
           setState(() => _showControls = false);
         }
       });
     }
+  }
+
+  /// 电视剧/多碟片场景才显示「选集」：有集可列，或不止一个媒体文件。
+  bool get _hasEpisodePicker {
+    final p = widget.episodePicker;
+    final hasEpisodes =
+        p != null && p.seasons.any((s) => s.episodes.any((e) => e.id > 0));
+    final hasDiscs = widget.files.length > 1 && widget.onSwitchFile != null;
+    return hasEpisodes || hasDiscs;
+  }
+
+  void _toggleEpisodePicker() {
+    setState(() => _epPickerOpen = !_epPickerOpen);
+    _bumpControls();
   }
 
   Future<void> _toggleFullscreen() async {
@@ -1130,6 +1158,16 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                     _rateMenu(),
                     _subtitleMenu(),
                     if (audioMenu != null) audioMenu,
+                    if (_hasEpisodePicker)
+                      InkWell(
+                        onTap: _toggleEpisodePicker,
+                        borderRadius: BorderRadius.circular(6),
+                        child: _menuLabel(
+                          Icons.playlist_play,
+                          '选集',
+                          active: _epPickerOpen,
+                        ),
+                      ),
                     // Window fullscreen (overlay inside the OS window) is a
                     // desktop-only affordance; on Android the real fullscreen
                     // button below already goes landscape + immersive.
@@ -1342,6 +1380,34 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                 ],
               ),
             ),
+          if (_epPickerOpen && _opened && _error == null)
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) => Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: constraints.maxWidth * 0.2,
+                    height: constraints.maxHeight,
+                    child: EpisodePickerPanel(
+                      seasons: widget.episodePicker?.seasons ?? const [],
+                      currentEpisodeId:
+                          widget.episodePicker?.currentEpisodeId ?? 0,
+                      onSelectEpisode: (ep, si) {
+                        setState(() => _epPickerOpen = false);
+                        widget.episodePicker?.onSelectEpisode(ep, si);
+                      },
+                      discCount: widget.files.length,
+                      currentDisc: _discIndex < 0 ? 0 : _discIndex,
+                      onSelectDisc: (i) {
+                        if (i < 0 || i >= widget.files.length) return;
+                        setState(() => _epPickerOpen = false);
+                        widget.onSwitchFile?.call(widget.files[i]);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_opened && _error == null && (_showControls || _seekDragging))
             Positioned.fill(child: _controlsOverlay()),
         ],
@@ -1444,7 +1510,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   /// 窗口全屏：播放器铺满顶栏以下的程序窗口（盖住侧栏/详情页，顶栏保持可见），
-  /// 不切 OS 全屏；右上角常驻一个退出胶囊，Esc / W 也能退。
+  /// 不切 OS 全屏；Esc / W / 控制条上的窗口全屏键退出（不常驻退出提示）。
   Widget _buildWindowFullscreen(BuildContext context) {
     return Positioned(
       top: velaTopBarHeight,
@@ -1456,46 +1522,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: Focus(
           autofocus: true,
           onKeyEvent: _onKeyEvent,
-          child: velaSelectionArea(
-            Stack(
-              fit: StackFit.expand,
-              children: [
-                _videoStack(),
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: Material(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(999),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: _toggleWindowFullscreen,
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.close, size: 16, color: Colors.white70),
-                            SizedBox(width: 4),
-                            Text(
-                              '退出窗口全屏 (Esc)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.white70,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: velaSelectionArea(_videoStack()),
         ),
       ),
     );

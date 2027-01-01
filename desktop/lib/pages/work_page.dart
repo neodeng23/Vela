@@ -13,6 +13,7 @@ import '../track_selection.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
 import 'entity_page.dart';
+import 'player/episode_picker.dart';
 import 'player_page.dart';
 import 'series_page.dart';
 import 'work/work_scrape_dialog.dart';
@@ -37,6 +38,7 @@ class WorkDetailPage extends StatefulWidget {
     required this.workId,
     required this.title,
     this.autoplay = false,
+    this.playerBuilder,
   });
 
   final ApiClient api;
@@ -46,12 +48,22 @@ class WorkDetailPage extends StatefulWidget {
   /// Only set when moving to the adjacent episode from an active player.
   final bool autoplay;
 
+  /// 测试用：自定义内嵌播放器（默认用 [PlayerPanel]）。
+  final Widget Function(
+    BuildContext context,
+    WorkDetail detail,
+    MediaFileRef file,
+    Widget defaultPlayer,
+  )?
+  playerBuilder;
+
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
 }
 
 class _WorkDetailPageState extends State<WorkDetailPage> {
   final _playerKey = GlobalKey();
+  final ScrollController _scroll = ScrollController();
   late final TrackSelection _trackSelection;
   bool _loading = true;
   String? _error;
@@ -76,6 +88,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   void dispose() {
     _trackSelection.removeListener(_onTrackSelectionChanged);
     _trackSelection.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -161,14 +174,27 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 
   void _scrollToPlayer() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final ctx = _playerKey.currentContext;
-      if (ctx == null) return;
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOut,
-        alignment: 0.04,
-      );
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+          alignment: 0.04,
+        );
+        return;
+      }
+      // ListView 只构建视口附近的孩子：滚到详情页下方（媒体源/多碟片列表）时，
+      // 刚插到顶部的播放器槽位还没建出来（currentContext 为 null），
+      // ensureVisible 无从下手 —— 先把列表滚回顶部。
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+        );
+      }
     });
   }
 
@@ -271,6 +297,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         : d.title;
 
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
         Wrap(
@@ -387,28 +414,47 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                PlayerPanel(
-                  key: ValueKey(_activeFile!.id),
-                  api: widget.api,
-                  workId: d.id,
-                  fileId: _activeFile!.id,
-                  detail: d,
-                  files: d.files
-                      .where((f) => f.valid != 0 && f.fileKind == 'video')
-                      .toList(),
-                  episodeNav: epCount > 1,
-                  onPrevEpisode: prevEp == null
-                      ? null
-                      : () => _openEpisode(prevEp.episode),
-                  onNextEpisode: nextEp == null
-                      ? null
-                      : () => _openEpisode(nextEp.episode),
-                  trackSelection: _trackSelection,
-                  onSwitchFile: (f) {
-                    setState(() => _activeFile = f);
-                    unawaited(
-                      _trackSelection.setFile(f.id, progress: d.progress),
+                Builder(
+                  builder: (ctx) {
+                    final panel = PlayerPanel(
+                      key: ValueKey(_activeFile!.id),
+                      api: widget.api,
+                      workId: d.id,
+                      fileId: _activeFile!.id,
+                      detail: d,
+                      files: d.files
+                          .where((f) => f.valid != 0 && f.fileKind == 'video')
+                          .toList(),
+                      episodeNav: epCount > 1,
+                      onPrevEpisode: prevEp == null
+                          ? null
+                          : () => _openEpisode(prevEp.episode),
+                      onNextEpisode: nextEp == null
+                          ? null
+                          : () => _openEpisode(nextEp.episode),
+                      episodePicker: series == null
+                          ? null
+                          : EpisodePickerData(
+                              seasons: series.seasons,
+                              currentEpisodeId: d.id,
+                              onSelectEpisode: (episode, _) =>
+                                  _openEpisode(episode),
+                            ),
+                      trackSelection: _trackSelection,
+                      onSwitchFile: (f) {
+                        setState(() => _activeFile = f);
+                        unawaited(
+                          _trackSelection.setFile(f.id, progress: d.progress),
+                        );
+                      },
                     );
+                    return widget.playerBuilder?.call(
+                          ctx,
+                          d,
+                          _activeFile!,
+                          panel,
+                        ) ??
+                        panel;
                   },
                 ),
               ],

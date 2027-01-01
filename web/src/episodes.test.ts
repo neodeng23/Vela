@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SeriesDetail } from './api'
-import { episodeNeighbors, flattenSeriesEpisodes, nextEpisodeAfter, previousEpisodeBefore } from './episodes'
+import { episodeNeighbors, flattenSeriesEpisodes, nextEpisodeAfter, previousEpisodeBefore, seasonIndexOfEpisode } from './episodes'
 
 const series = {
   id: 1,
@@ -44,5 +44,12 @@ describe('episodes', () => {
       next: { seasonIndex: 1, episode: { id: 21 } },
       count: 3,
     })
+  })
+
+  it('finds the season holding an episode', () => {
+    expect(seasonIndexOfEpisode(series.seasons, 11)).toBe(0)
+    expect(seasonIndexOfEpisode(series.seasons, 21)).toBe(1)
+    expect(seasonIndexOfEpisode(series.seasons, 999)).toBe(0)
+    expect(seasonIndexOfEpisode([], 11)).toBe(0)
   })
 })

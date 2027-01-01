@@ -296,6 +296,11 @@ export function WorkPage() {
             episodeNav={hasEpisodeNav}
             onPrevEpisode={prevEpisode ? () => playEpisode(prevEpisode) : undefined}
             onNextEpisode={nextEpisode ? () => playEpisode(nextEpisode) : undefined}
+            episodePicker={
+              isEpisode && series.data
+                ? { seasons: series.data.seasons, currentEpisodeId: w.id, onSelect: playEpisode }
+                : undefined
+            }
           />
         </section>
       ) : null}

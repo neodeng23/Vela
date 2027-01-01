@@ -11,6 +11,7 @@ import '../theme.dart';
 import '../track_selection.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
+import 'player/episode_picker.dart';
 import 'player_page.dart';
 
 class SeriesPage extends StatefulWidget {
@@ -55,6 +56,7 @@ class _SeriesPageState extends State<SeriesPage> {
   int _playSeq = 0;
   bool _autoNext = PlayerPrefs.defaultAutoNext;
   final GlobalKey _playerKey = GlobalKey();
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
@@ -95,6 +97,7 @@ class _SeriesPageState extends State<SeriesPage> {
   void dispose() {
     _playSeq++;
     _trackSelection?.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -125,14 +128,27 @@ class _SeriesPageState extends State<SeriesPage> {
 
   void _scrollToPlayer() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final ctx = _playerKey.currentContext;
-      if (ctx == null) return;
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOut,
-        alignment: 0.04,
-      );
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+          alignment: 0.04,
+        );
+        return;
+      }
+      // ListView 只构建视口附近的孩子：滚到列表深处时，刚插到列表顶部的播放器
+      // 槽位还没建出来（currentContext 为 null），ensureVisible 无从下手 ——
+      // 先把列表滚回顶部，槽位建出来后才看得见。
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+        );
+      }
     });
   }
 
@@ -382,6 +398,17 @@ class _SeriesPageState extends State<SeriesPage> {
               onNextEpisode: nextEp == null
                   ? null
                   : () => _playEpisodeAt(nextEp),
+              episodePicker: series == null
+                  ? null
+                  : EpisodePickerData(
+                      seasons: series.seasons,
+                      currentEpisodeId: ep.id,
+                      onSelectEpisode: (episode, seasonIndex) =>
+                          _playEpisodeAt((
+                            episode: episode,
+                            seasonIndex: seasonIndex,
+                          )),
+                    ),
               onSwitchFile: (next) {
                 setState(() => _playingFile = next);
                 unawaited(ts.setFile(next.id, progress: d.progress));
@@ -417,6 +444,7 @@ class _SeriesPageState extends State<SeriesPage> {
         : _seasonIdx.clamp(0, seasons.length - 1);
     final active = seasons.isEmpty ? null : seasons[activeIdx];
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
         Wrap(

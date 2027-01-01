@@ -246,6 +246,7 @@ export function SeriesPage() {
                 episodeNav={(neighbors?.count ?? 0) > 1}
                 onPrevEpisode={prevEp ? () => playEpisodeAt(prevEp) : undefined}
                 onNextEpisode={nextEp ? () => playEpisodeAt(nextEp) : undefined}
+                episodePicker={{ seasons: s.seasons, currentEpisodeId: playingEp.id, onSelect: playEpisodeAt }}
               />
             </>
           ) : null}

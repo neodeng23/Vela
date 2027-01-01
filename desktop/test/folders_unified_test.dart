@@ -54,6 +54,7 @@ class _MockServer {
   final List<Map<String, dynamic>> batchRequests = [];
   final List<int> folderLibraryIds = [];
   final List<int> categoryLibraryIds = [];
+  final List<Map<String, String>> makerRequests = [];
 
   String get baseUrl => 'http://127.0.0.1:${server.port}';
 
@@ -85,7 +86,9 @@ class _MockServer {
         final sort = query['sort'] ?? 'recent';
         final q = query['q'] ?? '';
         final items = <Map<String, dynamic>>[];
-        if (q.isNotEmpty) {
+        if ((query['maker'] ?? '').isNotEmpty) {
+          items.add(_cardJson(808, '片商片'));
+        } else if (q.isNotEmpty) {
           items.addAll([
             _cardJson(301, '搜索甲'),
             _cardJson(302, '搜索乙'),
@@ -141,6 +144,14 @@ class _MockServer {
       } else if (RegExp(r'^/api/libraries/\d+/categories$').hasMatch(path)) {
         categoryLibraryIds.add(int.parse(path.split('/')[3]));
         payload = {'items': <dynamic>[]};
+      } else if (req.method == 'GET' && path == '/api/makers') {
+        makerRequests.add(Map<String, String>.from(query));
+        payload = {
+          'items': [
+            {'name': 'S1 NO.1 STYLE', 'work_count': 3},
+            {'name': 'MOODYZ', 'work_count': 2},
+          ],
+        };
       } else if (RegExp(r'^/api/works/\d+$').hasMatch(path)) {
         final id = int.parse(path.split('/').last);
         payload = {
@@ -829,4 +840,62 @@ void main() {
 
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  testWidgets('片商筛选：片商条带计数，点片商按 maker 过滤 works，点「全部片商」清除', (tester) async {
+    setupOverrides();
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final flutterErrors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
+
+    await tester.runAsync(() async {
+      final mock = await _MockServer.start(libraries: [_libJson(1)]);
+      final api = ApiClient(mock.baseUrl);
+      final scope = LibraryScope(api);
+      try {
+        FlutterError.onError = (d) => flutterErrors.add(d);
+        await scope.load();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildVelaTheme(),
+            home: Scaffold(
+              body: FoldersPage(api: api, scope: scope, initialLibraryId: 1),
+            ),
+          ),
+        );
+        await _waitUntil(
+          tester,
+          () =>
+              mock.workRequests.isNotEmpty &&
+              find.text('S1 NO.1 STYLE 3').evaluate().isNotEmpty,
+        );
+        await _pumpReal(tester, 150);
+        expect(mock.makerRequests, isNotEmpty);
+        expect(mock.makerRequests.first['library'], '1');
+        expect(find.text('全部片商'), findsOneWidget);
+
+        await tester.tap(find.text('S1 NO.1 STYLE 3'));
+        await _waitUntil(
+          tester,
+          () =>
+              mock.workRequests.any((r) => r['maker'] == 'S1 NO.1 STYLE') &&
+              find.text('片商片').evaluate().isNotEmpty,
+        );
+        // 选片商后标签/片商计数交回服务端按 maker 重算：片商计数请求里排除片商自身。
+        expect(mock.makerRequests.last.containsKey('maker'), isFalse);
+        expect(flutterErrors, isEmpty);
+
+        await tester.tap(find.text('全部片商'));
+        await _waitUntil(tester, () => mock.workRequests.last['maker'] == null);
+        await tester.pump();
+        expect(flutterErrors, isEmpty);
+      } finally {
+        FlutterError.onError = prevOnError;
+        api.close();
+        await mock.server.close(force: true);
+      }
+    });
+  });
 }

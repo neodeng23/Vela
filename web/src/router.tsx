@@ -8,6 +8,7 @@ import { PersonPage, TagPage } from './pages/Entity'
 import SettingsPlaybackPage from './pages/SettingsPlayback'
 import { SeriesPage } from './pages/Series'
 import FoldersPage from './pages/Folders'
+import MakerPage from './pages/Maker'
 
 const AdminPage = lazy(() => import('./pages/Admin'))
 
@@ -33,9 +34,10 @@ const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: '/searc
 const adminRoute = createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: AdminRoute })
 const personRoute = createRoute({ getParentRoute: () => rootRoute, path: '/person/$id', component: PersonPage })
 const tagRoute = createRoute({ getParentRoute: () => rootRoute, path: '/tag/$id', component: TagPage })
+const makerRoute = createRoute({ getParentRoute: () => rootRoute, path: '/maker', component: MakerPage })
 const playbackSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/playback', component: SettingsPlaybackPage })
 
-const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, seriesRoute, foldersRoute, workRoute, searchRoute, adminRoute, personRoute, tagRoute, playbackSettingsRoute])
+const routeTree = rootRoute.addChildren([indexRoute, libraryRoute, seriesRoute, foldersRoute, workRoute, searchRoute, adminRoute, personRoute, tagRoute, makerRoute, playbackSettingsRoute])
 
 export const router = createRouter({ routeTree, defaultPreload: 'intent' })
 

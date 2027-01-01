@@ -50,6 +50,36 @@ class ContentTagBar extends StatelessWidget {
   }
 }
 
+/// 片商筛选条：两行折叠 + 展开/收起，单选（一个作品只有一个片商）。
+/// 排序沿用服务端给的 work_count 降序；点已选中的片商 = 取消筛选。
+class ContentMakerBar extends StatelessWidget {
+  const ContentMakerBar({
+    super.key,
+    required this.makers,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final List<MakerCount> makers;
+  final String selected;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return _CollapsibleTagWrap(
+      chips: [
+        _tagChip('全部片商', selected.isEmpty, () => onPick('')),
+        for (final m in makers)
+          _tagChip(
+            m.workCount > 0 ? '${m.name} ${m.workCount}' : m.name,
+            selected == m.name,
+            () => onPick(selected == m.name ? '' : m.name),
+          ),
+      ],
+    );
+  }
+}
+
 Widget _tagChip(
   String label,
   bool active,

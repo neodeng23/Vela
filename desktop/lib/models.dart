@@ -1016,6 +1016,16 @@ class Person {
   );
 }
 
+/// GET /api/makers 的一行：片商名 + 当前筛选范围内的作品数。
+class MakerCount {
+  MakerCount({required this.name, this.workCount = 0});
+  final String name;
+  final int workCount;
+
+  factory MakerCount.fromJson(Map<String, dynamic> j) =>
+      MakerCount(name: asStr(j['name']), workCount: asInt(j['work_count']));
+}
+
 class Tag {
   Tag({required this.id, required this.name, this.workCount = 0});
   final int id;

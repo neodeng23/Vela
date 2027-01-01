@@ -321,6 +321,9 @@ export function fmtDuration(sec?: number): string {
 export type Person = { id: number; name: string; kind?: string; category?: string; image_id?: number; work_count?: number; birthday?: string; height_cm?: number; bust_cm?: number; waist_cm?: number; hips_cm?: number; cup?: string; birthplace?: string; debut_year?: number; kana?: string; romaji?: string; blood_type?: string; aliases?: string[]; scrape_profile?: boolean }
 export type Tag = { id: number; name: string; work_count?: number }
 
+/** GET /api/makers 的一行：片商名 + 当前筛选范围内的作品数。 */
+export type MakerCount = { name: string; work_count: number }
+
 export type AudioTrack = {
   ordinal: number
   index: number

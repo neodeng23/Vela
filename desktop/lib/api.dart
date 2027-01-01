@@ -245,6 +245,7 @@ class ApiClient {
     String favorite = '',
     String watched = '',
     String playCheck = '',
+    String maker = '',
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -265,6 +266,7 @@ class ApiClient {
     if (favorite.isNotEmpty) query['favorite'] = favorite;
     if (watched.isNotEmpty) query['watched'] = watched;
     if (playCheck.isNotEmpty) query['play_check'] = playCheck;
+    if (maker.isNotEmpty) query['maker'] = maker;
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -553,6 +555,7 @@ class ApiClient {
     String favorite = '',
     String watched = '',
     String playCheck = '',
+    String maker = '',
   }) async {
     final j = await _request(
       'GET',
@@ -568,9 +571,43 @@ class ApiClient {
         if (favorite.isNotEmpty) 'favorite': favorite,
         if (watched.isNotEmpty) 'watched': watched,
         if (playCheck.isNotEmpty) 'play_check': playCheck,
+        if (maker.isNotEmpty) 'maker': maker,
       },
     );
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
+  }
+
+  /// 片商筛选项：当前筛选范围（媒体库/分类/收藏/已看/标签）下每个片商的作品数
+  /// （服务端排除片商维度自身，选了片商也不会把其它片商藏掉）。
+  Future<List<MakerCount>> makers({
+    int limit = 500,
+    Set<int> libraryIds = const {},
+    bool noLibraries = false,
+    Set<int> tagIds = const {},
+    String category = '',
+    String favorite = '',
+    String watched = '',
+    String playCheck = '',
+  }) async {
+    final j = await _request(
+      'GET',
+      '/api/makers',
+      query: {
+        'limit': '$limit',
+        if (noLibraries)
+          'library': '0'
+        else if (libraryIds.isNotEmpty)
+          'library': libraryIds.join(','),
+        if (tagIds.isNotEmpty) 'tag_ids': tagIds.join(','),
+        if (category.isNotEmpty) 'category': category,
+        if (favorite.isNotEmpty) 'favorite': favorite,
+        if (watched.isNotEmpty) 'watched': watched,
+        if (playCheck.isNotEmpty) 'play_check': playCheck,
+      },
+    );
+    return asMapList(
+      j is Map ? j['items'] : null,
+    ).map(MakerCount.fromJson).toList();
   }
 
   /// 单条标签增删：给作品挂上 / 解除某个标签（标签不存在时服务端自动新建）。

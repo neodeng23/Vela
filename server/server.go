@@ -222,6 +222,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/persons/{id}/gfriends", s.handlePersonGfriends)
 	mux.HandleFunc("POST /api/persons/{id}/avatar", s.handlePersonAvatar)
 	mux.HandleFunc("GET /api/tags", s.handleListTags)
+	mux.HandleFunc("GET /api/makers", s.handleListMakers)
 	mux.HandleFunc("GET /api/tags/{id}", s.handleGetTag)
 	mux.HandleFunc("GET /api/continue", s.handleContinueWatching)
 	mux.HandleFunc("PUT /api/progress/{workId}", s.handlePutProgress)

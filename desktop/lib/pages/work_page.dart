@@ -13,6 +13,7 @@ import '../track_selection.dart';
 import '../widgets.dart';
 import 'folders_page.dart';
 import 'entity_page.dart';
+import 'maker_page.dart';
 import 'player/episode_picker.dart';
 import 'player_page.dart';
 import 'series_page.dart';
@@ -228,12 +229,17 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   Future<void> _openLink(Widget page) async {
     await Navigator.of(context).push(
       velaPageRoute<void>(
-        // 演员/标签页用统一路由名，切库时 Shell 据此保留这一页只刷新列表。
-        name: page is EntityPage ? 'entity' : null,
+        // 演员/标签/片商页用统一路由名，切库时 Shell 据此保留这一页只刷新列表。
+        name: page is EntityPage || page is MakerPage ? 'entity' : null,
         builder: (_) => page,
       ),
     );
     if (mounted) _load(silent: true);
+  }
+
+  void _openMaker(String name) {
+    if (name.isEmpty) return;
+    _openLink(MakerPage(api: widget.api, name: name));
   }
 
   void _openEpisode(SeriesEpisode ep) {
@@ -275,18 +281,25 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     final landscape = d.coverShape == 'landscape';
     final posterW = landscape ? 360.0 : 200.0;
     final posterH = landscape ? 240.0 : 300.0;
-    final meta = [
+    // 元信息三段：片商之前 / 片商（单独渲染成可点，进片商页）/ 片商之后。
+    final metaLead = [
       if (d.releaseDate.isNotEmpty)
         d.releaseDate
       else if (d.year > 0)
         '${d.year}',
       if (d.rating > 0) '★ ${d.rating.toStringAsFixed(1)}',
       if (d.durationSec > 0) formatDuration(d.durationSec),
-      if (d.maker.isNotEmpty) d.maker,
+    ];
+    final metaTail = [
       if (d.seriesName.isNotEmpty) d.seriesName,
       // 有了导演词条之后就不再重复显示纯文本；没有导演词条（没刮到/没入库）才回退文本。
       if (d.director.isNotEmpty && !d.persons.any((p) => p.role == 'director'))
         '导演 ${d.director}',
+    ];
+    final meta = [
+      ...metaLead,
+      if (d.maker.isNotEmpty) d.maker,
+      ...metaTail,
     ].join(' · ');
     final playable = d.files
         .where((f) => f.valid != 0 && f.fileKind == 'video')
@@ -581,14 +594,57 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 message: d.rating > 0
                                     ? '${ratingSourceLabel(d.ratingSource)} · ${d.rating.toStringAsFixed(1)} / ${ratingScale(d.ratingSource)}'
                                     : meta,
-                                child: Text(
-                                  d.rating > 0 &&
-                                          ratingScale(d.ratingSource) == 5
-                                      ? '$meta /5 · JavDB'
-                                      : meta,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: VelaColors.muted,
+                                child: Text.rich(
+                                  TextSpan(
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: VelaColors.muted,
+                                    ),
+                                    children: [
+                                      if (metaLead.isNotEmpty)
+                                        TextSpan(
+                                          text:
+                                              metaLead.join(' · ') +
+                                              (d.maker.isNotEmpty ||
+                                                      metaTail.isNotEmpty
+                                                  ? ' · '
+                                                  : ''),
+                                        ),
+                                      if (d.maker.isNotEmpty)
+                                        WidgetSpan(
+                                          alignment:
+                                              PlaceholderAlignment.baseline,
+                                          baseline: TextBaseline.alphabetic,
+                                          child: GestureDetector(
+                                            key: const ValueKey(
+                                              'work-maker-link',
+                                            ),
+                                            onTap: () => _openMaker(d.maker),
+                                            child: MouseRegion(
+                                              cursor: SystemMouseCursors.click,
+                                              child: Text(
+                                                d.maker,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  color: VelaColors.fg,
+                                                  decoration:
+                                                      TextDecoration.underline,
+                                                  decorationColor:
+                                                      VelaColors.dim,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      if (d.maker.isNotEmpty &&
+                                          metaTail.isNotEmpty)
+                                        const TextSpan(text: ' · '),
+                                      if (metaTail.isNotEmpty)
+                                        TextSpan(text: metaTail.join(' · ')),
+                                      if (d.rating > 0 &&
+                                          ratingScale(d.ratingSource) == 5)
+                                        const TextSpan(text: ' /5 · JavDB'),
+                                    ],
                                   ),
                                 ),
                               ),

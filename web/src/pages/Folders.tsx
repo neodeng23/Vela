@@ -9,6 +9,7 @@ import {
   type FolderCoverCandidates,
   type FolderDir,
   type FolderFile,
+  type MakerCount,
   type Tag,
   type WorkCard,
   type WorkFile,
@@ -20,6 +21,7 @@ import { Modal } from '../Modal'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
 import { TagFilterBar } from '../TagFilter'
+import { MakerFilterBar } from '../MakerFilter'
 import { ScrapeDialog } from '../Scrape'
 import { useSyncUrlQuery } from '../urlSync'
 import { ImageLightbox } from './ImageLightbox'
@@ -376,6 +378,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     return Number.isInteger(n) && n > 0 ? n : Math.floor(Math.random() * 99999) + 1
   })
   const [tagIds, setTagIds] = useState<number[]>(() => parseIdList(initial.get('tag_ids')))
+  const [maker, setMaker] = useState<string>(() => initial.get('maker') || '')
   const [category, setCategory] = useState<string>(() => initial.get('category') || '')
   // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（与 /api/works 的 favorite/watched 参数一致）
   const [favorite, setFavorite] = useState<string>(() => {
@@ -407,7 +410,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       window.removeEventListener('keydown', close)
     }
   }, [ctxMenu])
-  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}|${playCheck}`
+  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${maker}|${category}|${favorite}|${watched}|${playCheck}`
 
   // 视图重置统一入口：清页数/滚动恢复标记/sessionStorage 并显式回顶。
   // URL 同步走 resetScroll:false，回顶由这里显式执行，不被后续 URL 导航覆盖。
@@ -428,6 +431,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     if (firstLib.current === libId) return
     firstLib.current = libId
     setTagIds([])
+    setMaker('')
     setCategory('')
     setFavorite('')
     setWatched('')
@@ -453,7 +457,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   }, [libKind, sort])
 
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category, favorite, watched, playCheck],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), maker, category, favorite, watched, playCheck],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
@@ -461,6 +465,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       if (sort === 'random') qs.set('seed', String(seed))
       else if (order === 'asc') qs.set('order', 'asc')
       if (tagIds.length) qs.set('tag_ids', tagIds.join(','))
+      if (maker) qs.set('maker', maker)
       if (category) qs.set('category', category)
       if (favorite) qs.set('favorite', favorite)
       if (watched) qs.set('watched', watched)
@@ -479,10 +484,23 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   if (favorite) tagFacetQs.set('favorite', favorite)
   if (watched) tagFacetQs.set('watched', watched)
   if (playCheck) tagFacetQs.set('play_check', playCheck)
+  if (maker) tagFacetQs.set('maker', maker)
   const tags = useQuery({
     queryKey: ['tags', 'library', tagFacetQs.toString()],
     enabled: libId > 0,
     queryFn: () => api<{ items: Tag[] }>('/api/tags?' + tagFacetQs.toString()),
+  })
+  // 片商数字 = 当前筛选（媒体库/分类/收藏/已看/标签）下的作品数（服务端排除片商自身）
+  const makerFacetQs = new URLSearchParams({ library: String(libId) })
+  if (category) makerFacetQs.set('category', category)
+  if (favorite) makerFacetQs.set('favorite', favorite)
+  if (watched) makerFacetQs.set('watched', watched)
+  if (playCheck) makerFacetQs.set('play_check', playCheck)
+  if (tagIds.length) makerFacetQs.set('tag_ids', tagIds.join(','))
+  const makers = useQuery({
+    queryKey: ['maker-facets', makerFacetQs.toString()],
+    enabled: libId > 0,
+    queryFn: () => api<{ items: MakerCount[] }>('/api/makers?' + makerFacetQs.toString()),
   })
   const items = list.data?.pages.flatMap((p) => p.items) ?? []
   const total = list.data?.pages[0]?.total ?? 0
@@ -505,6 +523,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
         order: sort !== 'random' && order === 'asc' ? 'asc' : null,
         seed: sort === 'random' ? String(seed) : null,
         tag_ids: tagIds.length ? tagIds.join(',') : null,
+        maker: maker || null,
         category: showCategories && category ? category : null,
         favorite: favorite || null,
         watched: watched || null,
@@ -513,7 +532,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       },
       { expectedPath: '/folders', resetScroll: false },
     )
-  }, [sort, order, seed, tagIds, category, favorite, watched, playCheck, showCategories, loadedPages, replaceFoldersQuery])
+  }, [sort, order, seed, tagIds, maker, category, favorite, watched, playCheck, showCategories, loadedPages, replaceFoldersQuery])
 
   // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
   useEffect(() => {
@@ -567,6 +586,11 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   const clearTags = () => {
     resetViewForFilter()
     setTagIds([])
+  }
+  const pickMaker = (next: string) => {
+    if (next === maker) return
+    resetViewForFilter()
+    setMaker(next)
   }
   const pickCategory = (next: string) => {
     if (next === category) return
@@ -684,6 +708,11 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
           ))}
         </div>
       ) : null}
+      <MakerFilterBar
+        makers={makers.data?.items ?? []}
+        selected={maker}
+        onPick={pickMaker}
+      />
       <TagFilterBar
         tags={tags.data?.items ?? []}
         selected={tagIds}

@@ -121,6 +121,7 @@ class _FoldersPageState extends State<FoldersPage> {
       _worksCtrl.sort,
       _worksCtrl.order,
       _worksCtrl.seed,
+      _worksCtrl.maker,
       _worksCtrl.category,
       _worksCtrl.favorite,
       _worksCtrl.watched,
@@ -1315,6 +1316,14 @@ class _FoldersPageState extends State<FoldersPage> {
                   ],
                 ),
               ],
+              if (c.makers.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ContentMakerBar(
+                  makers: c.makers,
+                  selected: c.maker,
+                  onPick: c.pickMaker,
+                ),
+              ],
               if (c.tags.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 ContentTagBar(
@@ -2168,6 +2177,8 @@ class _ContentWorksController extends ChangeNotifier {
   String order = 'desc';
   int seed = Random().nextInt(99999) + 1;
   final Set<int> tagIds = <int>{};
+  // 片商筛选：'' 全部；单选（一个作品只有一个片商）
+  String maker = '';
   String category = '';
   // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（同 /api/works 的 favorite/watched）
   String favorite = '';
@@ -2177,6 +2188,7 @@ class _ContentWorksController extends ChangeNotifier {
   List<LibraryCategory> categories = const [];
   final List<WorkCard> items = <WorkCard>[];
   List<Tag> tags = const [];
+  List<MakerCount> makers = const [];
   int total = 0;
   int page = 1;
   bool loading = true;
@@ -2190,6 +2202,7 @@ class _ContentWorksController extends ChangeNotifier {
   bool _disposed = false;
   int _loadSeq = 0;
   int _tagsSeq = 0;
+  int _makerSeq = 0;
   int _catSeq = 0;
 
   List<(String, String)> get sorts => _allSorts
@@ -2227,6 +2240,7 @@ class _ContentWorksController extends ChangeNotifier {
       started = true;
       if (loadNow) {
         loadTags();
+        loadMakers();
         loadCategories();
         load(reset: true);
       } else {
@@ -2238,6 +2252,7 @@ class _ContentWorksController extends ChangeNotifier {
     if (changed) {
       _loadSeq++;
       _tagsSeq++;
+      _makerSeq++;
       _catSeq++;
       loadingMore = false;
       this.libId = libId;
@@ -2246,7 +2261,9 @@ class _ContentWorksController extends ChangeNotifier {
       this.singleLibrary = singleLibrary;
       this.initialCategory = initialCategory;
       tagIds.clear();
+      maker = '';
       category = '';
+      makers = const [];
       favorite = '';
       watched = '';
       playCheck = '';
@@ -2261,6 +2278,7 @@ class _ContentWorksController extends ChangeNotifier {
       if (loadNow) {
         _needsReload = false;
         loadTags();
+        loadMakers();
         loadCategories();
         load(reset: true);
       } else {
@@ -2282,6 +2300,7 @@ class _ContentWorksController extends ChangeNotifier {
     if (loadNow && _needsReload) {
       _needsReload = false;
       loadTags();
+      loadMakers();
       loadCategories();
       load(reset: true);
     }
@@ -2317,12 +2336,34 @@ class _ContentWorksController extends ChangeNotifier {
         favorite: favorite,
         watched: watched,
         playCheck: playCheck,
+        maker: maker,
       );
       if (_disposed || seq != _tagsSeq) return;
       tags = list;
       _notify();
     } catch (_) {
       // 标签列表取不到不影响影片列表
+    }
+  }
+
+  /// 片商数字跟随当前筛选（分类/收藏/已看/标签），服务端排除片商自身。
+  Future<void> loadMakers() async {
+    if (libId == 0) return;
+    final seq = ++_makerSeq;
+    try {
+      final list = await api.makers(
+        libraryIds: {libId},
+        tagIds: tagIds,
+        category: category,
+        favorite: favorite,
+        watched: watched,
+        playCheck: playCheck,
+      );
+      if (_disposed || seq != _makerSeq) return;
+      makers = list;
+      _notify();
+    } catch (_) {
+      // 片商列表取不到不影响影片列表
     }
   }
 
@@ -2355,6 +2396,7 @@ class _ContentWorksController extends ChangeNotifier {
         favorite: favorite,
         watched: watched,
         playCheck: playCheck,
+        maker: maker,
         page: page,
         limit: 120,
         order: sort == 'random' ? '' : order,
@@ -2408,22 +2450,32 @@ class _ContentWorksController extends ChangeNotifier {
     load(reset: true);
   }
 
+  void pickMaker(String name) {
+    if (maker == name) return;
+    maker = name;
+    load(reset: true);
+    loadTags();
+  }
+
   void pickCategory(String c) {
     if (category == c) return;
     category = c;
     load(reset: true);
     loadTags();
+    loadMakers();
   }
 
   void toggleTag(int id) {
     if (!tagIds.remove(id)) tagIds.add(id);
     load(reset: true);
+    loadMakers();
   }
 
   void clearTags() {
     if (tagIds.isEmpty) return;
     tagIds.clear();
     load(reset: true);
+    loadMakers();
   }
 
   void pickFavorite(String v) {
@@ -2431,6 +2483,7 @@ class _ContentWorksController extends ChangeNotifier {
     favorite = v;
     load(reset: true);
     loadTags();
+    loadMakers();
   }
 
   void pickWatched(String v) {
@@ -2438,6 +2491,7 @@ class _ContentWorksController extends ChangeNotifier {
     watched = v;
     load(reset: true);
     loadTags();
+    loadMakers();
   }
 
   void pickPlayCheck(String v) {
@@ -2445,6 +2499,7 @@ class _ContentWorksController extends ChangeNotifier {
     playCheck = v;
     load(reset: true);
     loadTags();
+    loadMakers();
   }
 
   void setQuery(String q) {

@@ -164,7 +164,16 @@ export function WorkHero({
               </span>
             ) : null}
             {work.duration_sec ? <span>{fmtDuration(work.duration_sec)}</span> : null}
-            {work.maker ? <span>{work.maker}</span> : null}
+            {work.maker ? (
+              <Link
+                to="/maker"
+                search={{ name: work.maker }}
+                title="查看该片商的全部作品"
+                className="transition-colors hover:text-fg"
+              >
+                {work.maker}
+              </Link>
+            ) : null}
             {work.series_name ? <span>{work.series_name}</span> : null}
             {work.director && directors.length === 0 ? <span>导演 {work.director}</span> : null}
           </div>

@@ -354,6 +354,48 @@ GROUP BY t.id ORDER BY work_count DESC, t.name LIMIT ?`, args...)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+// makerFacetJSON is one row of GET /api/makers: a maker name plus how many
+// works in the current filter scope carry it (used by the 片商 filter bar).
+type makerFacetJSON struct {
+	Name      string `json:"name"`
+	WorkCount int64  `json:"work_count"`
+}
+
+// handleListMakers returns the 片商 (work.maker) facet for the content list:
+// same filters as GET /api/works, minus the maker filter itself so every
+// maker stays selectable once one is picked.
+func (s *server) handleListMakers(w http.ResponseWriter, r *http.Request) {
+	limit := int64(queryLimit(r, 500, 5000))
+	lq := workListQueryFromURL(r.URL.Query())
+	lq.Maker = ""
+	whereSQL, args := lq.Where()
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(r.Context(), `
+SELECT w.maker, COUNT(DISTINCT w.id) AS work_count
+FROM work w
+WHERE `+whereSQL+` AND w.maker IS NOT NULL AND TRIM(w.maker) <> ''
+GROUP BY w.maker ORDER BY work_count DESC, w.maker LIMIT ?`, args...)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]makerFacetJSON, 0, 64)
+	for rows.Next() {
+		var it makerFacetJSON
+		if err := rows.Scan(&it.Name, &it.WorkCount); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out = append(out, it)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
 type workTagMutationRequest struct {
 	Operation string `json:"operation"`
 	Tag       string `json:"tag"`

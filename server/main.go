@@ -92,12 +92,17 @@ func setupLogFile(dataDir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "vela.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	// Bounded: past logMaxBytes the file becomes vela.log.1 (one
+	// generation) and a fresh one starts, checked on every write so a
+	// resident server never grows it unbounded.
+	w, err := newRotatingFileWriter(filepath.Join(dir, "vela.log"), logMaxBytes)
 	if err != nil {
 		return err
 	}
-	w := io.MultiWriter(os.Stderr, f)
 	// Keep slog's default text handler format (time level msg attrs).
-	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, w), nil)))
 	return nil
 }
+
+// logMaxBytes caps logs/vela.log before it rotates to vela.log.1.
+const logMaxBytes = 16 << 20

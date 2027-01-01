@@ -321,9 +321,22 @@ func pickCandidate(kind Kind, q Query, cands []Candidate) (Candidate, bool) {
 	}
 	switch kind {
 	case KindMovie, KindSeries:
-		best, bestScore := -1, 0
+		// A candidate is only acceptable if the title matches or the year
+		// is exact — score then only orders the accepted ones. Without
+		// this gate the first TMDB hit bound itself to works whose title
+		// and year both disagreed.
 		qn := titleKey(q.Title)
+		acceptable := func(c Candidate) bool {
+			if qn != "" && titleKey(c.Title) == qn {
+				return true
+			}
+			return q.Year > 0 && c.Year > 0 && c.Year == q.Year
+		}
+		best, bestScore := -1, 0
 		for i, c := range cands {
+			if !acceptable(c) {
+				continue
+			}
 			score := 0
 			if qn != "" && titleKey(c.Title) == qn {
 				score += 4

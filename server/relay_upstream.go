@@ -54,6 +54,7 @@ const (
 	// on the upstream read before it counts as starvation.
 	upstreamReadShare    = 0.5
 	upstreamMaxBadRots   = 2 // consecutive rotations before forcing a link refresh
+	upstreamMaxStallRots = 3 // consecutive rotations with zero bytes delivered → give up (503)
 	upstreamOpenAttempts = 4
 
 	// upstreamMinNeedBps is the fallback delivery floor when a file has no
@@ -362,6 +363,12 @@ type relayStream struct {
 	// per-connection clock would never get there and the ladder could only
 	// ever climb.
 	healthySince time.Time
+	// lastRotPos / stallRot count rotations that delivered nothing since
+	// the previous one (upstream opens, body dies at once): after
+	// upstreamMaxStallRots the stream gives up instead of reconnecting
+	// forever at backoff pace.
+	lastRotPos int64
+	stallRot   int
 }
 
 func newRelayStream(ctx context.Context, s *server, w http.ResponseWriter, flusher http.Flusher, pli directURLer, pickcode string, f model.MediaFile, start, end int64) *relayStream {
@@ -394,6 +401,23 @@ func (st *relayStream) takeTripped() bool {
 	t := st.tripped
 	st.tripped = false
 	return t
+}
+
+// waitBackoff sleeps until the backoff gap after the last rotation has
+// elapsed. False if the stream was cancelled while waiting.
+func (st *relayStream) waitBackoff() bool {
+	st.mu.Lock()
+	wait := time.Duration(0)
+	if !st.lastTrip.IsZero() && st.gap > 0 {
+		if until := st.lastTrip.Add(st.gap).Sub(time.Now()); until > 0 {
+			wait = until
+		}
+	}
+	st.mu.Unlock()
+	if wait <= 0 {
+		return st.ctx.Err() == nil
+	}
+	return sleepContext(st.ctx, wait)
 }
 
 func (st *relayStream) startWatchdog() (stop func()) {
@@ -489,12 +513,27 @@ func nextUpstreamGap(prev time.Duration) time.Duration {
 
 // rotate records a rotation and (after upstreamMaxBadRots consecutive ones)
 // invalidates and re-resolves the direct URL.
-func (st *relayStream) rotate(reason string, d **c115.DirectURL) {
+func (st *relayStream) rotate(reason string, d **c115.DirectURL) bool {
 	st.mu.Lock()
 	st.rotations++
 	st.badRot++
 	st.lastTrip = time.Now()
 	st.gap = nextUpstreamGap(st.gap)
+	// Any rotation interrupts the healthy stretch: a read-error rotation
+	// does not pass through an unhealthy watchdog window (slow trips do),
+	// so without this the first healthy window on the new slice would see
+	// the old healthySince and clear the ladder at once.
+	st.healthySince = time.Time{}
+	// A rotation that delivered no bytes since the previous one is a
+	// stall (206 opens, body dies at once). Give up after a few: the
+	// backoff gap only paces the reconnects, it does not end them.
+	if st.pos == st.lastRotPos {
+		st.stallRot++
+	} else {
+		st.stallRot = 0
+	}
+	st.lastRotPos = st.pos
+	stalled := st.stallRot >= upstreamMaxStallRots
 	// Re-resolve after consecutive bad rotations, or whenever the link we
 	// are about to reuse is older than the cache TTL (plan §3.5): a stale
 	// link would only 401/403 on the next open.
@@ -512,7 +551,10 @@ func (st *relayStream) rotate(reason string, d **c115.DirectURL) {
 	}
 
 	slog.Info("relay: rotate upstream", "file", st.f.ID, "pos", st.pos, "reason", reason,
-		"rotations", rotations, "need_bps", st.need, "refresh_link", refresh)
+		"rotations", rotations, "need_bps", st.need, "refresh_link", refresh, "stalled", stalled)
+	if stalled {
+		return false
+	}
 	if refresh {
 		st.pli.InvalidateDirect(st.pickcode)
 		d2, err := st.pli.DirectURL(st.ctx, st.pickcode)
@@ -522,6 +564,7 @@ func (st *relayStream) rotate(reason string, d **c115.DirectURL) {
 			*d = d2
 		}
 	}
+	return true
 }
 
 // openSlice opens the next upstream slice at st.pos, retrying with backoff.
@@ -591,6 +634,12 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 
 	for st.pos <= st.end {
 		if resp == nil {
+			// Every reopen honours the backoff gap, not only the watchdog's
+			// trip: a read-error rotation (206 opens, body dies at once)
+			// would otherwise reconnect at RTT rate and hammer 115.
+			if !st.waitBackoff() {
+				return
+			}
 			sliceEnd := min(st.end, st.pos+upstreamSliceBytes-1)
 			var err error
 			resp, cancel, d, err = st.openSlice(d, sliceEnd)
@@ -628,7 +677,9 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 			}
 			if st.takeTripped() {
 				closeSlice()
-				st.rotate("slow", &d)
+				if !st.rotate("slow", &d) {
+					return
+				}
 				break
 			}
 			if rerr != nil {
@@ -642,7 +693,9 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 				if sliceDone {
 					break
 				}
-				st.rotate("err", &d)
+				if !st.rotate("err", &d) {
+					return
+				}
 				break
 			}
 		}

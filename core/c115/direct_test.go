@@ -163,3 +163,24 @@ func TestDirectURLExpiryParse(t *testing.T) {
 		t.Fatal("non numeric t should be zero time")
 	}
 }
+
+func TestLinkStale(t *testing.T) {
+	if LinkStale(nil) {
+		t.Fatal("nil link is not stale (nothing to compare)")
+	}
+	if LinkStale(&DirectURL{}) {
+		t.Fatal("zero IssuedAt (hand-built) is not stale")
+	}
+	fresh := &DirectURL{IssuedAt: time.Now().Add(-directCacheMaxTTL + time.Minute)}
+	if LinkStale(fresh) {
+		t.Fatal("link younger than the cache TTL is not stale")
+	}
+	old := &DirectURL{IssuedAt: time.Now().Add(-directCacheMaxTTL - time.Second)}
+	if !LinkStale(old) {
+		t.Fatal("link older than the cache TTL is stale")
+	}
+	edge := &DirectURL{IssuedAt: time.Now().Add(-directCacheMaxTTL)}
+	if !LinkStale(edge) {
+		t.Fatal("exactly at the TTL counts as stale (>=, matches the cache's expiry cap)")
+	}
+}

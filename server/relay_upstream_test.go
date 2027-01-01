@@ -52,6 +52,9 @@ type fakeRelay115 struct {
 	idx         int
 	resolves    int
 	invalidates int
+	// issuedAt, when non-zero, is stamped on every resolved link (tests
+	// that need a link older than the cache TTL).
+	issuedAt time.Time
 }
 
 func newFakeRelay115(urls ...string) *fakeRelay115 {
@@ -66,7 +69,11 @@ func (f *fakeRelay115) DirectURL(_ context.Context, pickcode string) (*c115.Dire
 	if i >= len(f.urls) {
 		i = len(f.urls) - 1
 	}
-	return &c115.DirectURL{Pickcode: pickcode, URL: f.urls[i], UserAgent: "test-ua", IssuedAt: time.Now()}, nil
+	issued := time.Now()
+	if !f.issuedAt.IsZero() {
+		issued = f.issuedAt
+	}
+	return &c115.DirectURL{Pickcode: pickcode, URL: f.urls[i], UserAgent: "test-ua", IssuedAt: issued}, nil
 }
 
 func (f *fakeRelay115) InvalidateDirect(string) {
@@ -655,5 +662,219 @@ func TestRelay115HealthyStreamClearsBackoff(t *testing.T) {
 	}
 	if st.gap == 0 || st.badRot == 0 {
 		t.Fatal("unhealthy window must not clear the ladder")
+	}
+}
+
+// TestRelay115ErrRotationKeepsBackoff: a read-error rotation (upstream
+// opens 206 then the body dies) must interrupt the healthy stretch like a
+// slow trip does — otherwise the next healthy window on the new slice sees
+// the old healthySince and clears the ladder at once (review 3.1).
+func TestRelay115ErrRotationKeepsBackoff(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	fid := insertRelay115File(t, db, 1<<20, 1_600_000)
+	st := &relayStream{
+		s: s, f: model.MediaFile{ID: fid}, need: 200_000,
+		win: newByteWindow(), ctx: context.Background(),
+		pli: newFakeRelay115("http://127.0.0.1:1/f"),
+	}
+	var d *c115.DirectURL
+	base := time.Now()
+	st.win.resetConn(base)
+	for i := 0; i < 15; i++ { // 300 ms healthy, past healthyFor? no — need 600
+		now := base.Add(time.Duration(i+1) * upstreamTick)
+		st.win.endRead(1<<20, 0)
+		st.watchTick(now)
+	}
+	for i := 0; i < 20; i++ { // +400 ms → 700 ms healthy
+		now := base.Add(time.Duration(i+16) * upstreamTick)
+		st.win.endRead(1<<20, 0)
+		st.watchTick(now)
+	}
+	if st.healthySince.IsZero() {
+		t.Fatal("expected a healthy stretch")
+	}
+	// A read error rotates. The direct URL is not stale and badRot < max,
+	// so no refresh; the fake pli is only there for the signature.
+	st.rotate("err", &d)
+	st.mu.Lock()
+	gap, bad := st.gap, st.badRot
+	st.mu.Unlock()
+	if gap == 0 || bad == 0 {
+		t.Fatalf("rotation must set the ladder: gap=%v badRot=%d", gap, bad)
+	}
+	// New slice: one short healthy window (160 ms < healthyFor 600 ms).
+	st.win.resetConn(base.Add(800 * time.Millisecond))
+	for i := 0; i < 8; i++ {
+		now := base.Add(800*time.Millisecond + time.Duration(i+1)*upstreamTick)
+		st.win.endRead(1<<20, 0)
+		st.watchTick(now)
+	}
+	st.mu.Lock()
+	gap, bad = st.gap, st.badRot
+	st.mu.Unlock()
+	if gap == 0 || bad == 0 {
+		t.Fatalf("ladder cleared right after an error rotation: gap=%v badRot=%d", gap, bad)
+	}
+	// And the stretch restarted on the new slice, not inherited.
+	since := st.healthySince
+	if since.Before(base.Add(800 * time.Millisecond)) {
+		t.Fatalf("healthySince not reset by rotate: %v", since)
+	}
+}
+
+// TestRelay115ErrRotationHonoursGap: an upstream that opens every slice and
+// then drops the body at once must not be re-opened at RTT rate — each
+// reopen waits for the remaining backoff gap (review 3.2).
+func TestRelay115ErrRotationHonoursGap(t *testing.T) {
+	fastRelayTimings(t)
+	upstreamBackoffMin = 120 * time.Millisecond
+	upstreamBackoffMax = 240 * time.Millisecond
+	s, db := newTestServer(t)
+	data := relayPattern(1 << 20)
+	var mu sync.Mutex
+	var opens []time.Time
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		opens = append(opens, time.Now())
+		mu.Unlock()
+		start, end, ok := cdnSliceRange(r, int64(len(data)))
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		writeCDNSliceHeaders(w, start, end, int64(len(data)))
+		f, _ := w.(http.Flusher)
+		if f != nil {
+			f.Flush()
+		}
+		// Headers sent, body dies immediately.
+		panic(http.ErrAbortHandler)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- doRequest(h, http.MethodGet, base+"/stream", "") }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not give up")
+	}
+	mu.Lock()
+	got := append([]time.Time(nil), opens...)
+	mu.Unlock()
+	// Each stalled rotation reopens once; the upstreamMaxStallRots-th
+	// rotation gives up before reopening. So opens == rotations == max.
+	if len(got) != upstreamMaxStallRots {
+		t.Fatalf("opens = %d, want exactly %d (one per stalled rotation, then give up instead of reconnecting forever)", len(got), upstreamMaxStallRots)
+	}
+	for i := 1; i < len(got); i++ {
+		if d := got[i].Sub(got[i-1]); d < 100*time.Millisecond {
+			t.Fatalf("reopen #%d came %v after the previous one; backoff gap not honoured (opens=%d)", i, d, len(got))
+		}
+	}
+	live, ok := s.relayLiveOf(fid)
+	if !ok || live.Rotations != upstreamMaxStallRots {
+		t.Fatalf("live rotations = %+v ok=%v, want %d", live, ok, upstreamMaxStallRots)
+	}
+}
+
+// TestRelay115Deterministic4xxFailsFast: a 404 from the CDN is not going to
+// change on retry, so openSlice must not burn the 4-attempt ladder on it.
+func TestRelay115Deterministic4xxFailsFast(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(1 << 20)
+	var reqCount atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount.Add(1)
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	started := time.Now()
+	rec := doRequest(h, http.MethodGet, base+"/stream", "")
+	if d := time.Since(started); d > 500*time.Millisecond {
+		t.Fatalf("404 took %v: the open ladder retried a deterministic refusal", d)
+	}
+	// Every open failure maps to the shared 503 (and feeds the breaker);
+	// the point of fail-fast is not burning the ladder, not a new status.
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("404 upstream = %d, want 503", rec.Code)
+	}
+	// open115Slice's own 401/403 refresh does not apply to 404, so exactly
+	// one request, no retry.
+	if reqCount.Load() != 1 {
+		t.Fatalf("upstream requests = %d, want 1 (fail fast)", reqCount.Load())
+	}
+}
+
+// TestRelay115RotatesRefreshesStaleLink: a rotation on a link older than
+// the cache TTL re-resolves even when badRot has not reached the threshold
+// (plan §3.5; review 4.5).
+func TestRelay115RotatesRefreshesStaleLink(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	data := relayPattern(1 << 20)
+	var reqCount atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqCount.Add(1) == 1 {
+			start, end, ok := cdnSliceRange(r, int64(len(data)))
+			if !ok {
+				http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			writeCDNSliceHeaders(w, start, end, int64(len(data)))
+			f, _ := w.(http.Flusher)
+			_, _ = w.Write(data[start : start+8192])
+			if f != nil {
+				f.Flush()
+			}
+			for i := start + 8192; i <= end; i += 1024 {
+				if _, err := w.Write(data[i:min(i+1024, end+1)]); err != nil {
+					return
+				}
+				if f != nil {
+					f.Flush()
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(150 * time.Millisecond):
+				}
+			}
+			return
+		}
+		serveCDNSlice(w, r, data)
+	}))
+	defer cdn.Close()
+	// The link was resolved 11 minutes ago: older than the 10-minute cache
+	// TTL, so the first rotation must re-resolve it.
+	direct := newFakeRelay115(cdn.URL + "/f")
+	direct.issuedAt = time.Now().Add(-11 * time.Minute)
+	s.play = direct
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	rec := doRequest(h, http.MethodGet, base+"/stream", "")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("stream = %d len=%d", rec.Code, rec.Body.Len())
+	}
+	live, _ := s.relayLiveOf(fid)
+	if live.Rotations < 1 {
+		t.Fatalf("expected the slow first slice to rotate: %+v", live)
+	}
+	resolves, invalidates := direct.counts()
+	if invalidates != 1 || resolves < 2 {
+		t.Fatalf("resolves=%d invalidates=%d, want a refresh on the first rotation of a stale link", resolves, invalidates)
 	}
 }

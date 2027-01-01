@@ -7,7 +7,7 @@ import (
 
 // workSortKeys lists the sort keys accepted by GET /api/works, in the order
 // the UI offers them. Anything else falls back to "recent".
-var workSortKeys = []string{"recent", "added", "release", "title", "year", "rating", "duration", "watched", "climax", "random"}
+var workSortKeys = []string{"recent", "added", "release", "title", "year", "rating", "duration", "watched", "climax", "played", "random"}
 
 // WorkSortKeys returns the supported sort keys (copy; callers may keep it).
 func WorkSortKeys() []string {
@@ -37,6 +37,7 @@ type WorkListQuery struct {
 	SeriesName    string
 	Favorite      string // "", "1" (favorited), "0" (not favorited)
 	Watched       string // "", "1", "0"
+	PlayCheck     string // "", "1" (any valid file flagged bad)
 	UserRatingMin int
 	Sort          string
 	Asc           bool
@@ -134,6 +135,9 @@ func (q WorkListQuery) Where() (string, []any) {
 		where = append(where, "COALESCE(w.is_watched, 0) = ?")
 		args = append(args, q.Watched == "1")
 	}
+	if q.PlayCheck == "1" {
+		where = append(where, "EXISTS (SELECT 1 FROM media_file mf WHERE mf.work_id = w.id AND mf.valid = 1 AND mf.play_check = 'bad')")
+	}
 	if q.UserRatingMin > 0 {
 		where = append(where, "COALESCE(w.user_rating, 0) >= ?")
 		args = append(args, q.UserRatingMin)
@@ -175,6 +179,12 @@ func (q WorkListQuery) OrderBy() string {
 		return "COALESCE(w.duration_sec, 0) " + dir + ", w.id " + dir
 	case "watched":
 		return "COALESCE(p.position_sec, 0) " + dir + ", w.id " + dir
+	case "played":
+		// 最近播放：按播放进度的更新时间，没播过的排在最后。
+		if q.Asc {
+			return "CASE WHEN COALESCE(p.updated_at, '') = '' THEN 1 ELSE 0 END ASC, p.updated_at ASC, w.id ASC"
+		}
+		return "CASE WHEN COALESCE(p.updated_at, '') = '' THEN 1 ELSE 0 END ASC, p.updated_at DESC, w.id DESC"
 	case "climax":
 		if q.Asc {
 			return "CASE WHEN COALESCE(w.climax_count, 0) = 0 THEN 1 ELSE 0 END ASC, COALESCE(w.climax_count, 0) ASC, w.id ASC"

@@ -33,6 +33,7 @@ var migrations = []migration{
 	{8, "work: add scrapable", ensureColumnMigration("work", "scrapable", "INTEGER NOT NULL DEFAULT 1")},
 	{9, "job: add frame_cover type", ensureJobFrameCoverType},
 	{10, "job: add thumbs type", ensureJobThumbsType},
+	{11, "media_file: add play check columns", ensurePlayCheckColumns},
 }
 
 // LatestSchemaVersion returns the highest migration version known to this
@@ -98,6 +99,20 @@ func migrate(db *sql.DB) error {
 
 func ensureColumnMigration(table, column, decl string) func(*sql.DB) error {
 	return func(db *sql.DB) error { return ensureColumn(db, table, column, decl) }
+}
+
+// ensurePlayCheckColumns adds the three play-check columns to media_file.
+func ensurePlayCheckColumns(db *sql.DB) error {
+	for _, c := range []struct{ name, decl string }{
+		{"play_check", "TEXT NOT NULL DEFAULT ''"},
+		{"play_check_detail", "TEXT NOT NULL DEFAULT ''"},
+		{"play_checked_at", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, "media_file", c.name, c.decl); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureColumn(db *sql.DB, table, column, decl string) error {

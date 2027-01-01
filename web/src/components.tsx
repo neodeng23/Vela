@@ -582,16 +582,32 @@ export function RowScroller({ children }: { children: React.ReactNode }) {
 export function ContinueCard({
   item,
 }: {
-  item: { work_id: number; title: string; poster?: string; position_sec: number; duration_sec?: number }
+  item: {
+    work_id: number
+    title: string
+    poster?: string
+    position_sec: number
+    duration_sec?: number
+    kind?: string
+    series_id?: number
+  }
 }) {
   const pct =
     item.duration_sec && item.duration_sec > 0
       ? Math.min(100, Math.round((item.position_sec / item.duration_sec) * 100))
       : 0
+  // 剧集单集：不进单集详情页，直接打开所属剧集页并续播这一集（?episode=<work id>）。
+  const asEpisode = item.kind === 'episode' && (item.series_id ?? 0) > 0
+  const linkProps = asEpisode
+    ? {
+        to: '/series/$seriesId' as const,
+        params: { seriesId: String(item.series_id) },
+        search: { episode: String(item.work_id) },
+      }
+    : { to: '/work/$workId' as const, params: { workId: String(item.work_id) } }
   return (
     <Link
-      to="/work/$workId"
-      params={{ workId: String(item.work_id) }}
+      {...linkProps}
       className="group block w-56 shrink-0 md:w-64"
     >
       <div className="relative aspect-video overflow-hidden rounded-lg bg-surface2">

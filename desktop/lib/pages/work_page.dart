@@ -39,6 +39,7 @@ class WorkDetailPage extends StatefulWidget {
     required this.title,
     this.autoplay = false,
     this.playerBuilder,
+    this.fullscreenMemory,
   });
 
   final ApiClient api;
@@ -47,6 +48,9 @@ class WorkDetailPage extends StatefulWidget {
 
   /// Only set when moving to the adjacent episode from an active player.
   final bool autoplay;
+
+  /// 上一页切集时传下来的播放器全屏记忆（保持全屏）；不传就本页自己建一个。
+  final PlayerFullscreenMemory? fullscreenMemory;
 
   /// 测试用：自定义内嵌播放器（默认用 [PlayerPanel]）。
   final Widget Function(
@@ -65,6 +69,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   final _playerKey = GlobalKey();
   final ScrollController _scroll = ScrollController();
   late final TrackSelection _trackSelection;
+  late final PlayerFullscreenMemory _fullscreenMemory =
+      widget.fullscreenMemory ?? PlayerFullscreenMemory();
   bool _loading = true;
   String? _error;
   WorkDetail? _detail;
@@ -200,6 +206,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 
   void _play(WorkDetail d, MediaFileRef file) {
     if (file.fileKind.isNotEmpty && file.fileKind != 'video') return;
+    // 已经在播（换碟/换文件）时保持全屏：旧面板别退全屏。
+    if (_activeFile != null) _fullscreenMemory.handoff = true;
     setState(() {
       _activeFile = file;
       _editing = false;
@@ -229,6 +237,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   void _openEpisode(SeriesEpisode ep) {
+    _fullscreenMemory.handoff = true;
     Navigator.of(context).pushReplacement(
       velaPageRoute<void>(
         builder: (_) => WorkDetailPage(
@@ -236,6 +245,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           workId: ep.id,
           title: ep.title,
           autoplay: true,
+          fullscreenMemory: _fullscreenMemory,
         ),
       ),
     );
@@ -393,6 +403,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     ),
                     TextButton.icon(
                       onPressed: () {
+                        _fullscreenMemory.clear();
                         setState(() => _activeFile = null);
                         final first = playable.firstOrNull;
                         if (first != null) {
@@ -441,7 +452,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                   _openEpisode(episode),
                             ),
                       trackSelection: _trackSelection,
+                      fullscreenMemory: _fullscreenMemory,
                       onSwitchFile: (f) {
+                        _fullscreenMemory.handoff = true;
                         setState(() => _activeFile = f);
                         unawaited(
                           _trackSelection.setFile(f.id, progress: d.progress),
@@ -767,6 +780,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                             isWatched: d.isWatched,
                             userRating: d.userRating,
                             scrapable: d.scrapable,
+                            hasMp4: d.files.any(
+                              (f) =>
+                                  f.valid != 0 &&
+                                  f.fileKind == 'video' &&
+                                  isPlayCheckMp4Name(f.fileName),
+                            ),
+                            playCheck: d.playCheck,
+                            playCheckDetail: d.playCheckDetail,
+                            playCheckedAt: d.playCheckedAt,
                             onChanged: () => _load(silent: true),
                           ),
                         ],

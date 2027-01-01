@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/region"
@@ -116,6 +117,7 @@ type workDetailJSON struct {
 	Files               []fileRefJSON      `json:"files"`
 	ScrapeRecords       []scrapeRecordJSON `json:"scrape_records"`
 	Progress            *progressJSON      `json:"progress,omitempty"`
+	playCheckFields
 }
 
 type progressJSON struct {
@@ -261,6 +263,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 			out.SeasonNumber = &seasonNumber
 		}
 	}
+	out.playCheckFields = aggregatePlayCheck(files, time.Now().UTC())
 	if len(files) > 0 {
 		lib, lerr := s.q.GetLibrary(ctx, files[0].LibraryID)
 		if lerr == nil {

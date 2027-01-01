@@ -244,6 +244,7 @@ class ApiClient {
     String? category,
     String favorite = '',
     String watched = '',
+    String playCheck = '',
   }) async {
     final query = <String, String>{
       'sort': sort,
@@ -263,6 +264,7 @@ class ApiClient {
     if (category != null && category.isNotEmpty) query['category'] = category;
     if (favorite.isNotEmpty) query['favorite'] = favorite;
     if (watched.isNotEmpty) query['watched'] = watched;
+    if (playCheck.isNotEmpty) query['play_check'] = playCheck;
     final j = await _request('GET', '/api/works', query: query);
     return WorkPage.fromJson(asMap(j));
   }
@@ -550,6 +552,7 @@ class ApiClient {
     String category = '',
     String favorite = '',
     String watched = '',
+    String playCheck = '',
   }) async {
     final j = await _request(
       'GET',
@@ -564,6 +567,7 @@ class ApiClient {
         if (category.isNotEmpty) 'category': category,
         if (favorite.isNotEmpty) 'favorite': favorite,
         if (watched.isNotEmpty) 'watched': watched,
+        if (playCheck.isNotEmpty) 'play_check': playCheck,
       },
     );
     return asMapList(j is Map ? j['items'] : null).map(Tag.fromJson).toList();
@@ -617,6 +621,18 @@ class ApiClient {
 
   Future<void> patchWork(int id, Map<String, dynamic> body) async {
     await _request('PATCH', '/api/works/$id', body: body);
+  }
+
+  /// 开始（或重新开始）播放体检：服务端把文件置 checking 并在后台检查。
+  Future<PlayCheckState> startPlayCheck(int workId) async {
+    final j = await _request('POST', '/api/works/$workId/play-check');
+    return PlayCheckState.fromJson(asMap(j));
+  }
+
+  /// 播放体检的轻量状态（检查中轮询用）。
+  Future<PlayCheckState> playCheck(int workId) async {
+    final j = await _request('GET', '/api/works/$workId/play-check');
+    return PlayCheckState.fromJson(asMap(j));
   }
 
   Future<dynamic> scrapeWork(int id, {String url = ''}) async {

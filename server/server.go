@@ -71,6 +71,7 @@ type server struct {
 	fs            files115    // file operations client (same cookie)
 	play          directURLer // playback client: same cookie, no scan pacing
 	relayGate     *keyedSemaphore
+	playCheckSem  chan struct{} // play-check worker slots (playCheckConcurrency)
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 	hlsMu         sync.Mutex
 	hlsRuns       map[string]*hlsSession // running ffmpeg segment session per cache dir
@@ -152,6 +153,7 @@ func newServer(q *model.Queries, db *sql.DB) *server {
 		loginApp:        c115.DefaultQRLoginApp,
 		qrSessions:      map[string]*qrSession{},
 		relayGate:       newKeyedSemaphore(2),
+		playCheckSem:    make(chan struct{}, playCheckConcurrency),
 		hlsSourceGate:   newKeyedSemaphore(1),
 		hlsRuns:         map[string]*hlsSession{},
 		imageGen:        newKeyedSemaphore(1),
@@ -198,6 +200,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/works", s.handleListWorks)
 	mux.HandleFunc("GET /api/works/{id}", s.handleGetWork)
 	mux.HandleFunc("PATCH /api/works/{id}", s.handlePatchWork)
+	mux.HandleFunc("GET /api/works/{id}/play-check", s.handleGetPlayCheck)
+	mux.HandleFunc("POST /api/works/{id}/play-check", s.handleStartPlayCheck)
 	mux.HandleFunc("POST /api/works/{id}/tags", s.handleMutateWorkTag)
 	mux.HandleFunc("POST /api/works/{id}/cover", s.handleWorkCover)
 	mux.HandleFunc("POST /api/works/batch", s.handleBatchWorks)

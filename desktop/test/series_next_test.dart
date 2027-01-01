@@ -57,4 +57,12 @@ void main() {
       expect(previousEpisodeBefore(d, 999), isNull);
     },
   );
+
+  test('episodePosById finds the episode and its season index', () {
+    final d = _series();
+    final pos = episodePosById(d, 21);
+    expect(pos?.episode.id, 21);
+    expect(pos?.seasonIndex, 1);
+    expect(episodePosById(d, 999), isNull);
+  });
 }

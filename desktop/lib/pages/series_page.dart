@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../platform_shell.dart';
 import '../player_prefs.dart';
 import '../resume.dart';
 import '../shell_navigation.dart';
@@ -20,12 +21,16 @@ class SeriesPage extends StatefulWidget {
     required this.api,
     required this.seriesId,
     this.title = '',
+    this.initialEpisodeId = 0,
     this.playerBuilder,
   });
 
   final ApiClient api;
   final int seriesId;
   final String title;
+
+  /// 从「继续观看」进来时，加载完剧集数据后直接播放这一集（单集 work id）。
+  final int initialEpisodeId;
 
   /// 测试用：自定义内嵌播放器（默认用 [PlayerPanel]）。
   final Widget Function(
@@ -57,6 +62,10 @@ class _SeriesPageState extends State<SeriesPage> {
   bool _autoNext = PlayerPrefs.defaultAutoNext;
   final GlobalKey _playerKey = GlobalKey();
   final ScrollController _scroll = ScrollController();
+
+  /// 切集保持全屏用的跨面板记忆（见 [PlayerFullscreenMemory]）。
+  final PlayerFullscreenMemory _fullscreenMemory = PlayerFullscreenMemory();
+  bool _initialEpisodePlayed = false;
 
   @override
   void initState() {
@@ -116,6 +125,13 @@ class _SeriesPageState extends State<SeriesPage> {
         _loading = false;
         _error = null;
       });
+      if (!silent &&
+          widget.initialEpisodeId > 0 &&
+          !_initialEpisodePlayed) {
+        _initialEpisodePlayed = true;
+        final pos = episodePosById(d, widget.initialEpisodeId);
+        if (pos != null) _playEpisodeAt(pos);
+      }
     } catch (e) {
       if (!mounted) return;
       if (silent) return;
@@ -154,6 +170,7 @@ class _SeriesPageState extends State<SeriesPage> {
 
   void _stopPlayback() {
     _playSeq++;
+    _fullscreenMemory.clear();
     final oldTs = _trackSelection;
     _trackSelection = null;
     setState(() {
@@ -182,6 +199,8 @@ class _SeriesPageState extends State<SeriesPage> {
       return;
     }
     final seq = ++_playSeq;
+    // 切集保持全屏：旧面板销毁时别退全屏，新面板接手重新进全屏。
+    if (_playingFile != null) _fullscreenMemory.handoff = true;
     // 切集先停旧播放器并清空旧文件/详情：加载期间显示加载占位，
     // 失败分支也不会残留旧 _playingFile 导致状态错位或空解包崩溃。
     final oldTs = _trackSelection;
@@ -215,6 +234,7 @@ class _SeriesPageState extends State<SeriesPage> {
           _playingFile = null;
           _episodeError = '这一集没有可播放的媒体文件';
         });
+        _releaseFullscreenAfterSwitch();
         return;
       }
       final ts = TrackSelection(api: widget.api, workId: ep.id);
@@ -236,7 +256,15 @@ class _SeriesPageState extends State<SeriesPage> {
         _playingFile = null;
         _episodeError = '加载这一集失败：${friendlyError(e)}';
       });
+      _releaseFullscreenAfterSwitch();
     }
+  }
+
+  /// 切集失败 / 无文件：播放器没了，全屏状态也得放掉（否则停在 OS 全屏里）。
+  void _releaseFullscreenAfterSwitch() {
+    final wasOs = _fullscreenMemory.os;
+    _fullscreenMemory.clear();
+    if (wasOs) unawaited(resetShellFullScreen());
   }
 
   Widget _buildPlayerSlot() {
@@ -390,6 +418,7 @@ class _SeriesPageState extends State<SeriesPage> {
               detail: d,
               files: playable,
               trackSelection: ts,
+              fullscreenMemory: _fullscreenMemory,
               onEnded: _handleEpisodeEnded,
               episodeNav: epCount > 1,
               onPrevEpisode: prevEp == null
@@ -895,6 +924,19 @@ class _EpisodeRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Position of [episodeId] in the series' seasons (null when not found).
+({SeriesEpisode episode, int seasonIndex})? episodePosById(
+  SeriesDetail d,
+  int episodeId,
+) {
+  for (var si = 0; si < d.seasons.length; si++) {
+    for (final ep in d.seasons[si].episodes) {
+      if (ep.id == episodeId) return (episode: ep, seasonIndex: si);
+    }
+  }
+  return null;
 }
 
 /// The episode preceding [episodeId] across the series' seasons in order.

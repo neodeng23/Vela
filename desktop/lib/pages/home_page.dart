@@ -148,6 +148,30 @@ class _HomePageState extends State<HomePage> {
         .then((_) => _load(silent: true));
   }
 
+  /// 继续观看：剧集单集不进单集详情页，直接打开所属剧集页并续播这一集；
+  /// 其它作品进详情页自动开播。
+  void _openContinue(ContinueItem c) {
+    final Widget page;
+    if (c.kind == 'episode' && c.seriesId > 0) {
+      page = SeriesPage(
+        api: widget.api,
+        seriesId: c.seriesId,
+        title: c.title,
+        initialEpisodeId: c.workId,
+      );
+    } else {
+      page = WorkDetailPage(
+        api: widget.api,
+        workId: c.workId,
+        title: c.title,
+        autoplay: true,
+      );
+    }
+    Navigator.of(context)
+        .push(velaPageRoute<void>(builder: (_) => page))
+        .then((_) => _load(silent: true));
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading && _works == null && _categories.isEmpty) {
@@ -242,7 +266,7 @@ class _HomePageState extends State<HomePage> {
             _ContinueRow(
               api: widget.api,
               items: _continue,
-              onTap: (c) => _openWork(c.workId, c.title),
+              onTap: _openContinue,
             ),
           ],
         ],
@@ -524,7 +548,7 @@ class _HomePageState extends State<HomePage> {
                   _ContinueRow(
                     api: widget.api,
                     items: _continue,
-                    onTap: (c) => _openWork(c.workId, c.title),
+                    onTap: _openContinue,
                   ),
                 ],
                 SectionTitle(

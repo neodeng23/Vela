@@ -547,7 +547,7 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID sql.NullInt
 }
 
 const listSeriesValidMediaFiles = `-- name: ListSeriesValidMediaFiles :many
-SELECT mf.id, mf.library_id, mf.work_id, mf.file_kind, mf.cid, mf.pickcode, mf.parent_cid, mf.mtime_ns, mf.sha1, mf.size_bytes, mf.relative_path, mf.file_name, mf.parsed_number, mf.edition, mf.parse_error, mf.match_status, mf.container, mf.video_codec, mf.audio_codec, mf.pixel_format, mf.width, mf.height, mf.bitrate, mf.fps, mf.has_bframes_no_ctts, mf.duration_sec, mf.projection, mf.disc_index, mf.disc_index_pinned, mf.episode_range, mf.valid, mf.probe_error, mf.probed_at, mf.created_at FROM media_file mf
+SELECT mf.id, mf.library_id, mf.work_id, mf.file_kind, mf.cid, mf.pickcode, mf.parent_cid, mf.mtime_ns, mf.sha1, mf.size_bytes, mf.relative_path, mf.file_name, mf.parsed_number, mf.edition, mf.parse_error, mf.match_status, mf.container, mf.video_codec, mf.audio_codec, mf.pixel_format, mf.width, mf.height, mf.bitrate, mf.fps, mf.has_bframes_no_ctts, mf.duration_sec, mf.projection, mf.disc_index, mf.disc_index_pinned, mf.episode_range, mf.valid, mf.probe_error, mf.probed_at, mf.play_check, mf.play_check_detail, mf.play_checked_at, mf.created_at FROM media_file mf
 JOIN work ew ON ew.id = mf.work_id
 WHERE ew.series_id = ? AND ew.kind = 'episode' AND mf.valid = 1
 ORDER BY mf.id
@@ -596,6 +596,9 @@ func (q *Queries) ListSeriesValidMediaFiles(ctx context.Context, seriesID sql.Nu
 			&i.Valid,
 			&i.ProbeError,
 			&i.ProbedAt,
+			&i.PlayCheck,
+			&i.PlayCheckDetail,
+			&i.PlayCheckedAt,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

@@ -161,6 +161,10 @@ CREATE TABLE IF NOT EXISTS media_file (
   valid             INTEGER NOT NULL DEFAULT 1,
   probe_error       TEXT,                                 -- 空/NULL = 成功或未探
   probed_at         TEXT,
+  -- 播放体检（mp4check）：'' 未查 | checking 检查中 | ok | bad | error
+  play_check        TEXT NOT NULL DEFAULT '',
+  play_check_detail TEXT NOT NULL DEFAULT '',            -- JSON: [{"code","text"}]；error 时一条 code=error
+  play_checked_at   TEXT NOT NULL DEFAULT '',            -- UTC
   created_at        TEXT NOT NULL
 );
 

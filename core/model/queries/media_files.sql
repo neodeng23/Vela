@@ -85,3 +85,7 @@ DELETE FROM media_file WHERE work_id = ?;
 
 -- name: GetMediaFileByCid :one
 SELECT * FROM media_file WHERE cid = ? ORDER BY id LIMIT 1;
+
+-- name: SetMediaFilePlayCheck :exec
+UPDATE media_file SET play_check = ?, play_check_detail = ?, play_checked_at = ? WHERE id = ?;
+

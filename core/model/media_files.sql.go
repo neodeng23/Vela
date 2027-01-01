@@ -63,7 +63,7 @@ func (q *Queries) DeleteMediaStreams(ctx context.Context, mediaFileID int64) err
 }
 
 const getMediaFile = `-- name: GetMediaFile :one
-SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE id = ?
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, play_check, play_check_detail, play_checked_at, created_at FROM media_file WHERE id = ?
 `
 
 func (q *Queries) GetMediaFile(ctx context.Context, id int64) (MediaFile, error) {
@@ -103,13 +103,16 @@ func (q *Queries) GetMediaFile(ctx context.Context, id int64) (MediaFile, error)
 		&i.Valid,
 		&i.ProbeError,
 		&i.ProbedAt,
+		&i.PlayCheck,
+		&i.PlayCheckDetail,
+		&i.PlayCheckedAt,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getMediaFileByCid = `-- name: GetMediaFileByCid :one
-SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE cid = ? ORDER BY id LIMIT 1
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, play_check, play_check_detail, play_checked_at, created_at FROM media_file WHERE cid = ? ORDER BY id LIMIT 1
 `
 
 func (q *Queries) GetMediaFileByCid(ctx context.Context, cid sql.NullString) (MediaFile, error) {
@@ -149,6 +152,9 @@ func (q *Queries) GetMediaFileByCid(ctx context.Context, cid sql.NullString) (Me
 		&i.Valid,
 		&i.ProbeError,
 		&i.ProbedAt,
+		&i.PlayCheck,
+		&i.PlayCheckDetail,
+		&i.PlayCheckedAt,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -451,6 +457,27 @@ UPDATE media_file SET valid = 0 WHERE id = ?
 
 func (q *Queries) MarkMediaFileInvalid(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, markMediaFileInvalid, id)
+	return err
+}
+
+const setMediaFilePlayCheck = `-- name: SetMediaFilePlayCheck :exec
+UPDATE media_file SET play_check = ?, play_check_detail = ?, play_checked_at = ? WHERE id = ?
+`
+
+type SetMediaFilePlayCheckParams struct {
+	PlayCheck       string `json:"play_check"`
+	PlayCheckDetail string `json:"play_check_detail"`
+	PlayCheckedAt   string `json:"play_checked_at"`
+	ID              int64  `json:"id"`
+}
+
+func (q *Queries) SetMediaFilePlayCheck(ctx context.Context, arg SetMediaFilePlayCheckParams) error {
+	_, err := q.db.ExecContext(ctx, setMediaFilePlayCheck,
+		arg.PlayCheck,
+		arg.PlayCheckDetail,
+		arg.PlayCheckedAt,
+		arg.ID,
+	)
 	return err
 }
 

@@ -343,6 +343,7 @@ type ContentSort =
   | 'duration'
   | 'watched'
   | 'climax'
+  | 'played'
   | 'random'
 
 const CONTENT_SORTS: { key: ContentSort; label: string }[] = [
@@ -355,6 +356,7 @@ const CONTENT_SORTS: { key: ContentSort; label: string }[] = [
   { key: 'duration', label: '时长' },
   { key: 'watched', label: '观看时长' },
   { key: 'climax', label: '高潮次数' },
+  { key: 'played', label: '最近播放' },
   { key: 'random', label: '随机' },
 ]
 
@@ -384,6 +386,8 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     const v = initial.get('watched')
     return v === '1' || v === '0' ? v : ''
   })
+  // 播放体检筛选：'' 全部 | '1' 只看有问题（与 /api/works 的 play_check 参数一致）
+  const [playCheck, setPlayCheck] = useState<string>(() => (initial.get('play_check') === '1' ? '1' : ''))
   // 从作品详情返回时按 URL 里的 pages 补齐已加载页数，再恢复滚动位置。
   const targetPages = useRef(Math.max(1, Math.min(50, Number(initial.get('pages')) || 1)))
   const scrollRestored = useRef(false)
@@ -403,7 +407,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       window.removeEventListener('keydown', close)
     }
   }, [ctxMenu])
-  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}`
+  const viewSig = `${libId}|${sort}|${sort === 'random' ? seed : 0}|${order}|${tagIds.join('.')}|${category}|${favorite}|${watched}|${playCheck}`
 
   // 视图重置统一入口：清页数/滚动恢复标记/sessionStorage 并显式回顶。
   // URL 同步走 resetScroll:false，回顶由这里显式执行，不被后续 URL 导航覆盖。
@@ -427,6 +431,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     setCategory('')
     setFavorite('')
     setWatched('')
+    setPlayCheck('')
     setSeed(Math.floor(Math.random() * 99999) + 1)
     resetViewForFilter()
   }, [libId, resetViewForFilter])
@@ -448,7 +453,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   }, [libKind, sort])
 
   const list = useInfiniteQuery({
-    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category, favorite, watched],
+    queryKey: ['content-works', libId, sort, sort === 'random' ? 0 : order, sort === 'random' ? seed : 0, tagIds.join(','), category, favorite, watched, playCheck],
     initialPageParam: 1,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ sort, limit: '120', page: String(pageParam) })
@@ -459,6 +464,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
       if (category) qs.set('category', category)
       if (favorite) qs.set('favorite', favorite)
       if (watched) qs.set('watched', watched)
+      if (playCheck) qs.set('play_check', playCheck)
       return api<WorkList>('/api/works?' + qs.toString())
     },
     getNextPageParam: (last) => {
@@ -472,6 +478,7 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
   if (category) tagFacetQs.set('category', category)
   if (favorite) tagFacetQs.set('favorite', favorite)
   if (watched) tagFacetQs.set('watched', watched)
+  if (playCheck) tagFacetQs.set('play_check', playCheck)
   const tags = useQuery({
     queryKey: ['tags', 'library', tagFacetQs.toString()],
     enabled: libId > 0,
@@ -501,11 +508,12 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
         category: showCategories && category ? category : null,
         favorite: favorite || null,
         watched: watched || null,
+        play_check: playCheck || null,
         pages: loadedPages > 1 ? String(loadedPages) : null,
       },
       { expectedPath: '/folders', resetScroll: false },
     )
-  }, [sort, order, seed, tagIds, category, favorite, watched, showCategories, loadedPages, replaceFoldersQuery])
+  }, [sort, order, seed, tagIds, category, favorite, watched, playCheck, showCategories, loadedPages, replaceFoldersQuery])
 
   // 数据到位后恢复滚动位置（从作品详情返回时回到原来的位置）
   useEffect(() => {
@@ -575,6 +583,11 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
     resetViewForFilter()
     setWatched(next)
   }
+  const pickPlayCheck = (next: string) => {
+    if (next === playCheck) return
+    resetViewForFilter()
+    setPlayCheck(next)
+  }
   const refresh = () => {
     resetViewForFilter()
     if (sort === 'random') {
@@ -618,14 +631,14 @@ function ContentWorks({ libId, libKind, singleLibrary }: { libId: number; libKin
         {[
           { label: '收藏', value: favorite, pick: pickFavorite, options: [['', '全部'], ['1', '已收藏'], ['0', '未收藏']] as [string, string][] },
           { label: '已看', value: watched, pick: pickWatched, options: [['', '全部'], ['1', '已看'], ['0', '未看']] as [string, string][] },
+          { label: '播放检查', value: playCheck, pick: pickPlayCheck, options: [['', '全部'], ['1', '有问题']] as [string, string][] },
         ].map((g) => (
           <div
             key={g.label}
             role="group"
             aria-label={`${g.label}筛选`}
-            className="flex h-9 items-center gap-0.5 rounded-full border border-white/10 bg-surface pl-3 pr-0.5 text-xs"
+            className="flex h-9 items-center gap-0.5 rounded-full border border-white/10 bg-surface pl-0.5 pr-0.5 text-xs"
           >
-            <span className="pr-1 text-[11px] text-dim">{g.label}</span>
             {g.options.map(([v, lab]) => (
               <button
                 key={v}
@@ -850,7 +863,7 @@ export default function FoldersPage() {
         path: path || null,
         mode: mode !== 'works' ? mode : null,
         ...(resetContent
-          ? { sort: null, order: null, seed: null, tag_ids: null, category: null, favorite: null, watched: null, pages: null }
+          ? { sort: null, order: null, seed: null, tag_ids: null, category: null, favorite: null, watched: null, play_check: null, pages: null }
           : {}),
       },
       { expectedPath: '/folders', resetScroll: true },

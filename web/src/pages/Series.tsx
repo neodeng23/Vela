@@ -123,6 +123,22 @@ export function SeriesPage() {
     if (pos.seasonIndex !== seasonIdx) pickSeason(pos.seasonIndex)
     playEpisode(pos.episode)
   }
+  // 从「继续观看」进来（?episode=<单集 work id>）：数据到齐后直接播这一集。
+  const initialEpisodeRef = useRef<number>(
+    Number(new URLSearchParams(window.location.search).get('episode') || 0),
+  )
+  useEffect(() => {
+    const want = initialEpisodeRef.current
+    if (!want || !q.data) return
+    for (let si = 0; si < q.data.seasons.length; si++) {
+      const ep = q.data.seasons[si].episodes.find((e) => e.id === want)
+      if (ep) {
+        initialEpisodeRef.current = 0
+        playEpisodeAt({ episode: ep, seasonIndex: si })
+        return
+      }
+    }
+  }, [q.data])
   const stopPlayback = () => {
     if (playingEp) void qc.invalidateQueries({ queryKey: ['work', String(playingEp.id)] })
     setPlayingEp(null)

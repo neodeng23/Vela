@@ -110,6 +110,9 @@ type MediaFile struct {
 	Valid            int64           `json:"valid"`
 	ProbeError       sql.NullString  `json:"probe_error"`
 	ProbedAt         sql.NullString  `json:"probed_at"`
+	PlayCheck        string          `json:"play_check"`
+	PlayCheckDetail  string          `json:"play_check_detail"`
+	PlayCheckedAt    string          `json:"play_checked_at"`
 	CreatedAt        string          `json:"created_at"`
 }
 

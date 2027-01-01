@@ -116,6 +116,7 @@ func workListQueryFromURL(q url.Values) model.WorkListQuery {
 		SeriesName:    q.Get("series_name"),
 		Favorite:      strings.TrimSpace(q.Get("favorite")),
 		Watched:       q.Get("watched"),
+		PlayCheck:     strings.TrimSpace(q.Get("play_check")),
 		Sort:          q.Get("sort"),
 		Asc:           strings.EqualFold(strings.TrimSpace(q.Get("order")), "asc"),
 	}
@@ -429,15 +430,17 @@ func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) 
 	for _, row := range rows {
 		title := row.Title
 		posterID := row.PosterID
+		var seriesID int64
 		if row.Kind == "episode" {
-			var seriesID sql.NullInt64
-			if err := s.db.QueryRowContext(r.Context(), `SELECT series_id FROM work WHERE id = ?`, row.WorkID).Scan(&seriesID); err == nil && seriesID.Valid {
+			var sid sql.NullInt64
+			if err := s.db.QueryRowContext(r.Context(), `SELECT series_id FROM work WHERE id = ?`, row.WorkID).Scan(&sid); err == nil && sid.Valid {
+				seriesID = sid.Int64
 				var seriesTitle string
-				if err := s.db.QueryRowContext(r.Context(), `SELECT title FROM work WHERE id = ?`, seriesID.Int64).Scan(&seriesTitle); err == nil && seriesTitle != "" {
+				if err := s.db.QueryRowContext(r.Context(), `SELECT title FROM work WHERE id = ?`, seriesID).Scan(&seriesTitle); err == nil && seriesTitle != "" {
 					title = seriesTitle + " · " + row.Title
 				}
 				if posterID == 0 {
-					_ = s.db.QueryRowContext(r.Context(), `SELECT id FROM image WHERE work_id = ? AND kind = 'poster' ORDER BY id LIMIT 1`, seriesID.Int64).Scan(&posterID)
+					_ = s.db.QueryRowContext(r.Context(), `SELECT id FROM image WHERE work_id = ? AND kind = 'poster' ORDER BY id LIMIT 1`, seriesID).Scan(&posterID)
 				}
 			}
 		}
@@ -446,6 +449,10 @@ func (s *server) handleContinueWatching(w http.ResponseWriter, r *http.Request) 
 			"cover_shape":  coverShapeForKind(row.Kind),
 			"position_sec": row.PositionSec, "duration_sec": row.DurationSec.Int64,
 			"updated_at": row.UpdatedAt, "poster": posterURL(posterID),
+		}
+		if seriesID > 0 {
+			// 剧集：客户端点继续观看要能直接回到所属剧集并续播这一集。
+			item["series_id"] = seriesID
 		}
 		items = append(items, item)
 	}

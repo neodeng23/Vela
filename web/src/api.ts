@@ -104,6 +104,10 @@ export type WorkDetail = {
     subtitle_stream_index?: number
     updated_at: string
   }
+  /** 播放体检：'' 未查 | checking | ok | bad | error */
+  play_check?: string
+  play_check_detail?: { code: string; text: string }[]
+  play_checked_at?: string
 }
 
 export type LibraryCategory = {

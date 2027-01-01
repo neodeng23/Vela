@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Star } from 'lucide-react'
 import { api, type WorkDetail } from '../../api'
+import { PlayCheckButton } from './PlayCheckButton'
 
 export function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -55,6 +56,7 @@ export function UserDims({ work, onChanged }: { work: WorkDetail; onChanged: () 
         {work.user_rating ? <span className="text-[11px] text-dim">{work.user_rating} 星</span> : null}
       </span>
       {work.kind === 'jav' && work.library_kind !== 'mixed' ? <ClimaxButton work={work} onChanged={onChanged} /> : null}
+      <PlayCheckButton work={work} onChanged={onChanged} />
       {msg ? <span className="text-red-400">{msg}</span> : null}
     </div>
   )

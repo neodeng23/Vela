@@ -32,6 +32,25 @@ const double kPlayerControlsDeadZone = 112;
 bool isPlayerToggleZone(double localY, double height) =>
     localY < height - kPlayerControlsDeadZone;
 
+/// 播放器全屏状态的跨面板记忆：切集 / 切碟会重建 [PlayerPanel]（key 换成新文件），
+/// 把它传给新旧面板，新面板建出来就能接着全屏，而不是退回普通页面。
+class PlayerFullscreenMemory {
+  /// OS 全屏（Windows 全屏窗口 / Android 横屏沉浸）。
+  bool os = false;
+
+  /// 窗口全屏（桌面：播放器铺满程序窗口）。
+  bool window = false;
+
+  /// 面板销毁时若为 true：不退出全屏，交给下一个面板接手；读完清零。
+  bool handoff = false;
+
+  void clear() {
+    os = false;
+    window = false;
+    handoff = false;
+  }
+}
+
 class PlayerPanel extends StatefulWidget {
   const PlayerPanel({
     super.key,
@@ -47,6 +66,7 @@ class PlayerPanel extends StatefulWidget {
     this.onNextEpisode,
     this.episodePicker,
     required this.trackSelection,
+    this.fullscreenMemory,
   });
 
   final ApiClient api;
@@ -69,6 +89,9 @@ class PlayerPanel extends StatefulWidget {
 
   /// 详情卡片与播放器共用的音轨/字幕选择状态。
   final TrackSelection trackSelection;
+
+  /// 切集 / 切碟时保持全屏用的跨面板记忆（可空）。
+  final PlayerFullscreenMemory? fullscreenMemory;
 
   @override
   State<PlayerPanel> createState() => _PlayerPanelState();
@@ -159,6 +182,18 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       }
     });
     widget.trackSelection.addListener(_onTrackSelectionChanged);
+    // 切集 / 切碟接手：上一个面板是全屏（OS 或窗口）的话，新面板建出来直接回全屏。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed || !mounted) return;
+      final mem = widget.fullscreenMemory;
+      if (mem == null) return;
+      mem.handoff = false; // 已经被这个面板接住
+      if (mem.os && !_fullscreen) {
+        unawaited(_toggleFullscreen());
+      } else if (mem.window && !_windowFullscreen) {
+        _toggleWindowFullscreen();
+      }
+    });
     _playingSub = _player.stream.playing.listen((v) {
       if (!mounted || _disposed) return;
       setState(() => _playing = v);
@@ -363,11 +398,19 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _bufferingSub?.cancel();
     _completedSub?.cancel();
     _focusNode.dispose();
+    // 切集 / 切碟时调用方会把 fullscreenMemory.handoff 置 true：全屏状态留给下一个
+    // 面板接手，这里不能退全屏（否则切集就掉出全屏）。
+    final fsMem = widget.fullscreenMemory;
+    final keepFullscreen = fsMem != null && fsMem.handoff;
+    if (fsMem != null) {
+      fsMem.handoff = false;
+      if (!keepFullscreen) fsMem.clear();
+    }
     // Only undo OS fullscreen if we actually entered it: on Windows an
     // unconditional setFullScreen(false) re-applies GWL_STYLE / DWM margins
     // / SetWindowPos even when the window was never fullscreen, which can
     // flicker the borderless chrome of any page hosting this player.
-    if (_fullscreen) unawaited(resetShellFullScreen());
+    if (_fullscreen && !keepFullscreen) unawaited(resetShellFullScreen());
     _tracksSub?.cancel();
     _volumeSub?.cancel();
     _positionSub?.cancel();
@@ -830,6 +873,11 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       _fsController.hide();
     }
     setState(() => _fullscreen = entering);
+    final mem = widget.fullscreenMemory;
+    if (mem != null) {
+      mem.os = entering;
+      if (entering) mem.window = false;
+    }
     try {
       await setShellFullScreen(entering);
     } catch (_) {
@@ -849,6 +897,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       _winFsController.hide();
     }
     setState(() => _windowFullscreen = entering);
+    widget.fullscreenMemory?.window = entering;
     _focusNode.requestFocus();
     _bumpControls();
   }

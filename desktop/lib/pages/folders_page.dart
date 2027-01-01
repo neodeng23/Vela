@@ -124,6 +124,7 @@ class _FoldersPageState extends State<FoldersPage> {
       _worksCtrl.category,
       _worksCtrl.favorite,
       _worksCtrl.watched,
+      _worksCtrl.playCheck,
       _worksCtrl.query,
       sortedTags.join('.'),
     ].join('|');
@@ -1235,16 +1236,20 @@ class _FoldersPageState extends State<FoldersPage> {
                       visualDensity: VisualDensity.compact,
                     ),
                   ),
-                  _filterTabs('收藏', c.favorite, const [
+                  _filterTabs(c.favorite, const [
                     ('', '全部'),
                     ('1', '已收藏'),
                     ('0', '未收藏'),
                   ], c.pickFavorite),
-                  _filterTabs('已看', c.watched, const [
+                  _filterTabs(c.watched, const [
                     ('', '全部'),
                     ('1', '已看'),
                     ('0', '未看'),
                   ], c.pickWatched),
+                  _filterTabs(c.playCheck, const [
+                    ('', '全部'),
+                    ('1', '有问题'),
+                  ], c.pickPlayCheck),
                   SizedBox(
                     width: 240,
                     child: ValueListenableBuilder<TextEditingValue>(
@@ -1451,14 +1456,13 @@ class _FoldersPageState extends State<FoldersPage> {
   }
 
   Widget _filterTabs(
-    String label,
     String value,
     List<(String, String)> options,
     ValueChanged<String> onPick,
   ) {
     return Container(
       height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       decoration: BoxDecoration(
         color: VelaColors.surface,
         borderRadius: BorderRadius.circular(999),
@@ -1467,10 +1471,6 @@ class _FoldersPageState extends State<FoldersPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 11, color: VelaColors.dim),
-          ),
           for (final o in options) ...[
             const SizedBox(width: 4),
             InkWell(
@@ -2221,6 +2221,7 @@ class _ContentWorksController extends ChangeNotifier {
     ('duration', '时长'),
     ('watched', '观看时长'),
     ('climax', '高潮次数'),
+    ('played', '最近播放'),
     ('random', '随机'),
   ];
 
@@ -2237,6 +2238,8 @@ class _ContentWorksController extends ChangeNotifier {
   // 收藏 / 已看筛选：'' 全部 | '1' 是 | '0' 否（同 /api/works 的 favorite/watched）
   String favorite = '';
   String watched = '';
+  // 播放体检筛选：'' 全部 | '1' 只看有问题（同 /api/works 的 play_check）
+  String playCheck = '';
   List<LibraryCategory> categories = const [];
   final List<WorkCard> items = <WorkCard>[];
   List<Tag> tags = const [];
@@ -2312,6 +2315,7 @@ class _ContentWorksController extends ChangeNotifier {
       category = '';
       favorite = '';
       watched = '';
+      playCheck = '';
       query = '';
       categories = const [];
       items.clear();
@@ -2378,6 +2382,7 @@ class _ContentWorksController extends ChangeNotifier {
         category: category,
         favorite: favorite,
         watched: watched,
+        playCheck: playCheck,
       );
       if (_disposed || seq != _tagsSeq) return;
       tags = list;
@@ -2415,6 +2420,7 @@ class _ContentWorksController extends ChangeNotifier {
         category: category.isEmpty ? null : category,
         favorite: favorite,
         watched: watched,
+        playCheck: playCheck,
         page: page,
         limit: 120,
         order: sort == 'random' ? '' : order,
@@ -2496,6 +2502,13 @@ class _ContentWorksController extends ChangeNotifier {
   void pickWatched(String v) {
     if (watched == v) return;
     watched = v;
+    load(reset: true);
+    loadTags();
+  }
+
+  void pickPlayCheck(String v) {
+    if (playCheck == v) return;
+    playCheck = v;
     load(reset: true);
     loadTags();
   }

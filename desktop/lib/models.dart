@@ -161,6 +161,7 @@ class ContinueItem {
     required this.durationSec,
     required this.poster,
     required this.updatedAt,
+    this.seriesId = 0,
   });
 
   final int workId;
@@ -171,6 +172,9 @@ class ContinueItem {
   final String poster;
   final String updatedAt;
 
+  /// 剧集单集所属的剧集 work id（非单集为 0）。
+  final int seriesId;
+
   factory ContinueItem.fromJson(Map<String, dynamic> j) => ContinueItem(
     workId: asInt(j['work_id']),
     title: asStr(j['title']),
@@ -179,6 +183,7 @@ class ContinueItem {
     durationSec: asInt(j['duration_sec']),
     poster: asStr(j['poster']),
     updatedAt: asStr(j['updated_at']),
+    seriesId: asInt(j['series_id']),
   );
 }
 
@@ -352,6 +357,9 @@ class WorkDetail {
     this.userRating = 0,
     this.scrapable = 1,
     this.scrapeRecords = const [],
+    this.playCheck = '',
+    this.playCheckDetail = const [],
+    this.playCheckedAt = '',
   });
 
   final int id;
@@ -396,6 +404,11 @@ class WorkDetail {
   /// 可刮削：1 = 参与库级刮削，0 = 不参与（可在详情页单独切换）。
   final int scrapable;
   final List<ScrapeRecordRef> scrapeRecords;
+
+  /// 播放体检：'' 未查 | checking | ok | bad | error。
+  final String playCheck;
+  final List<PlayCheckIssue> playCheckDetail;
+  final String playCheckedAt;
 
   int get posterImageId {
     for (final im in images) {
@@ -460,8 +473,45 @@ class WorkDetail {
       scrapeRecords: asMapList(
         j['scrape_records'],
       ).map(ScrapeRecordRef.fromJson).toList(),
+      playCheck: asStr(j['play_check']),
+      playCheckDetail: asMapList(
+        j['play_check_detail'],
+      ).map(PlayCheckIssue.fromJson).toList(),
+      playCheckedAt: asStr(j['play_checked_at']),
     );
   }
+}
+
+/// 播放体检的一条问题（服务端 play_check_detail 数组元素）。
+class PlayCheckIssue {
+  const PlayCheckIssue({required this.code, required this.text});
+
+  final String code;
+  final String text;
+
+  factory PlayCheckIssue.fromJson(Map<String, dynamic> j) =>
+      PlayCheckIssue(code: asStr(j['code']), text: asStr(j['text']));
+}
+
+/// 播放体检状态（GET/POST /api/works/{id}/play-check 的响应）。
+class PlayCheckState {
+  const PlayCheckState({
+    required this.status,
+    required this.detail,
+    required this.checkedAt,
+  });
+
+  final String status;
+  final List<PlayCheckIssue> detail;
+  final String checkedAt;
+
+  factory PlayCheckState.fromJson(Map<String, dynamic> j) => PlayCheckState(
+    status: asStr(j['play_check']),
+    detail: asMapList(
+      j['play_check_detail'],
+    ).map(PlayCheckIssue.fromJson).toList(),
+    checkedAt: asStr(j['play_checked_at']),
+  );
 }
 
 class PlayPlan {

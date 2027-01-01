@@ -760,7 +760,7 @@ func (q *Queries) ListPersonsWithCounts(ctx context.Context, limit int64) ([]Lis
 }
 
 const listSubtitleFilesByWork = `-- name: ListSubtitleFilesByWork :many
-SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, created_at FROM media_file WHERE work_id = ? AND file_kind = 'subtitle' AND valid = 1 ORDER BY file_name
+SELECT id, library_id, work_id, file_kind, cid, pickcode, parent_cid, mtime_ns, sha1, size_bytes, relative_path, file_name, parsed_number, edition, parse_error, match_status, container, video_codec, audio_codec, pixel_format, width, height, bitrate, fps, has_bframes_no_ctts, duration_sec, projection, disc_index, disc_index_pinned, episode_range, valid, probe_error, probed_at, play_check, play_check_detail, play_checked_at, created_at FROM media_file WHERE work_id = ? AND file_kind = 'subtitle' AND valid = 1 ORDER BY file_name
 `
 
 func (q *Queries) ListSubtitleFilesByWork(ctx context.Context, workID sql.NullInt64) ([]MediaFile, error) {
@@ -806,6 +806,9 @@ func (q *Queries) ListSubtitleFilesByWork(ctx context.Context, workID sql.NullIn
 			&i.Valid,
 			&i.ProbeError,
 			&i.ProbedAt,
+			&i.PlayCheck,
+			&i.PlayCheckDetail,
+			&i.PlayCheckedAt,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

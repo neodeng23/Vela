@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vela_desktop/shell_platform.dart';
 import 'package:vela_desktop/updater/app_version.dart';
 import 'package:vela_desktop/updater/update_manifest.dart';
 
@@ -447,6 +448,124 @@ void main() {
       }
       win['sha256'] = '0' * 64;
       expect(parseUpdateManifest(encode(raw)).asset.sha256, '0' * 64);
+    });
+  });
+
+  group('parseUpdateManifest 按平台取资产', () {
+    Map<String, dynamic> withAndroid() {
+      final raw = validManifest();
+      (raw['assets']
+          as Map<String, dynamic>)['android-arm64'] = <String, dynamic>{
+        'name': 'Vela-0.0.3-android-arm64.apk',
+        'url': '$_repo/releases/download/v0.0.3/Vela-0.0.3-android-arm64.apk',
+        'size': 32000000,
+        'sha256': _sha,
+      };
+      return raw;
+    }
+
+    test('Windows 仍取 windows-x64，行为不变', () {
+      final m = parseUpdateManifest(
+        encode(withAndroid()),
+        platform: UpdatePlatform.windowsX64,
+      );
+      expect(m.platform, UpdatePlatform.windowsX64);
+      expect(m.asset.name, 'Vela-0.0.3-windows-x64.zip');
+      expect(m.asset.installedSize, 34567890);
+    });
+
+    test('Android 取 android-arm64；无 installed_size 也合法（= size）', () {
+      final m = parseUpdateManifest(
+        encode(withAndroid()),
+        platform: UpdatePlatform.androidArm64,
+      );
+      expect(m.platform, UpdatePlatform.androidArm64);
+      expect(m.asset.name, 'Vela-0.0.3-android-arm64.apk');
+      expect(
+        m.asset.url,
+        '$_repo/releases/download/v0.0.3/Vela-0.0.3-android-arm64.apk',
+      );
+      expect(m.asset.size, 32000000);
+      expect(m.asset.installedSize, 32000000);
+      expect(m.asset.sha256, _sha);
+    });
+
+    test('Android 清单缺 android-arm64 → 本平台暂无更新包，不是「缺 windows」', () {
+      expect(
+        () => parseUpdateManifest(
+          encode(validManifest()),
+          platform: UpdatePlatform.androidArm64,
+        ),
+        throwsA(
+          isA<UpdateManifestException>()
+              .having((e) => e.message, 'message', contains('android-arm64'))
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('windows-x64')),
+              ),
+        ),
+      );
+    });
+
+    test('Android 资产名必须是 .apk；.zip 或 windows 名都被拒', () {
+      for (final bad in [
+        'Vela-0.0.3-android-arm64.zip',
+        'Vela-0.0.3-windows-x64.zip',
+        'Vela-0.0.3-android-arm64.apk.bak',
+      ]) {
+        final raw = withAndroid();
+        ((raw['assets'] as Map)['android-arm64'] as Map)['name'] = bad;
+        expect(
+          () => parseUpdateManifest(
+            encode(raw),
+            platform: UpdatePlatform.androidArm64,
+          ),
+          throwsManifest('资产名'),
+          reason: bad,
+        );
+      }
+    });
+
+    test('Android 资产 URL 必须钉死版本目录且以 .apk 结尾', () {
+      final raw = withAndroid();
+      ((raw['assets'] as Map)['android-arm64'] as Map)['url'] =
+          '$_repo/releases/download/v0.0.3/Vela-0.0.3-android-arm64.zip';
+      expect(
+        () => parseUpdateManifest(
+          encode(raw),
+          platform: UpdatePlatform.androidArm64,
+        ),
+        throwsManifest('URL'),
+      );
+    });
+
+    test('Android 资产 size 上限 512 MiB', () {
+      final raw = withAndroid();
+      ((raw['assets'] as Map)['android-arm64'] as Map)['size'] =
+          512 * 1024 * 1024 + 1;
+      expect(
+        () => parseUpdateManifest(
+          encode(raw),
+          platform: UpdatePlatform.androidArm64,
+        ),
+        throwsManifest('size'),
+      );
+    });
+
+    test('默认平台 = 当前 shell；切到 Android 后默认取 APK', () {
+      resetShellPlatform();
+      expect(updatePlatform, UpdatePlatform.windowsX64);
+      useAndroidShell();
+      try {
+        expect(updatePlatform, UpdatePlatform.androidArm64);
+        expect(
+          parseUpdateManifest(encode(withAndroid())).asset.name,
+          'Vela-0.0.3-android-arm64.apk',
+        );
+      } finally {
+        resetShellPlatform();
+      }
     });
   });
 }

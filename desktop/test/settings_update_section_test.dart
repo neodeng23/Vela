@@ -11,6 +11,7 @@ import 'package:vela_desktop/updater/app_version.dart';
 import 'package:vela_desktop/updater/update_controller.dart';
 import 'package:vela_desktop/updater/update_handshake.dart';
 import 'package:vela_desktop/updater/update_installer.dart';
+import 'package:vela_desktop/updater/update_installer_base.dart';
 import 'package:vela_desktop/updater/update_manifest.dart';
 import 'package:vela_desktop/updater/update_service.dart';
 
@@ -30,6 +31,7 @@ UpdateManifest _manifest({
     builtAt: DateTime.utc(2026, 12, 27, 8, 30),
     releaseUrl: '$_repo/releases/tag/v$version',
     notes: notes,
+    platform: UpdatePlatform.windowsX64,
     asset: UpdateAsset(
       name: 'Vela-$version-windows-x64.zip',
       url: '$_repo/releases/download/v$version/Vela-$version-windows-x64.zip',
@@ -95,28 +97,23 @@ class FakeUpdateService implements UpdateService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class FakeInstaller extends UpdateInstaller {
-  FakeInstaller({required super.appDir, required super.dataDir});
-
+class FakeInstaller implements UpdateInstallerBase {
   int installCalls = 0;
   UpdateManifest? lastManifest;
-  AppVersion? lastCurrent;
   UpdateInstallHost? lastHost;
-  String? lastLaunchToken;
   Object? error;
+
+  @override
+  String get installDescription => 'fake install';
 
   @override
   Future<void> install({
     required UpdateManifest manifest,
-    required AppVersion current,
     required UpdateInstallHost host,
-    String? launchToken,
   }) async {
     installCalls++;
     lastManifest = manifest;
-    lastCurrent = current;
     lastHost = host;
-    lastLaunchToken = launchToken;
     if (error != null) throw error!;
   }
 }
@@ -179,7 +176,7 @@ Future<Harness> _pumpSection(
   });
   final service = FakeUpdateService();
   final appDir = p.join(tmp.path, 'app');
-  final installer = FakeInstaller(appDir: appDir, dataDir: tmp.path);
+  final installer = FakeInstaller();
   final host = FakeHost();
   final opened = <String>[];
   final handshake = UpdateHandshake(dataDir: tmp.path);
@@ -581,10 +578,8 @@ void main() {
 
         expect(h.installer.installCalls, 1);
         expect(h.installer.lastManifest, same(manifest));
-        expect(h.installer.lastCurrent, const AppVersion(0, 0, 2, build: 2));
         expect(h.installer.lastHost, isNotNull);
         expect(h.installer.lastHost!.mode, 'standalone');
-        expect(h.installer.lastLaunchToken, isNull);
         expect(h.controller.isStarting, isTrue);
         expect(h.controller.phase, UpdatePhase.starting);
         // 不调用真实 host：安装器是 fake，prepare/close 都由真实安装器内部触发。

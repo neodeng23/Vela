@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'shell_platform.dart';
 import 'theme.dart';
 
 /// Platform-facing shell services. Windows and Android differ in exactly
@@ -11,22 +12,17 @@ import 'theme.dart';
 /// (its pubspec declares linux/macOS/windows only) so calling it throws
 /// MissingPluginException; these helpers keep the call sites platform-neutral.
 ///
-/// Pick the implementation at startup with [useAndroidShell] (done once in
-/// main_android.dart). Windows never calls it.
-
-bool _android = false;
-
-void useAndroidShell() {
-  _android = true;
-}
-
-bool get isAndroidShell => _android;
+/// Which shell is active lives in shell_platform.dart (no Flutter imports);
+/// this file re-exports the switch for the many call sites that already
+/// import platform_shell.
+export 'shell_platform.dart'
+    show isAndroidShell, useAndroidShell, resetShellPlatform;
 
 /// OS-level full screen. Windows: borderless window goes full screen through
 /// window_manager. Android: force landscape + immersive (hide status and
 /// navigation bars); leaving restores the app's default orientation.
 Future<void> setShellFullScreen(bool entering) async {
-  if (_android) {
+  if (isAndroidShell) {
     if (entering) {
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
@@ -50,7 +46,7 @@ Future<void> setShellFullScreen(bool entering) async {
 /// Restore whatever [setShellFullScreen] changed, swallowing errors so it is
 /// safe to call from dispose().
 Future<void> resetShellFullScreen() async {
-  if (_android) {
+  if (isAndroidShell) {
     try {
       await setShellFullScreen(false);
     } catch (_) {}
@@ -64,7 +60,7 @@ Future<void> resetShellFullScreen() async {
 /// Minimize / maximize / close buttons for the borderless Windows window.
 /// Android has no window chrome.
 Widget shellWindowControls() {
-  if (_android) return const SizedBox.shrink();
+  if (isAndroidShell) return const SizedBox.shrink();
   return const WindowControls();
 }
 
@@ -72,13 +68,13 @@ Widget shellWindowControls() {
 /// double-click maximizes. Buttons must stay outside this wrapper (the
 /// double-tap recognizer delays their taps). Android: no window to drag.
 Widget shellDragArea({required Widget child}) {
-  if (_android) return child;
+  if (isAndroidShell) return child;
   return DragToMoveArea(child: child);
 }
 
 /// Whether the shell has an OS window the user can close (Android back
 /// navigation pops routes instead; the OS kills the activity).
-bool get shellHasWindowClose => !_android;
+bool get shellHasWindowClose => !isAndroidShell;
 
 /// Window minimize / maximize / close buttons for the borderless window.
 class WindowControls extends StatelessWidget {

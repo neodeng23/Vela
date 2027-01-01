@@ -213,10 +213,11 @@ class SettingsUpdateSection extends StatelessWidget {
         ),
       ]);
     } else if (phase == UpdatePhase.downloaded) {
+      final android = isAndroidShell;
       children.addAll([
-        const Text(
-          '已下载并校验完成，可以退出并替换程序文件。',
-          style: TextStyle(fontSize: 12, color: VelaColors.muted),
+        Text(
+          android ? '已下载并校验完成，可以交给系统安装器覆盖安装。' : '已下载并校验完成，可以退出并替换程序文件。',
+          style: const TextStyle(fontSize: 12, color: VelaColors.muted),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -226,12 +227,17 @@ class SettingsUpdateSection extends StatelessWidget {
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: VelaColors.accent),
               onPressed: () => _confirmInstall(context),
-              child: const Text('立即更新并重启'),
+              child: Text(android ? '安装更新' : '立即更新并重启'),
             ),
             OutlinedButton(
               onPressed: controller.downloadUpdate,
               child: const Text('重新下载'),
             ),
+            if (controller.needsInstallPermission)
+              OutlinedButton(
+                onPressed: controller.openInstallPermissionSettings,
+                child: const Text('去允许安装'),
+              ),
           ],
         ),
       ]);
@@ -249,6 +255,7 @@ class SettingsUpdateSection extends StatelessWidget {
 
   Future<void> _confirmInstall(BuildContext context) async {
     if (controller.isStarting || controller.isDownloading) return;
+    final android = isAndroidShell;
     try {
       if (await host.isSyncRunning()) {
         if (context.mounted) showSnack(context, '正在同步，完成后再更新');
@@ -260,6 +267,25 @@ class SettingsUpdateSection extends StatelessWidget {
     if (!context.mounted) return;
     final m = controller.manifest;
     final to = m == null ? '新版本' : 'v${m.versionText}';
+    if (android) {
+      // No exit on our side: the system installer replaces the package
+      // and restarts the app. Same signature keeps config and progress.
+      final ok = await confirmAction(
+        context,
+        title: '安装更新？',
+        message:
+            '将打开系统安装器升级到 $to。\n\n'
+            '• 同签名覆盖安装，服务器地址、播放进度和偏好都会保留。\n'
+            '• 安装期间应用会短暂关闭，由系统重新打开。\n'
+            '• 首次需要允许 Vela「安装未知应用」（只一次）。',
+        confirmLabel: '安装更新',
+      );
+      if (!ok || !context.mounted) return;
+      await controller.install(host);
+      if (!context.mounted) return;
+      if (controller.error != null) showSnack(context, controller.error!);
+      return;
+    }
     final ok = await confirmAction(
       context,
       title: '立即更新并重启？',

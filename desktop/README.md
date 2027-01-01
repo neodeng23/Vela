@@ -23,6 +23,7 @@ desktop/
 │   ├── main.dart          Windows 启动：media_kit / window_manager / 模式选择
 │   ├── main_android.dart  Android 启动：media_kit / path_provider 数据目录 / 无 window_manager
 │   ├── platform_shell.dart 平台层：window_manager 的三处调用（OS 全屏 / 窗口控件 / 拖拽区）按平台分发；Android 走横屏沉浸式
+│   ├── shell_platform.dart 当前是哪个壳（isAndroidShell / useAndroidShell）——零依赖，纯 Dart 代码（updater）可读
 │   ├── theme.dart         设计 token（对齐 web 端）
 │   ├── models.dart        API JSON 模型
 │   ├── api.dart           HTTP/JSON 客户端（dart:io，支持自签 HTTPS）
@@ -45,11 +46,12 @@ desktop/
 │   ├── job_progress.dart  后台任务进度文案（对齐 web jobProgress.ts）；task_dock.dart 右下角任务浮窗
 │   ├── tag_filter.dart    内容页 / 演员页共用标签筛选条（无码破解固定第一，两行折叠）
 │   ├── file_picker.dart   系统原生文件选择（封面上传 / 头像上传）
-│   ├── updater/           在线更新（v0.0.2）
+│   ├── updater/           在线更新（v0.0.2；Android APK 更新 v0.0.5）
 │   │   ├── app_version.dart        版本解析与当前版本读取
-│   │   ├── update_manifest.dart    latest.json 校验（字段/URL/size/SHA-256/notes 上限）
+│   │   ├── update_manifest.dart    latest.json 校验（按运行平台取资产：windows-x64.zip / android-arm64.apk；字段/URL/size/SHA-256/notes 上限）
 │   │   ├── update_service.dart     检查/下载/续传/SHA-256（直连 GitHub，独立 HttpClient）
-│   │   ├── update_installer.dart   同步互斥检查、复制 helper、写 pending.json、拉起 helper
+│   │   ├── update_installer_base.dart 安装器接口 UpdateInstallerBase：Windows helper 替换 | Android FileProvider 系统安装器（权限门 + 重算 SHA + 复制到 cache/updates）
+│   │   ├── update_installer.dart   Windows helper：同步互斥检查、复制 helper、写 pending.json、拉起 helper
 │   │   ├── update_handshake.dart   ready/startup-failed/result.json 读写与状态解析
 │   │   ├── update_controller.dart  更新区状态机（检查/下载/安装/上次结果）
 │   │   ├── update_mutex.dart       Local\VelaUpdater-<hex> 互斥量探测与启动提示

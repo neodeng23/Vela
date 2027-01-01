@@ -32,6 +32,7 @@ UpdateManifest _manifest({
     builtAt: DateTime.utc(2026, 12, 27, 8, 30),
     releaseUrl: '$_repo/releases/tag/v0.0.3',
     notes: '',
+    platform: UpdatePlatform.windowsX64,
     asset: UpdateAsset(
       name: _assetName,
       url: '$_repo/releases/download/v0.0.3/$_assetName',

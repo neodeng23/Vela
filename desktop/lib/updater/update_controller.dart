@@ -7,6 +7,7 @@ import '../app_paths.dart';
 import 'app_version.dart';
 import 'update_handshake.dart';
 import 'update_installer.dart';
+import 'update_installer_base.dart';
 import 'update_manifest.dart';
 import 'update_mutex.dart';
 import 'update_service.dart';
@@ -39,7 +40,7 @@ class UpdateController extends ChangeNotifier {
   UpdateController({
     UpdateService? service,
     UpdateHandshake? handshake,
-    UpdateInstaller? installer,
+    UpdateInstallerBase? installer,
     Future<AppVersion> Function()? versionLoader,
     UpdateLaunch? launch,
     String? appDir,
@@ -48,15 +49,14 @@ class UpdateController extends ChangeNotifier {
        _versionLoader = versionLoader ?? currentAppVersion,
        _service = service ?? UpdateService(),
        _handshake = handshake ?? UpdateHandshake(),
-       _installer =
-           installer ?? UpdateInstaller(appDir: appDir ?? toolDirectory());
+       _installer = installer ?? defaultUpdateInstaller(appDir: appDir);
 
   final String _appDir;
   final UpdateLaunch _launch;
   final Future<AppVersion> Function() _versionLoader;
   final UpdateService _service;
   final UpdateHandshake _handshake;
-  final UpdateInstaller _installer;
+  final UpdateInstallerBase _installer;
 
   UpdatePhase _phase = UpdatePhase.idle;
   AppVersion? _currentVersion;
@@ -279,14 +279,10 @@ class UpdateController extends ChangeNotifier {
     }
     _starting = true;
     _error = null;
+    _needsInstallPermission = false;
     _notify();
     try {
-      final current = await ensureVersion();
-      await _installer.install(
-        manifest: manifest,
-        current: current,
-        host: host,
-      );
+      await _installer.install(manifest: manifest, host: host);
       _phase = UpdatePhase.starting;
       _notify();
     } on UpdatePackageInvalidException catch (e) {
@@ -295,18 +291,44 @@ class UpdateController extends ChangeNotifier {
       _downloadedPath = null;
       _error = e.message;
       _notify();
+    } on UpdateInstallPermissionException catch (e) {
+      _starting = false;
+      _phase = UpdatePhase.downloaded;
+      _error = e.message;
+      _needsInstallPermission = true;
+      _notify();
     } on UpdateException catch (e) {
       _starting = false;
       _phase = UpdatePhase.downloaded;
       _error = e.message;
+      _needsInstallPermission = false;
       _notify();
     } catch (e) {
       _starting = false;
       _phase = UpdatePhase.downloaded;
       _error = '启动更新失败：$e';
+      _needsInstallPermission = false;
       _notify();
     }
   }
+
+  /// True after an install attempt failed only because Android's "install
+  /// unknown apps" permission is missing; the UI offers to open settings.
+  bool get needsInstallPermission => _needsInstallPermission;
+  bool _needsInstallPermission = false;
+
+  /// Opens the system page for "install unknown apps" (Android). No-op
+  /// elsewhere.
+  Future<void> openInstallPermissionSettings() async {
+    final inst = _installer;
+    if (inst is AndroidApkInstaller) {
+      await inst.openInstallPermissionSettings();
+    }
+  }
+
+  /// Human-facing description of what the install step does on this
+  /// platform (helper swap on Windows, system installer on Android).
+  String get installDescription => _installer.installDescription;
 
   /// Called when `_CloseGuard` failed to stop the server / close the window
   /// after the helper had already been started.

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Builds the Windows x64 release package for Vela on the local machine.
 
@@ -29,7 +29,8 @@ BOM through [System.IO.File]::WriteAllText(..., UTF8Encoding($false)).
 param(
     [string]$Version,
     [string]$NotesFile,
-    [string]$OutDir
+    [string]$OutDir,
+    [string]$AndroidApk
 )
 
 $ErrorActionPreference = 'Stop'
@@ -645,6 +646,41 @@ try {
     # --- 8. latest.json -----------------------------------------------------------
     Write-Step 'Writing latest.json'
     $builtAt = [System.DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    $assets = [ordered]@{
+        'windows-x64' = [ordered]@{
+            name           = $zipName
+            url            = $assetUrl
+            size           = [long]$zipSize
+            sha256         = $zipSha
+            installed_size = [long]$installedSize
+        }
+    }
+    # Optional Android APK (built by scripts/build-android.sh). The client
+    # picks `android-arm64` when running as the Android shell; the manifest
+    # parser requires no installed_size for it (the system installs the APK).
+    if (-not [string]::IsNullOrWhiteSpace($AndroidApk)) {
+        $apkFull = [System.IO.Path]::GetFullPath($AndroidApk)
+        if (-not (Test-Path -LiteralPath $apkFull -PathType Leaf)) {
+            throw ("Android APK not found: {0}" -f $apkFull)
+        }
+        $apkName = [System.IO.Path]::GetFileName($apkFull)
+        $expectedApkName = 'Vela-{0}-android-arm64.apk' -f $Version
+        if (-not [string]::Equals($apkName, $expectedApkName, [System.StringComparison]::Ordinal)) {
+            throw ("Android APK must be named {0}, got {1}" -f $expectedApkName, $apkName)
+        }
+        $apkSize = (Get-Item -LiteralPath $apkFull).Length
+        $apkSha = Get-Sha256Hex $apkFull
+        $apkDest = [System.IO.Path]::Combine($outFull, $apkName)
+        Assert-OutputChild -OutDirFull $outFull -Target $apkDest -ExpectedLeaf $apkName
+        Copy-Item -LiteralPath $apkFull -Destination $apkDest -Force
+        Write-Info ("apk: {0} bytes, SHA-256 {1}" -f $apkSize, $apkSha)
+        $assets['android-arm64'] = [ordered]@{
+            name   = $apkName
+            url    = ($releaseUrl -replace '/tag/', '/download/') + '/' + $apkName
+            size   = [long]$apkSize
+            sha256 = $apkSha
+        }
+    }
     $latestObject = [ordered]@{
         schema_version = 1
         version        = $Version
@@ -653,15 +689,7 @@ try {
         built_at       = $builtAt
         release_url    = $releaseUrl
         notes          = $notesText
-        assets         = [ordered]@{
-            'windows-x64' = [ordered]@{
-                name           = $zipName
-                url            = $assetUrl
-                size           = [long]$zipSize
-                sha256         = $zipSha
-                installed_size = [long]$installedSize
-            }
-        }
+        assets         = $assets
     }
     $latestJson = $latestObject | ConvertTo-Json -Depth 10
     Write-Utf8NoBom -Path $latestPath -Text ($latestJson + "`n")
@@ -697,6 +725,15 @@ try {
     if (-not [string]::Equals([string]$latestAsset.sha256, $zipShaOnDisk, [System.StringComparison]::Ordinal)) { throw ("Self-check: latest.json sha256 '{0}' != actual zip SHA-256 '{1}'." -f $latestAsset.sha256, $zipShaOnDisk) }
     if ([string]$latestAsset.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Self-check: latest.json sha256 is not 64 lowercase hex characters.' }
     if ([long]$latestAsset.installed_size -ne $installedSize) { throw ("Self-check: latest.json installed_size {0} != manifest installed_size {1}." -f $latestAsset.installed_size, $installedSize) }
+    if (-not [string]::IsNullOrWhiteSpace($AndroidApk)) {
+        $latestApk = $latestParsed.assets.'android-arm64'
+        if ($null -eq $latestApk) { throw "Self-check: latest.json is missing assets['android-arm64'] although -AndroidApk was given." }
+        if (-not [string]::Equals([string]$latestApk.name, $apkName, [System.StringComparison]::Ordinal)) { throw ("Self-check: latest.json apk name is '{0}', expected '{1}'." -f $latestApk.name, $apkName) }
+        if ([long]$latestApk.size -ne $apkSize) { throw ("Self-check: latest.json apk size {0} != actual apk length {1}." -f $latestApk.size, $apkSize) }
+        $apkShaOnDisk = Get-Sha256Hex $apkDest
+        if (-not [string]::Equals([string]$latestApk.sha256, $apkShaOnDisk, [System.StringComparison]::Ordinal)) { throw ("Self-check: latest.json apk sha256 '{0}' != actual apk SHA-256 '{1}'." -f $latestApk.sha256, $apkShaOnDisk) }
+        if ($null -ne $latestApk.installed_size) { throw "Self-check: android-arm64 asset must not carry installed_size (the system installs the APK)." }
+    }
 
     # manifest on disk
     Assert-NoUtf8Bom -Path $manifestPath
@@ -838,6 +875,9 @@ try {
         ('{0}  {1}' -f $zipSha, $zipName),
         ('{0}  latest.json' -f $latestSha)
     )
+    if (-not [string]::IsNullOrWhiteSpace($AndroidApk)) {
+        $sumsLines += ('{0}  {1}' -f $apkSha, $apkName)
+    }
     Write-Utf8NoBom -Path $sumsPath -Text (($sumsLines -join "`n") + "`n")
     Write-Info ("SHA256SUMS.txt written ({0})" -f $sumsPath)
 
@@ -857,6 +897,10 @@ try {
     Write-Host ("  package dir  : {0}" -f $stageDir)
     Write-Host ("  zip          : {0}  ({1} bytes)" -f $zipPath, $zipSize)
     Write-Host ("  zip SHA-256  : {0}" -f $zipSha)
+    if (-not [string]::IsNullOrWhiteSpace($AndroidApk)) {
+        Write-Host ("  apk          : {0}  ({1} bytes)" -f $apkDest, $apkSize)
+        Write-Host ("  apk SHA-256  : {0}" -f $apkSha)
+    }
     Write-Host ("  installed    : {0} bytes in {1} files (+ package-manifest.json)" -f $installedSize, $manifestMap.Count)
     Write-Host ("  latest.json  : {0}  (SHA-256 {1})" -f $latestPath, $latestSha)
     Write-Host ("  SHA256SUMS   : {0}" -f $sumsPath)
@@ -875,6 +919,8 @@ try {
     }
     Write-Host ("  Release page : {0}" -f $releaseUrl)
     Write-Host ''
+    $releaseTitle = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { "Vela {0} (Windows x64)" -f $Version } else { "Vela {0}" -f $Version }
+    $uploadArgs = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { '`"{0}`" `"{1}`"' -f $zipPath, $latestPath } else { '`"{0}`" `"{1}`" `"{2}`"' -f $zipPath, $latestPath, $apkDest }
     Write-Host 'Nothing was uploaded or published by this script. Next steps are manual:'
     Write-Host ''
 
@@ -898,13 +944,13 @@ try {
         Write-Host ("  git push origin {0}" -f $sectionTag)
         Write-Host ''
         Write-Host '  # 2) If gh is available: create a DRAFT release, upload BOTH assets, verify, then publish:'
-        Write-Host ("  gh release create {0} --verify-tag --draft --title `"Vela {1} (Windows x64)`" --notes-file `"{2}`"" -f $sectionTag, $Version, $notesFull)
-        Write-Host ("  gh release upload {0} `"{1}`" `"{2}`"" -f $sectionTag, $zipPath, $latestPath)
-        Write-Host ("  gh release edit {0} --draft=false   # only after both assets are uploaded and checked" -f $sectionTag)
+        Write-Host ("  gh release create {0} --verify-tag --draft --title `"{1}`" --notes-file `"{2}`"" -f $sectionTag, $releaseTitle, $notesFull)
+        Write-Host ("  gh release upload {0} {1}" -f $sectionTag, $uploadArgs)
+        Write-Host ("  gh release edit {0} --draft=false   # only after all assets are uploaded and checked" -f $sectionTag)
         Write-Host ''
         Write-Host '  # 3) If gh is not installed (this machine has no gh), use the GitHub Web UI instead:'
         Write-Host ("     - Open {0}/releases/new and choose the EXISTING tag {1} (already pushed in step 1); do not let GitHub create a new tag." -f $script:RepoUrl, $sectionTag)
-        Write-Host ("     - Title: Vela {0} (Windows x64); body: copy of {1}" -f $Version, $notesFull)
+        Write-Host ("     - Title: {0}; body: copy of {1}" -f $releaseTitle, $notesFull)
         Write-Host ("     - Upload assets: {0} and {1} (same release; upload both before publishing)." -f $zipPath, $latestPath)
         Write-Host '     - Check asset names/sizes/digests and smoke-test the build, then publish the draft.'
         Write-Host ("     - Clients poll {0}/releases/latest/download/latest.json; it only moves when the release is published." -f $script:RepoUrl)
@@ -921,8 +967,8 @@ try {
         Write-Host ("     git rev-parse `"{0}^{{commit}}`"   # must print {1}, same as HEAD" -f $sectionTag, $tagCheck.HeadCommit)
         Write-Host ("     git push origin {0}" -f $sectionTag)
         Write-Host '  3) Only after the tag exists on origin at the release commit, publish with --verify-tag:'
-        Write-Host ("     gh release create {0} --verify-tag --draft --title `"Vela {1} (Windows x64)`" --notes-file `"{2}`"" -f $sectionTag, $Version, $notesFull)
-        Write-Host ("     gh release upload {0} `"{1}`" `"{2}`"" -f $sectionTag, $zipPath, $latestPath)
+        Write-Host ("     gh release create {0} --verify-tag --draft --title `"{1}`" --notes-file `"{2}`"" -f $sectionTag, $releaseTitle, $notesFull)
+        Write-Host ("     gh release upload {0} {1}" -f $sectionTag, $uploadArgs)
         Write-Host ("     gh release edit {0} --draft=false" -f $sectionTag)
         Write-Host ("     Or use the GitHub Web UI against the EXISTING tag {0} (after it is pushed); never let GitHub create a new tag." -f $sectionTag)
     }
@@ -954,8 +1000,8 @@ try {
         Write-Host ("     git rev-parse `"{0}^{{commit}}`"   # must print the same commit as HEAD" -f $sectionTag)
         Write-Host ("     git push origin {0}" -f $sectionTag)
         Write-Host ("  3) Only after the tag exists on origin at the release commit, publish with --verify-tag or the GitHub Web UI against the EXISTING tag {0}:" -f $sectionTag)
-        Write-Host ("     gh release create {0} --verify-tag --draft --title `"Vela {1} (Windows x64)`" --notes-file `"{2}`"" -f $sectionTag, $Version, $notesFull)
-        Write-Host ("     gh release upload {0} `"{1}`" `"{2}`"" -f $sectionTag, $zipPath, $latestPath)
+        Write-Host ("     gh release create {0} --verify-tag --draft --title `"{1}`" --notes-file `"{2}`"" -f $sectionTag, $releaseTitle, $notesFull)
+        Write-Host ("     gh release upload {0} {1}" -f $sectionTag, $uploadArgs)
         Write-Host ("     gh release edit {0} --draft=false" -f $sectionTag)
     }
     Write-Host ''

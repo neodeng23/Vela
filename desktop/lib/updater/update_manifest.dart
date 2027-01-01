@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:vela_desktop/shell_platform.dart' show isAndroidShell;
+
 import 'app_version.dart';
 
 class UpdateManifestException implements Exception {
@@ -36,6 +38,7 @@ class UpdateManifest {
     required this.builtAt,
     required this.releaseUrl,
     required this.notes,
+    required this.platform,
     required this.asset,
   });
 
@@ -46,6 +49,9 @@ class UpdateManifest {
   final DateTime builtAt;
   final String releaseUrl;
   final String notes;
+
+  /// Platform the parsed asset belongs to (the one this build runs on).
+  final UpdatePlatform platform;
   final UpdateAsset asset;
 
   String get versionText => version.version;
@@ -83,7 +89,37 @@ String _requireString(Map<String, dynamic> map, String key) {
   return v;
 }
 
-UpdateManifest parseUpdateManifest(String body) {
+/// Which release asset this build updates from. Decided once at startup
+/// with the shell: the Android entry point selects the APK, Windows keeps
+/// the zip. Derived from the same switch as the shell so the two can never
+/// disagree.
+UpdatePlatform get updatePlatform =>
+    isAndroidShell ? UpdatePlatform.androidArm64 : UpdatePlatform.windowsX64;
+
+enum UpdatePlatform {
+  windowsX64('windows-x64', 'zip'),
+  androidArm64('android-arm64', 'apk');
+
+  const UpdatePlatform(this.assetKey, this.fileExt);
+
+  /// Key under `assets` in latest.json.
+  final String assetKey;
+
+  /// Expected file extension of the asset name.
+  final String fileExt;
+
+  /// Largest download we accept for this platform (APK has no install-size
+  /// claim to check, so the bound is on the package itself).
+  int get maxAssetBytes =>
+      this == androidArm64 ? 512 * 1024 * 1024 : _maxZipBytes;
+
+  /// `installed_size` is only meaningful for the zip (unpacked layout the
+  /// disk check needs); the APK is installed by the system.
+  bool get needsInstalledSize => this == windowsX64;
+}
+
+UpdateManifest parseUpdateManifest(String body, {UpdatePlatform? platform}) {
+  final target = platform ?? updatePlatform;
   if (utf8.encode(body).length > _maxManifestBytes) {
     throw UpdateManifestException('更新清单超过大小上限');
   }
@@ -144,13 +180,13 @@ UpdateManifest parseUpdateManifest(String body) {
     throw UpdateManifestException('清单缺少 assets 对象');
   }
   final assets = assetsRaw.map((key, value) => MapEntry('$key', value));
-  final winRaw = assets['windows-x64'];
-  if (winRaw is! Map) {
-    throw UpdateManifestException('清单缺少 windows-x64 资产');
+  final platRaw = assets[target.assetKey];
+  if (platRaw is! Map) {
+    throw UpdateManifestException('本平台（${target.assetKey}）暂无更新包');
   }
-  final win = winRaw.map((key, value) => MapEntry('$key', value));
+  final plat = platRaw.map((key, value) => MapEntry('$key', value));
 
-  final name = _requireString(win, 'name');
+  final name = _requireString(plat, 'name');
   if (name.isEmpty ||
       name.contains('/') ||
       name.contains('\\') ||
@@ -158,11 +194,11 @@ UpdateManifest parseUpdateManifest(String body) {
       name.contains(':')) {
     throw UpdateManifestException('清单资产名非法');
   }
-  if (name != 'Vela-$versionText-windows-x64.zip') {
+  if (name != 'Vela-$versionText-${target.assetKey}.${target.fileExt}') {
     throw UpdateManifestException('清单资产名与版本不一致');
   }
 
-  final url = _requireString(win, 'url');
+  final url = _requireString(plat, 'url');
   final prefix = '$_repo/releases/download/v$versionText/';
   if (!url.startsWith(prefix) || !url.endsWith('/$name')) {
     throw UpdateManifestException('清单资产 URL 不是版本钉死的本仓库地址');
@@ -172,15 +208,19 @@ UpdateManifest parseUpdateManifest(String body) {
     throw UpdateManifestException('清单资产 URL 非法');
   }
 
-  final size = _requireInt(win, 'size');
-  if (size <= 0 || size > _maxZipBytes) {
+  final size = _requireInt(plat, 'size');
+  if (size <= 0 || size > target.maxAssetBytes) {
     throw UpdateManifestException('清单资产 size 超出合理范围');
   }
-  final installedSize = _requireInt(win, 'installed_size');
+  // installed_size is required where it is checked (Windows disk gate) and
+  // optional where it means nothing (the system installs the APK).
+  final installedSize = target.needsInstalledSize
+      ? _requireInt(plat, 'installed_size')
+      : size;
   if (installedSize <= 0 || installedSize > _maxInstalledBytes) {
     throw UpdateManifestException('清单 installed_size 超出合理范围');
   }
-  final sha256 = _requireString(win, 'sha256');
+  final sha256 = _requireString(plat, 'sha256');
   if (!_sha256Pattern.hasMatch(sha256)) {
     throw UpdateManifestException('清单 sha256 必须是 64 位小写 hex');
   }
@@ -193,6 +233,7 @@ UpdateManifest parseUpdateManifest(String body) {
     builtAt: builtAt,
     releaseUrl: releaseUrl,
     notes: notes,
+    platform: target,
     asset: UpdateAsset(
       name: name,
       url: url,

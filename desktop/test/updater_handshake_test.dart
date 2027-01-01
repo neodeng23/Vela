@@ -9,6 +9,7 @@ import 'package:vela_desktop/updater/update_controller.dart';
 import 'package:vela_desktop/updater/update_files.dart';
 import 'package:vela_desktop/updater/update_handshake.dart';
 import 'package:vela_desktop/updater/update_installer.dart';
+import 'package:vela_desktop/updater/update_installer_base.dart';
 import 'package:vela_desktop/updater/update_manifest.dart';
 import 'package:vela_desktop/updater/update_service.dart';
 
@@ -28,6 +29,7 @@ UpdateManifest _manifest({
     builtAt: DateTime.utc(2026, 12, 27, 8, 30),
     releaseUrl: '$_repo/releases/tag/v$version',
     notes: '更新说明 $version',
+    platform: UpdatePlatform.windowsX64,
     asset: UpdateAsset(
       name: 'Vela-$version-windows-x64.zip',
       url: '$_repo/releases/download/v$version/Vela-$version-windows-x64.zip',
@@ -92,28 +94,23 @@ class FakeUpdateService implements UpdateService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class FakeInstaller extends UpdateInstaller {
-  FakeInstaller({required super.appDir, required super.dataDir});
-
+class FakeInstaller implements UpdateInstallerBase {
   int installCalls = 0;
   UpdateManifest? lastManifest;
-  AppVersion? lastCurrent;
   UpdateInstallHost? lastHost;
-  String? lastLaunchToken;
   Object? error;
+
+  @override
+  String get installDescription => 'fake install';
 
   @override
   Future<void> install({
     required UpdateManifest manifest,
-    required AppVersion current,
     required UpdateInstallHost host,
-    String? launchToken,
   }) async {
     installCalls++;
     lastManifest = manifest;
-    lastCurrent = current;
     lastHost = host;
-    lastLaunchToken = launchToken;
     if (error != null) throw error!;
   }
 }
@@ -637,7 +634,7 @@ void main() {
       UpdateHandshake? handshakeOverride,
     }) {
       appDir = p.join(tmp.path, 'app');
-      installer = FakeInstaller(appDir: appDir, dataDir: tmp.path);
+      installer = FakeInstaller();
       final controller = UpdateController(
         service: service,
         handshake: handshakeOverride ?? handshake,
@@ -841,7 +838,7 @@ void main() {
 
     UpdateController makeController() {
       final appDir = p.join(tmp.path, 'app');
-      installer = FakeInstaller(appDir: appDir, dataDir: tmp.path);
+      installer = FakeInstaller();
       final controller = UpdateController(
         service: service,
         handshake: handshake,
@@ -1140,7 +1137,7 @@ void main() {
 
     UpdateController makeController() {
       final appDir = p.join(tmp.path, 'app');
-      installer = FakeInstaller(appDir: appDir, dataDir: tmp.path);
+      installer = FakeInstaller();
       final controller = UpdateController(
         service: service,
         handshake: handshake,
@@ -1192,9 +1189,7 @@ void main() {
 
         expect(installer.installCalls, 1);
         expect(installer.lastManifest, same(controller.manifest));
-        expect(installer.lastCurrent, const AppVersion(0, 0, 2, build: 2));
         expect(installer.lastHost, same(installHost));
-        expect(installer.lastLaunchToken, isNull);
         expect(controller.phase, UpdatePhase.starting);
         expect(controller.isStarting, isTrue);
         expect(controller.error, isNull);
@@ -1303,7 +1298,7 @@ void main() {
       final controller = UpdateController(
         service: service,
         handshake: handshake,
-        installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+        installer: FakeInstaller(),
         versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
         launch: const UpdateLaunch.newVersion('tok-ready'),
         appDir: appDir,
@@ -1334,7 +1329,7 @@ void main() {
           final controller = UpdateController(
             service: FakeUpdateService(),
             handshake: handshake,
-            installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+            installer: FakeInstaller(),
             versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
             launch: launch,
             appDir: appDir,
@@ -1358,7 +1353,7 @@ void main() {
         final controller = UpdateController(
           service: service,
           handshake: handshake,
-          installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+          installer: FakeInstaller(),
           versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
           launch: const UpdateLaunch.newVersion('tok-fail'),
           appDir: appDir,
@@ -1386,7 +1381,7 @@ void main() {
       final controller = UpdateController(
         service: FakeUpdateService(),
         handshake: broken,
-        installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+        installer: FakeInstaller(),
         versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
         launch: const UpdateLaunch.newVersion('tok-broken'),
         appDir: appDir,
@@ -1412,7 +1407,7 @@ void main() {
       final controller = UpdateController(
         service: service,
         handshake: handshake,
-        installer: FakeInstaller(appDir: dir, dataDir: tmp.path),
+        installer: FakeInstaller(),
         versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
         launch: launch ?? const UpdateLaunch.manual(),
         appDir: dir,
@@ -1860,7 +1855,7 @@ void main() {
       final controller = UpdateController(
         service: service,
         handshake: handshake,
-        installer: FakeInstaller(appDir: appDir, dataDir: tmp.path),
+        installer: FakeInstaller(),
         versionLoader: () async => const AppVersion(0, 0, 2, build: 2),
         launch: const UpdateLaunch.manual(),
         appDir: appDir,

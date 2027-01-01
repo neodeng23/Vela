@@ -69,6 +69,22 @@ class DownloadCancelToken {
   }
 }
 
+/// Streaming SHA-256 of a file, hex. Shared by the download path and the
+/// pre-install re-verification.
+Future<String> sha256File(File file) async {
+  final output = _DigestSink();
+  final input = sha256.startChunkedConversion(output);
+  await for (final chunk in file.openRead()) {
+    input.add(chunk);
+  }
+  input.close();
+  final digest = output.value;
+  if (digest == null) {
+    throw UpdateException('计算更新包 SHA-256 失败');
+  }
+  return digest.toString();
+}
+
 class UpdateService {
   UpdateService({
     String manifestUrl = kLatestManifestUrl,
@@ -448,19 +464,7 @@ class UpdateService {
     }
   }
 
-  Future<String> _sha256File(File file) async {
-    final output = _DigestSink();
-    final input = sha256.startChunkedConversion(output);
-    await for (final chunk in file.openRead()) {
-      input.add(chunk);
-    }
-    input.close();
-    final digest = output.value;
-    if (digest == null) {
-      throw UpdateException('计算更新包 SHA-256 失败');
-    }
-    return digest.toString();
-  }
+  Future<String> _sha256File(File file) => sha256File(file);
 
   UpdateException _friendly(String action, Object error) {
     if (error is UpdateException) return error;

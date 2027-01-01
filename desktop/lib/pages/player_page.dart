@@ -32,6 +32,11 @@ const double kPlayerControlsDeadZone = 112;
 bool isPlayerToggleZone(double localY, double height) =>
     localY < height - kPlayerControlsDeadZone;
 
+/// 这一路播放是否走「分轨兼容」：手动选择（[override]）优先，否则看播放体检
+/// 的结论（`bad` → 分轨）。
+bool shouldUseSplitAudio(String playCheck, {bool? override}) =>
+    override ?? playCheck == 'bad';
+
 /// 播放器全屏状态的跨面板记忆：切集 / 切碟会重建 [PlayerPanel]（key 换成新文件），
 /// 把它传给新旧面板，新面板建出来就能接着全屏，而不是退回普通页面。
 class PlayerFullscreenMemory {
@@ -152,6 +157,15 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   bool _seekDragging = false;
   double _seekValue = 0;
 
+  // 分轨兼容播放（音视频数据在文件里严重错位的片）：主文件 aid=no 只解视频，
+  // 同一个 URL 再当外挂音轨交给 mpv（= `--audio-file`）→ 两个解复用器各读各的。
+  bool _splitAudio = false;
+  bool? _splitOverride; // null=按播放体检结论自动；true/false=用户手动指定
+  String? _splitUrl; // 分轨模式下要当外挂音轨再加载一次的 URL
+  bool _splitAttaching = false;
+  bool _showSplitHint = false;
+  Timer? _splitHintTimer;
+
   @override
   void initState() {
     super.initState();
@@ -179,6 +193,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       if (!_disposed && mounted) {
         setState(() => _nativeTracks = t);
         unawaited(_applyTracksToPlayer());
+        unawaited(_maybeAttachSplitAudio());
       }
     });
     widget.trackSelection.addListener(_onTrackSelectionChanged);
@@ -394,6 +409,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     _resumeTimer?.cancel();
     _promptTimer?.cancel();
     _controlsTimer?.cancel();
+    _splitHintTimer?.cancel();
     _playingSub?.cancel();
     _bufferingSub?.cancel();
     _completedSub?.cancel();
@@ -448,6 +464,8 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   Future<void> _applyAudioSelection(TrackSelection selection) async {
+    // 分轨兼容播放中：音轨固定为外挂音轨，别让轨道变化把内部音轨顶回来。
+    if (_splitAudio) return;
     final native = (_nativeTracks?.audio ?? const <AudioTrack>[])
         .where((t) => t.id != 'auto' && t.id != 'no')
         .toList();
@@ -545,6 +563,16 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       // 若用户在 plan 请求/转封装等待期间切走了 tab 或 push 了新页，不要
       // 在隐藏 tab 里自动开播出声，也不要把焦点抢回隐藏页面。
       final playNow = _isPlaybackForeground;
+      // 播放体检判过 bad 的文件自动走分轨兼容；用户手动切换（_splitOverride）优先。
+      final split = shouldUseSplitAudio(
+        plan.playCheck,
+        override: _splitOverride,
+      );
+      _splitAudio = split;
+      // mpv 会跨文件保留 aid：每次打开前显式声明目标音轨（normal=auto）。
+      await _player.setAudioTrack(split ? AudioTrack.no() : AudioTrack.auto());
+      if (_disposed) return;
+      _splitUrl = split ? url : null;
       await _player.open(Media(url), play: playNow);
       if (resumeAt != null && resumeAt.inSeconds > 2) {
         _programmaticSeek = true;
@@ -575,6 +603,69 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         _status = '';
       });
     }
+  }
+
+  /// 文件载入（轨道列表出来）后，把同一个 URL 再当外挂音轨挂给 mpv：
+  /// media_kit 的 `AudioTrack.uri` → mpv `audio-add`，等于 `--audio-file`，
+  /// mpv 因而为音频再开一路解复用器，音频/视频各自顺序读，不再跨 GB 来回跳。
+  Future<void> _maybeAttachSplitAudio() async {
+    final url = _splitUrl;
+    if (_disposed || !_splitAudio || url == null) return;
+    final internal = (_nativeTracks?.audio ?? const <AudioTrack>[]).where(
+      (t) => t.id != 'auto' && t.id != 'no',
+    );
+    // 文件还没载入完（轨道列表还没出来）→ 等下一次 tracks 事件再来。
+    if (internal.isEmpty) return;
+    // 外挂音轨已经挂上并选中了。
+    if (_player.state.track.audio.uri) return;
+    if (_splitAttaching) return;
+    _splitAttaching = true;
+    try {
+      await _player.setAudioTrack(AudioTrack.uri(url, title: '分轨音轨'));
+      if (!_disposed && _splitAudio) _showSplitHintForAWhile();
+    } catch (_) {
+      // 外挂音轨挂不上 → 退回普通播放（内部音轨）。
+      _splitAudio = false;
+      try {
+        await _player.setAudioTrack(AudioTrack.auto());
+      } catch (_) {}
+    } finally {
+      _splitAttaching = false;
+    }
+  }
+
+  /// 分轨兼容提示条：显示 8 秒自动消失，也可以点 × 立刻关掉。
+  void _showSplitHintForAWhile() {
+    _splitHintTimer?.cancel();
+    if (mounted) setState(() => _showSplitHint = true);
+    _splitHintTimer = Timer(const Duration(seconds: 8), _dismissSplitHint);
+  }
+
+  void _dismissSplitHint() {
+    _splitHintTimer?.cancel();
+    if (mounted && _showSplitHint) setState(() => _showSplitHint = false);
+  }
+
+  /// 控制条「分轨」按钮：手动在 分轨 / 普通 之间切换（未体检过的文件也能用）。
+  Future<void> _toggleSplitAudio() async {
+    _splitOverride = !_splitAudio;
+    await _reloadKeepingPosition();
+  }
+
+  /// 提示条里的「普通播放」：切回普通播放（内部音轨）。
+  Future<void> _switchToNormalAudio() async {
+    _dismissSplitHint();
+    _splitOverride = false;
+    await _reloadKeepingPosition();
+  }
+
+  /// 重新要一次播放方案并接着当前进度播（不弹续播提示）。
+  Future<void> _reloadKeepingPosition() async {
+    final pos = _position;
+    await _loadPlan(
+      resumeAt: pos > const Duration(seconds: 2) ? pos : null,
+      preserveResume: true,
+    );
   }
 
   /// 115 服务暂时异常（/plan 返回 503 + code=115_unavailable）：弹窗提示一次，
@@ -724,6 +815,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   }
 
   Widget? _audioMenu() {
+    if (_splitAudio) return null;
     final selection = widget.trackSelection;
     if (selection.audioTracks.length <= 1) return null;
     return _menuButton<String>(
@@ -1217,6 +1309,13 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                           active: _epPickerOpen,
                         ),
                       ),
+                    _controlButton(
+                      Icons.call_split,
+                      _splitAudio ? '切回普通播放' : '分轨播放（音画错位时用）',
+                      () => unawaited(_toggleSplitAudio()),
+                      size: 20,
+                      color: _splitAudio ? VelaColors.accent : Colors.white,
+                    ),
                     // Window fullscreen (overlay inside the OS window) is a
                     // desktop-only affordance; on Android the real fullscreen
                     // button below already goes landscape + immersive.
@@ -1427,6 +1526,64 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                     ),
                   ),
                 ],
+              ),
+            ),
+          if (_showSplitHint && _splitAudio && _opened && _error == null)
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 12,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.call_split,
+                        size: 14,
+                        color: Colors.white70,
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        '音画交错异常，已用分轨兼容播放',
+                        style: TextStyle(fontSize: 12, color: Colors.white),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton(
+                        onPressed: () => unawaited(_switchToNormalAudio()),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(0, 28),
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                        child: const Text('普通播放'),
+                      ),
+                      IconButton(
+                        tooltip: '关闭提示',
+                        onPressed: _dismissSplitHint,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.close,
+                          size: 14,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           if (_epPickerOpen && _opened && _error == null)

@@ -68,6 +68,8 @@ type Plan struct {
 	Segments    []string `json:"segments,omitempty"`
 	Processing  bool     `json:"processing"`
 	Reason      string   `json:"reason,omitempty"`
+	// PlayCheck 是该 media_file 最近一次播放体检的结论（bad 时桌面端自动走分轨兼容）。
+	PlayCheck string `json:"playCheck,omitempty"`
 }
 
 func (p Profile) tenBit() bool {

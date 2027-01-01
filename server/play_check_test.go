@@ -192,7 +192,7 @@ func TestPlayCheckLocalMP4Flow(t *testing.T) {
 	badWork := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','B',?,?)`, now, now)
 	mkvWork := mustInsert(t, db, `INSERT INTO work (kind, title, created_at, updated_at) VALUES ('movie','M',?,?)`, now, now)
 	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','good.mp4','good.mp4',?,1,?)`, lib, goodWork, len(goodBytes), now)
-	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','bad.mp4','bad.mp4',?,1,?)`, lib, badWork, len(badBytes), now)
+	badFileID := mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','bad.mp4','bad.mp4',?,1,?)`, lib, badWork, len(badBytes), now)
 	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','m.mkv','m.mkv',0,1,?)`, lib, mkvWork, now)
 
 	h := s.routes()
@@ -255,6 +255,20 @@ func TestPlayCheckLocalMP4Flow(t *testing.T) {
 	}
 	if len(got.PlayCheckDetail) == 0 || got.PlayCheckDetail[0].Code != "av-drift" {
 		t.Fatalf("bad detail = %+v, want av-drift", got.PlayCheckDetail)
+	}
+	// /plan 把体检结论带给客户端（桌面端看到 bad 自动走分轨兼容播放）。
+	rec = doRequest(h, http.MethodGet, fmt.Sprintf("/api/files/%d/plan?native=1", badFileID), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var planResp struct {
+		PlayCheck string `json:"playCheck"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &planResp); err != nil {
+		t.Fatal(err)
+	}
+	if planResp.PlayCheck != playCheckBad {
+		t.Fatalf("plan playCheck = %q, want bad (%s)", planResp.PlayCheck, rec.Body.String())
 	}
 	// Filter: only the bad work.
 	rec = doRequest(h, http.MethodGet, "/api/works?play_check=1", "")

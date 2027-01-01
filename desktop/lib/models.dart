@@ -522,6 +522,7 @@ class PlayPlan {
     required this.fallbackSrc,
     required this.processing,
     required this.reason,
+    this.playCheck = '',
   });
 
   final int level;
@@ -531,6 +532,9 @@ class PlayPlan {
   final bool processing;
   final String reason;
 
+  /// 该文件最近一次播放体检的结论（bad 时播放器自动走分轨兼容）。
+  final String playCheck;
+
   factory PlayPlan.fromJson(Map<String, dynamic> j) => PlayPlan(
     level: asInt(j['level']),
     protocol: asStr(j['protocol']),
@@ -538,6 +542,7 @@ class PlayPlan {
     fallbackSrc: asStr(j['fallbackSrc']),
     processing: asBool(j['processing']),
     reason: asStr(j['reason']),
+    playCheck: asStr(j['playCheck']),
   );
 }
 

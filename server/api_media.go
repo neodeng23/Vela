@@ -179,6 +179,8 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	hlsMaxWidth, hlsMaxBitrate := media.HLSCaps(caps)
 	plan := media.Decide(mediaProfile(f), caps)
+	// 播放体检结论随方案下发给客户端：桌面端看到 bad 会自动用分轨兼容方式打开。
+	plan.PlayCheck = f.PlayCheck
 	streamSrc := fmt.Sprintf("/api/files/%d/stream", f.ID)
 	audioOrd, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("audio")))
 	if audioOrd < 0 {
@@ -226,7 +228,7 @@ func (s *server) handleMediaPlan(w http.ResponseWriter, r *http.Request) {
 		!strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "transcode") {
 		writeJSON(w, http.StatusOK, media.Plan{
 			Level: 1, Protocol: "range", Reason: "native client: original stream",
-			Src: streamSrc, OriginalSrc: streamSrc,
+			Src: streamSrc, OriginalSrc: streamSrc, PlayCheck: f.PlayCheck,
 		})
 		return
 	}

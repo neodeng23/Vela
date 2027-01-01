@@ -76,10 +76,14 @@ void main() {
       'src': '/api/files/1/hls/index.m3u8?w=1920',
       'processing': false,
       'reason': 'transcode',
+      'playCheck': 'bad',
     });
     expect(plan.protocol, 'hls');
     expect(plan.level, 5);
     expect(plan.processing, isFalse);
+    expect(plan.playCheck, 'bad');
+    // 老响应没这个字段 → 空串（不自动分轨）。
+    expect(PlayPlan.fromJson({'level': 1}).playCheck, '');
   });
 
   test('ApiClient resolves relative playback and image paths', () {

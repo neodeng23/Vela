@@ -19,4 +19,15 @@ void main() {
     expect(isPlayerToggleZone(height - 60, height), isFalse);
     expect(isPlayerToggleZone(height - 1, height), isFalse);
   });
+
+  test('分轨兼容触发：体检 bad 自动走，手动选择优先', () {
+    expect(shouldUseSplitAudio('bad'), isTrue);
+    expect(shouldUseSplitAudio('ok'), isFalse);
+    expect(shouldUseSplitAudio(''), isFalse);
+    // 手动切回普通 → 即便体检是 bad 也不分轨
+    expect(shouldUseSplitAudio('bad', override: false), isFalse);
+    // 手动强制分轨 → 没体检过也可以
+    expect(shouldUseSplitAudio('', override: true), isTrue);
+    expect(shouldUseSplitAudio('ok', override: true), isTrue);
+  });
 }

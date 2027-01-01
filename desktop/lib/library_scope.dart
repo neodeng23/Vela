@@ -68,6 +68,27 @@ class LibraryScope extends ChangeNotifier {
     _persist();
   }
 
+  /// 打开软件时的固定界面：只选「影视」库（kind == 'mixed' 的库；没有就按名字找）。
+  /// 找不到这类库就什么都不做（保持已保存的选择）。
+  void selectStartupLibrary() {
+    Library? target;
+    for (final l in libraries) {
+      if (l.kind == 'mixed') {
+        target = l;
+        break;
+      }
+    }
+    if (target == null) {
+      for (final l in libraries) {
+        if (l.name == '影视') {
+          target = l;
+          break;
+        }
+      }
+    }
+    if (target != null) selectOnly(target.id);
+  }
+
   void toggle(int id) {
     if (!disabled.remove(id)) disabled.add(id);
     notifyListeners();

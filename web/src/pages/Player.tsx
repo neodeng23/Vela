@@ -20,7 +20,7 @@ import { useScreenshot } from './player/useScreenshot'
 import { useGestures } from './player/useGestures'
 import { EpisodePicker, type EpisodePickerSource } from './player/EpisodePicker'
 
-export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded, episodeNav = false, onPrevEpisode, onNextEpisode, episodePicker }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void; episodeNav?: boolean; onPrevEpisode?: () => void; onNextEpisode?: () => void; episodePicker?: EpisodePickerSource }) {
+export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnded, episodeNav = false, onPrevEpisode, onNextEpisode, episodePicker, webFullscreen: webFullscreenProp, onWebFullscreenChange }: { workId: string; initialFileId?: number; onClose?: () => void; onEnded?: () => void; episodeNav?: boolean; onPrevEpisode?: () => void; onNextEpisode?: () => void; episodePicker?: EpisodePickerSource; webFullscreen?: boolean; onWebFullscreenChange?: (v: boolean) => void }) {
   const refs = usePlayerRefs()
   const { videoRef, containerRef, prefsRef } = refs
   const onEndedRef = useRef(onEnded)
@@ -105,7 +105,11 @@ export default function PlayerPanel({ workId, initialFileId = 0, onClose, onEnde
   })
   useMediaState({ refs, setShowControls, setError, setPlaying, setCurrent, setDuration, setVolume, setMuted, setRate })
   const { thumbMeta, thumbHover, setThumbHover, onSeekHover } = useThumbs({ fileId })
-  const { webFullscreen, setWebFullscreen, toggleWebFullscreen } = useWebFullscreen({ poke })
+  const { webFullscreen, setWebFullscreen, toggleWebFullscreen } = useWebFullscreen({
+    poke,
+    value: webFullscreenProp,
+    onChange: onWebFullscreenChange,
+  })
   const { screenshot } = useScreenshot({ workId, setNotice, setError, refs })
   const { gestureHint } = useGestures({
     refs,

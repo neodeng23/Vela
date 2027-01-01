@@ -55,6 +55,13 @@ func TestWorkOrderBySemantics(t *testing.T) {
 			t.Errorf("climax asc=%v order = %q", dir, got)
 		}
 	}
+	// played: newest playback first, never-played last (both directions).
+	if got := (WorkListQuery{Sort: "played"}).OrderBy(); got != "CASE WHEN COALESCE(p.updated_at, '') = '' THEN 1 ELSE 0 END ASC, p.updated_at DESC, w.id DESC" {
+		t.Errorf("played desc order = %q", got)
+	}
+	if got := (WorkListQuery{Sort: "played", Asc: true}).OrderBy(); got != "CASE WHEN COALESCE(p.updated_at, '') = '' THEN 1 ELSE 0 END ASC, p.updated_at ASC, w.id ASC" {
+		t.Errorf("played asc order = %q", got)
+	}
 	// random: seeded shuffle is deterministic, unseeded is RANDOM().
 	if got := (WorkListQuery{Sort: "random", Seed: 42}).OrderBy(); !strings.Contains(got, "sin(w.id * 12.9898 + 42 * 78.233)") {
 		t.Errorf("seeded random order = %q", got)
@@ -86,6 +93,13 @@ func TestWorkWhereFragments(t *testing.T) {
 	// favorite=0 is the "not favorited" filter (tri-state like watched).
 	if w3, a3 := (WorkListQuery{Favorite: "0"}).Where(); !strings.Contains(w3, "COALESCE(w.is_favorite, 0) = ?") || len(a3) != 1 || a3[0] != false {
 		t.Errorf("favorite=0 where = %s args = %v", w3, a3)
+	}
+	// play_check=1: only works with at least one valid file flagged bad.
+	if w4, _ := (WorkListQuery{PlayCheck: "1"}).Where(); !strings.Contains(w4, "mf.play_check = 'bad'") {
+		t.Errorf("play_check=1 where = %s", w4)
+	}
+	if w5, _ := (WorkListQuery{PlayCheck: ""}).Where(); strings.Contains(w5, "play_check") {
+		t.Errorf("empty play_check where = %s", w5)
 	}
 	// default (no kind) hides episodes
 	if w2, _ := (WorkListQuery{}).Where(); !strings.Contains(w2, "w.kind != 'episode'") {

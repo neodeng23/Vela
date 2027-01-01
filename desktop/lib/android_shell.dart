@@ -117,6 +117,8 @@ class _AndroidShellState extends State<AndroidShell> {
       }
       final scope = LibraryScope(api);
       await scope.load();
+      // 打开软件固定停在「首页 + 只选影视库」，不跟随上次的库选择。
+      scope.selectStartupLibrary();
       if (!mounted) {
         scope.dispose();
         api.close();

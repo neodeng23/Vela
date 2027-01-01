@@ -84,6 +84,9 @@ export function SeriesPage() {
   const scrollRestored = useRef(false)
   // 点某一集直接在本页内嵌播放（与 Windows 客户端一致），不再跳单集详情页。
   const [playingEp, setPlayingEp] = useState<SeriesEpisode | null>(null)
+  // 网页全屏状态放父级：切集时 PlayerPanel 按 key 重建，这样新一集仍保持网页全屏
+  //（原生全屏走 documentElement，本来就跨切集存活）。
+  const [webFullscreen, setWebFullscreen] = useState(false)
   const [autoNext, setAutoNext] = useState(() => loadPlayPrefs().autoNext)
   // 同一路由切换另一部剧（/series/55 → /series/66）组件会复用：重置已选季与滚动恢复。
   const prevSeriesId = useRef(seriesId)
@@ -142,6 +145,7 @@ export function SeriesPage() {
   const stopPlayback = () => {
     if (playingEp) void qc.invalidateQueries({ queryKey: ['work', String(playingEp.id)] })
     setPlayingEp(null)
+    setWebFullscreen(false)
     void qc.invalidateQueries({ queryKey: ['series', seriesId] })
   }
 
@@ -263,6 +267,8 @@ export function SeriesPage() {
                 onPrevEpisode={prevEp ? () => playEpisodeAt(prevEp) : undefined}
                 onNextEpisode={nextEp ? () => playEpisodeAt(nextEp) : undefined}
                 episodePicker={{ seasons: s.seasons, currentEpisodeId: playingEp.id, onSelect: playEpisodeAt }}
+                webFullscreen={webFullscreen}
+                onWebFullscreenChange={setWebFullscreen}
               />
             </>
           ) : null}

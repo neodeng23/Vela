@@ -127,6 +127,8 @@ export function WorkPage() {
   // never start playback on its own.
   const [playerFileId, setPlayerFileId] = useState<number>(0)
   const [playing, setPlaying] = useState<boolean>(false)
+  // 网页全屏状态放页级：切集（自动下一集 / 下一集按钮）会重建 PlayerPanel，保留它。
+  const [webFullscreen, setWebFullscreen] = useState(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
@@ -204,6 +206,7 @@ export function WorkPage() {
   const closePlayer = () => {
     setPlaying(false)
     setPlayerFileId(0)
+    setWebFullscreen(false)
   }
   const goBack = useAppBack('/')
 
@@ -301,6 +304,8 @@ export function WorkPage() {
                 ? { seasons: series.data.seasons, currentEpisodeId: w.id, onSelect: playEpisode }
                 : undefined
             }
+            webFullscreen={webFullscreen}
+            onWebFullscreenChange={setWebFullscreen}
           />
         </section>
       ) : null}

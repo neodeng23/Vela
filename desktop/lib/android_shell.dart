@@ -47,6 +47,8 @@ class _AndroidShellState extends State<AndroidShell> {
   String _scopeSig = '';
   String? _error;
   bool _starting = true;
+  // 顶栏图标可把左侧媒体库栏整个隐藏（宽屏布局）；窄屏没有左侧栏，无此按钮。
+  bool _railHidden = false;
   // Online update (stage 4). The controller picks the APK installer by
   // itself from the shell switch; the host carries real no-op semantics
   // because the Android installer never consumes them (the system
@@ -309,6 +311,10 @@ class _AndroidShellState extends State<AndroidShell> {
                         // bottom navigation (wide layout).
                         showTabs: !_isNarrow(context),
                         onTab: _shellNav.selectTab,
+                        railHidden: _railHidden,
+                        onToggleRail: _isNarrow(context)
+                            ? null
+                            : () => setState(() => _railHidden = !_railHidden),
                       ),
                     ),
                     Expanded(
@@ -320,22 +326,24 @@ class _AndroidShellState extends State<AndroidShell> {
                           if (!narrow) {
                             return Row(
                               children: [
-                                velaSelectionArea(
-                                  KeyedSubtree(
-                                    key: const ValueKey('library-side-rail'),
-                                    child: SideLibraryRail(
-                                      scope: scope,
-                                      expanded: true,
-                                      // No collapse on Android: wide
-                                      // screens keep the rail fixed.
+                                // 顶栏图标可把左侧媒体库栏整个隐藏（不是折叠成
+                                // 窄图标栏）：隐藏后内容区占满全宽。
+                                if (!_railHidden) ...[
+                                  velaSelectionArea(
+                                    KeyedSubtree(
+                                      key: const ValueKey('library-side-rail'),
+                                      child: SideLibraryRail(
+                                        scope: scope,
+                                        expanded: true,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const VerticalDivider(
-                                  width: 1,
-                                  thickness: 1,
-                                  color: VelaColors.line,
-                                ),
+                                  const VerticalDivider(
+                                    width: 1,
+                                    thickness: 1,
+                                    color: VelaColors.line,
+                                  ),
+                                ],
                                 Expanded(child: _tabStacks(api, scope)),
                               ],
                             );
@@ -397,6 +405,8 @@ class _AndroidTopBar extends StatelessWidget {
     required this.onBack,
     required this.showTabs,
     required this.onTab,
+    required this.railHidden,
+    this.onToggleRail,
   });
 
   final int tab;
@@ -404,6 +414,10 @@ class _AndroidTopBar extends StatelessWidget {
   final Future<bool> Function() onBack;
   final bool showTabs;
   final ValueChanged<int> onTab;
+  final bool railHidden;
+
+  /// 宽屏才有左侧媒体库栏；窄屏传 null（不显示按钮）。
+  final VoidCallback? onToggleRail;
 
   @override
   Widget build(BuildContext context) {
@@ -420,6 +434,20 @@ class _AndroidTopBar extends StatelessWidget {
             VelaBackButton(onPressed: () => unawaited(onBack()))
           else
             const SizedBox(width: 40),
+          if (onToggleRail != null)
+            IconButton(
+              key: const ValueKey('android-rail-toggle'),
+              onPressed: onToggleRail,
+              icon: const Icon(
+                Icons.view_sidebar,
+                size: 20,
+                color: VelaColors.muted,
+              ),
+              tooltip: railHidden ? '显示媒体库' : '隐藏媒体库',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+              padding: EdgeInsets.zero,
+            ),
           const Text(
             'VELA',
             style: TextStyle(

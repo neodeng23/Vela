@@ -194,6 +194,46 @@ void main() {
     },
   );
 
+  testWidgets(
+    'top-bar icon left of VELA hides/shows the whole side library rail',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.runAsync(() async {
+        final handle = await MockServerHandle.start(
+          MockState()
+            ..libraries = [
+              libJson(1, '库甲', 'movie'),
+              libJson(2, '库乙', 'movie'),
+            ],
+        );
+        await pumpAndroidShell(tester, handle.baseUrl);
+        final toggle = find.byKey(const ValueKey('android-rail-toggle'));
+        expect(toggle, findsOneWidget);
+        expect(find.byIcon(Icons.view_sidebar), findsOneWidget);
+        // 图标按钮在 VELA 字标左侧。
+        expect(
+          tester.getTopRight(toggle).dx,
+          lessThanOrEqualTo(tester.getTopLeft(find.text('VELA')).dx),
+        );
+        expect(find.byKey(const ValueKey('library-side-rail')), findsOneWidget);
+
+        // 点一下：整个左侧媒体库栏消失（不是收窄成图标栏）。
+        await tester.tap(toggle);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('library-side-rail')), findsNothing);
+        expect(find.text('收起媒体库'), findsNothing);
+        expect(find.byType(ShellTabBar), findsOneWidget);
+
+        // 再点一下：恢复显示。
+        await tester.tap(toggle);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('library-side-rail')), findsOneWidget);
+        await cleanShell(tester);
+      });
+    },
+  );
+
   testWidgets('narrow layout: bottom navigation with four tabs, no admin', (
     tester,
   ) async {
@@ -216,9 +256,10 @@ void main() {
       }
       expect(find.byKey(shellTabButtonKey(3)), findsNothing);
       expect(find.text('管理'), findsNothing);
-      // Library strip on top, no side rail.
+      // Library strip on top, no side rail, and no side-rail toggle in the bar.
       expect(find.byKey(const ValueKey('library-top-rail')), findsOneWidget);
       expect(find.byKey(const ValueKey('library-side-rail')), findsNothing);
+      expect(find.byKey(const ValueKey('android-rail-toggle')), findsNothing);
       await tester.tap(find.byKey(shellTabButtonKey(4)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));

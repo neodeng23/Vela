@@ -1,5 +1,8 @@
 /bin/
 /dist/
+# Windows client runtime (vela.exe + vela-data\), Android APK — never in git
+/app/
+/apk/
 .DS_Store
 node_modules/
 

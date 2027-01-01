@@ -5,16 +5,18 @@ import 'package:path/path.dart' as p;
 
 import '../api.dart';
 import '../app_paths.dart';
-import '../platform_shell.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
 /// Settings → 存储 (Android plan §8.3, shared by both shells).
 ///
-/// Three rows: the app's own files on this device, the local cache
-/// (updater downloads + Flutter's in-memory image cache + temp), and the
-/// server's derived caches, which are only displayed here — cleaning
-/// them goes through the server API because that is where they live.
+/// Rows: the client's own files on this device, the local cache (updater
+/// downloads + Flutter's in-memory image cache), and the server's derived
+/// caches, which are only displayed here — cleaning them goes through the
+/// server API because that is where they live. Nothing under the data
+/// directory that belongs to the server (standalone mode: DB, originals,
+/// playback cache, tmp) is walked or touched: in standalone mode that is
+/// tens of GB and the walk would freeze the settings tab.
 class SettingsStorageSection extends StatefulWidget {
   const SettingsStorageSection({super.key, required this.api});
 
@@ -35,7 +37,7 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
     int imageThumbsMaxBytes,
   })?
   _server;
-  String? _error;
+  String? _serverError;
   bool _busy = false;
 
   @override
@@ -44,30 +46,24 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
     _load();
   }
 
+  /// Local and server are measured independently: an old server without
+  /// /api/cache/stats (404) or a flaky link must not leave the local rows
+  /// stuck on "…".
   Future<void> _load() async {
-    setState(() => _error = null);
-    try {
-      final results = await Future.wait([
-        measureLocalStorage(),
-        widget.api.cacheStats(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _local = results[0] as LocalStorageUsage;
-        _server =
-            results[1]
-                as ({
-                  int playbackBytes,
-                  int playbackFiles,
-                  int imageThumbsBytes,
-                  int imageThumbFiles,
-                  int maxBytes,
-                  int imageThumbsMaxBytes,
-                });
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = friendlyError(e));
-    }
+    setState(() => _serverError = null);
+    await Future.wait([
+      measureLocalStorage().then((u) {
+        if (mounted) setState(() => _local = u);
+      }),
+      widget.api
+          .cacheStats()
+          .then((s) {
+            if (mounted) setState(() => _server = s);
+          })
+          .catchError((Object e) {
+            if (mounted) setState(() => _serverError = friendlyError(e));
+          }),
+    ]);
   }
 
   Future<void> _cleanLocal() async {
@@ -111,81 +107,69 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
   Widget build(BuildContext context) {
     final local = _local;
     final server = _server;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: VelaColors.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: VelaColors.line),
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: VelaColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: VelaColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _row(
+            '客户端文件',
+            local == null
+                ? '…'
+                : '${formatBytes(local.appBytes)}（${local.appLabel}）',
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _row(
-                '应用数据',
-                local == null
-                    ? '…'
-                    : '${formatBytes(local.appBytes)}（${local.appLabel}）',
-              ),
-              const SizedBox(height: 8),
-              _row(
-                '本地缓存',
-                local == null ? '…' : formatBytes(local.cacheBytes),
-                trailing: local == null || local.cacheBytes == 0
-                    ? null
-                    : TextButton(
-                        onPressed: _busy ? null : _cleanLocal,
-                        child: const Text('清理'),
-                      ),
-              ),
-              const SizedBox(height: 8),
-              _row(
-                '服务器缓存',
-                server == null
-                    ? '…'
-                    : '${formatBytes(server.playbackBytes)}（播放转码，上限 ${formatBytes(server.maxBytes)}）',
-                trailing: server == null || server.playbackBytes == 0
-                    ? null
-                    : TextButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _cleanServer('playback', '播放缓存'),
-                        child: const Text('清理'),
-                      ),
-              ),
-              const SizedBox(height: 8),
-              _row(
-                '图片缩略图',
-                server == null
-                    ? '…'
-                    : '${formatBytes(server.imageThumbsBytes)}（服务器上，上限 ${formatBytes(server.imageThumbsMaxBytes)}）',
-                trailing: server == null || server.imageThumbsBytes == 0
-                    ? null
-                    : TextButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _cleanServer('image_thumbs', '图片缩略图'),
-                        child: const Text('清理'),
-                      ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: VelaColors.accent,
+          const SizedBox(height: 8),
+          _row(
+            '本地缓存',
+            local == null ? '…' : formatBytes(local.cacheBytes),
+            trailing: local == null || local.cacheBytes == 0
+                ? null
+                : TextButton(
+                    onPressed: _busy ? null : _cleanLocal,
+                    child: const Text('清理'),
                   ),
-                ),
-                TextButton(onPressed: _load, child: const Text('重试')),
-              ],
-            ],
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          _row(
+            '服务器缓存',
+            server == null
+                ? _serverError ?? '…'
+                : '${formatBytes(server.playbackBytes)}（播放转码，上限 ${formatBytes(server.maxBytes)}）',
+            trailing: server == null || server.playbackBytes == 0
+                ? null
+                : TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _cleanServer('playback', '播放缓存'),
+                    child: const Text('清理'),
+                  ),
+          ),
+          const SizedBox(height: 8),
+          _row(
+            '图片缩略图',
+            server == null
+                ? _serverError ?? '…'
+                : '${formatBytes(server.imageThumbsBytes)}（服务器上，上限 ${formatBytes(server.imageThumbsMaxBytes)}）',
+            trailing: server == null || server.imageThumbsBytes == 0
+                ? null
+                : TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _cleanServer('image_thumbs', '图片缩略图'),
+                    child: const Text('清理'),
+                  ),
+          ),
+          if (_serverError != null) ...[
+            const SizedBox(height: 8),
+            TextButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ],
+      ),
     );
   }
 
@@ -212,7 +196,10 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
   }
 }
 
-/// What this device holds for the app (plan §8.1).
+/// What this device holds for the client itself (plan §8.1). Only the
+/// client's own files are counted; anything else under the data directory
+/// belongs to the server in standalone mode and is not the client's to
+/// report or clean.
 class LocalStorageUsage {
   const LocalStorageUsage({
     required this.appBytes,
@@ -220,13 +207,31 @@ class LocalStorageUsage {
     required this.cacheBytes,
   });
 
-  /// Persistent app files: config / TLS pins / playback prefs. On Android
-  /// the APK itself is managed by the system and is not included.
+  /// Persistent client files: config, TLS pins, playback prefs, shell
+  /// state. On Android the APK itself is managed by the system and is not
+  /// included.
   final int appBytes;
   final String appLabel;
 
-  /// Clearable: updater downloads + temp files.
+  /// Clearable: updater downloads.
   final int cacheBytes;
+}
+
+/// The client's own files under the data directory (connect mode: the
+/// whole directory; standalone mode: a handful next to the server's data).
+List<String> _clientFiles(String dataDir) => [
+  desktopConfigPath(),
+  p.join(dataDir, 'desktop_state.json'),
+  tlsPinsPath(),
+  p.join(dataDir, 'player_prefs.json'),
+];
+
+int _fileSize(String path) {
+  try {
+    return File(path).lengthSync();
+  } catch (_) {
+    return 0;
+  }
 }
 
 int _dirSize(String path) {
@@ -243,25 +248,24 @@ int _dirSize(String path) {
   return total;
 }
 
-/// Synchronous walk; call from a Future / isolate if the dirs get big.
+/// A few stat calls on known paths; nothing is walked recursively except
+/// the updater's downloads folder (bounded by the package size).
 Future<LocalStorageUsage> measureLocalStorage() async {
   final dataDir = toolDataDir();
   final downloads = updatesDownloadsDirPath();
-  final cacheBytes = _dirSize(downloads) + _dirSize(_tempDir());
-  // Everything under dataDir except the clearable part.
-  final appBytes = _dirSize(dataDir) - _dirSize(downloads);
   return LocalStorageUsage(
-    appBytes: appBytes < 0 ? 0 : appBytes,
-    appLabel: isAndroidShell ? '配置与偏好，不含 APK' : 'vela-data 目录',
-    cacheBytes: cacheBytes,
+    appBytes: _clientFiles(dataDir).fold(0, (n, f) => n + _fileSize(f)),
+    appLabel: isAndroidShell ? '配置与偏好，不含 APK' : '配置、TLS pin、播放偏好',
+    cacheBytes: _dirSize(downloads),
   );
 }
 
-/// Clears updater downloads, temp files and Flutter's image cache.
+/// Clears updater downloads and Flutter's image cache. The data dir's tmp/
+/// is the server's (standalone mode stages sync snapshots and transcodes
+/// there) and is never touched.
 Future<void> cleanLocalCache() async {
-  for (final dir in [updatesDownloadsDirPath(), _tempDir()]) {
-    final d = Directory(dir);
-    if (!d.existsSync()) continue;
+  final d = Directory(updatesDownloadsDirPath());
+  if (d.existsSync()) {
     await for (final e in d.list(followLinks: false)) {
       try {
         if (e is File) {
@@ -270,7 +274,7 @@ Future<void> cleanLocalCache() async {
           await e.delete(recursive: true);
         }
       } catch (_) {
-        // A file still held by the updater / player is left alone.
+        // A file still held by the updater is left alone.
       }
     }
   }
@@ -278,5 +282,3 @@ Future<void> cleanLocalCache() async {
     ..clear()
     ..clearLiveImages();
 }
-
-String _tempDir() => p.join(toolDataDir(), 'tmp');

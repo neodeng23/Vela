@@ -710,51 +710,56 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: child,
       );
     }
-    return InkWell(
-      onTap: enabled
-          ? () async {
-              _onMenuOpened();
-              final items = itemBuilder(context);
-              final rootNav = Navigator.of(context, rootNavigator: true);
-              final T? picked = await showModalBottomSheet<T>(
-                context: context,
-                useRootNavigator: true,
-                backgroundColor: VelaColors.surface,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-                ),
-                builder: (ctx) => SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                        child: Text(
-                          tooltip,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: VelaColors.muted,
-                            fontWeight: FontWeight.w600,
+    return Opacity(
+      opacity: enabled ? 1 : 0.35,
+      child: InkWell(
+        onTap: enabled
+            ? () async {
+                _onMenuOpened();
+                final items = itemBuilder(context);
+                final rootNav = Navigator.of(context, rootNavigator: true);
+                final T? picked = await showModalBottomSheet<T>(
+                  context: context,
+                  useRootNavigator: true,
+                  backgroundColor: VelaColors.surface,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(12),
+                    ),
+                  ),
+                  builder: (ctx) => SafeArea(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(bottom: 8),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                          child: Text(
+                            tooltip,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: VelaColors.muted,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
-                      for (final it in items)
-                        if (it is PopupMenuItem<T>)
-                          ListTile(
-                            enabled: it.enabled,
-                            title: it.child,
-                            onTap: () => rootNav.pop(it.value),
-                          ),
-                      const SizedBox(height: 8),
-                    ],
+                        for (final it in items)
+                          if (it is PopupMenuItem<T>)
+                            ListTile(
+                              enabled: it.enabled,
+                              title: it.child,
+                              onTap: () => rootNav.pop(it.value),
+                            ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-              _onMenuClosed();
-              if (picked != null) onSelected(picked);
-            }
-          : null,
-      child: child,
+                );
+                _onMenuClosed();
+                if (picked != null) onSelected(picked);
+              }
+            : null,
+        child: child,
+      ),
     );
   }
 

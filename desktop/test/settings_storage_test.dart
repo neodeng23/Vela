@@ -146,24 +146,39 @@ void main() {
     },
   );
 
-  testWidgets('server error is shown with a retry, not a crash', (
+  testWidgets('server error leaves the local rows populated and offers retry', (
     tester,
   ) async {
-    useTempDataDir();
+    final dataDir = useTempDataDir();
+    // A staged sync snapshot in the server's tmp must never be touched by
+    // the client's local clean (standalone mode shares the data dir).
+    Directory('${dataDir.path}/tmp').createSync(recursive: true);
+    File('${dataDir.path}/tmp/sync-incoming.tar').writeAsStringSync('x' * 2048);
+    File('${dataDir.path}/vela.db').writeAsStringSync('d' * 4096);
+    File(desktopConfigPath()).writeAsStringSync('{}');
     await tester.runAsync(() async {
       final handle = await MockServerHandle.start(
         MockState()..failCacheStats = true,
       );
       await pumpSection(tester, handle.baseUrl);
       await waitUntil(tester, () => find.text('重试').evaluate().isNotEmpty);
+      // Local measurement is independent of the server failure.
+      await waitUntil(tester, () => find.text('2.00 B').evaluate().isNotEmpty);
+      expect(find.textContaining('本地缓存'), findsOneWidget);
+      // Only the client's own files are counted — not vela.db, not tmp.
       expect(
-        find.textContaining('本地缓存'),
+        find.textContaining('2.00 B'),
         findsOneWidget,
-        reason: 'local row still renders',
+        reason: 'desktop.json only — not vela.db, not tmp',
       );
+      expect(find.textContaining('客户端文件'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await pumpReal(tester, 300);
+      expect(
+        File('${dataDir.path}/tmp/sync-incoming.tar').existsSync(),
+        isTrue,
+      );
     });
   });
 }

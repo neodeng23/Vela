@@ -35,8 +35,11 @@ const (
 	playCheckConcurrency = 2
 )
 
-// playCheckTimeout bounds one file's check (var so tests can shrink it).
-var playCheckTimeout = 45 * time.Second
+// playCheckTimeout bounds one file's check. It covers waiting for a relayGate
+// slot too: playing the same file already holds the per-pickcode slots (2), and
+// a check that waited 45s for one needs time left for the reads themselves
+// (var so tests can shrink it).
+var playCheckTimeout = 90 * time.Second
 
 // playCheckIssue is one stored finding (one element of play_check_detail).
 type playCheckIssue struct {

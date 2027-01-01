@@ -77,10 +77,12 @@ class _UserDimsRowState extends State<_UserDimsRow> {
     super.dispose();
   }
 
-  /// 检查中每 800ms 拉一次轻量状态；30 秒无结果 → 超时提示并停轮询。
+  /// 检查中每 800ms 拉一次轻量状态。服务端体检上限 90 秒（api_play_check.go
+  /// playCheckTimeout），客户端轮询必须比它长，否则慢检查会被提前判成「超时」；
+  /// 超过 2 分钟服务端会把残留的 checking 当未检查，这里兜底停轮询。
   void _startPlayCheckPolling() {
     final seq = ++_pcSeq;
-    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    final deadline = DateTime.now().add(const Duration(seconds: 125));
     Future<void> tick() async {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       if (!mounted || seq != _pcSeq) return;

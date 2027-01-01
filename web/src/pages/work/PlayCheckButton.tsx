@@ -35,10 +35,12 @@ export function PlayCheckButton({ work, onChanged }: { work: WorkDetail; onChang
     setDetail(work.play_check_detail ?? [])
   }, [work.id, work.play_check, work.play_checked_at])
 
-  // 检查中：每 800ms 拉一次轻量状态；30 秒还没结果就给超时提示并停轮询。
+  // 检查中：每 800ms 拉一次轻量状态。服务端体检上限 90 秒（api_play_check.go
+  // playCheckTimeout），客户端轮询必须比它长，否则慢检查会被提前判成「超时」；
+  // 超过 2 分钟服务端会把残留的 checking 当未检查，这里兜底停轮询。
   useEffect(() => {
     if (status !== 'checking') return
-    const deadline = Date.now() + 30_000
+    const deadline = Date.now() + 125_000
     let cancelled = false
     let timer = 0
     const tick = async () => {

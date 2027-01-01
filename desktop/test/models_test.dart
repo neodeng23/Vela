@@ -86,6 +86,28 @@ void main() {
     expect(PlayPlan.fromJson({'level': 1}).playCheck, '');
   });
 
+  test(
+    'groupWorkPersons splits cast / directors / writers and dedupes by id',
+    () {
+      PersonRef p(int id, String name, String role) =>
+          PersonRef(id: id, name: name, role: role);
+      final g = groupWorkPersons([
+        p(1, '演员甲', 'actor'),
+        p(2, '演员乙', 'actress'),
+        p(3, '导演甲', 'director'),
+        p(4, '编剧甲', 'writer'),
+        p(1, '演员甲', 'actor'),
+      ]);
+      expect(g.cast.map((e) => e.id).toList(), [1, 2]);
+      expect(g.directors.map((e) => e.id).toList(), [3]);
+      expect(g.writers.map((e) => e.id).toList(), [4]);
+      final empty = groupWorkPersons(const <PersonRef>[]);
+      expect(empty.cast, isEmpty);
+      expect(empty.directors, isEmpty);
+      expect(empty.writers, isEmpty);
+    },
+  );
+
   test('ApiClient resolves relative playback and image paths', () {
     final api = ApiClient('http://127.0.0.1:7788/');
     expect(api.baseUrl, 'http://127.0.0.1:7788');

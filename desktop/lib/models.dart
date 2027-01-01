@@ -207,6 +207,28 @@ class PersonRef {
   );
 }
 
+/// 作品详情页人员词条分组：演员（除导演/编剧外的角色）、导演、编剧。
+/// 同一人有多条 role 行时按 person id 去重（保留第一条）。
+({List<PersonRef> cast, List<PersonRef> directors, List<PersonRef> writers})
+groupWorkPersons(List<PersonRef> persons) {
+  final seen = <int>{};
+  final cast = <PersonRef>[];
+  final directors = <PersonRef>[];
+  final writers = <PersonRef>[];
+  for (final p in persons) {
+    if (!seen.add(p.id)) continue;
+    switch (p.role) {
+      case 'director':
+        directors.add(p);
+      case 'writer':
+        writers.add(p);
+      default:
+        cast.add(p);
+    }
+  }
+  return (cast: cast, directors: directors, writers: writers);
+}
+
 class TagRef {
   TagRef({required this.id, required this.name});
   final int id;

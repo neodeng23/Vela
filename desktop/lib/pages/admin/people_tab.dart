@@ -148,7 +148,10 @@ class _PeopleTabState extends State<_PeopleTab> {
 
   @override
   Widget build(BuildContext context) {
-    final total = _counts.values.fold<int>(0, (n, v) => n + v);
+    // 「导演」是伪分类（与上面的分类重叠），不计入全部总数
+    final total = _counts.entries
+        .where((e) => e.key != 'director')
+        .fold<int>(0, (n, e) => n + e.value);
     final needle = _text.trim().toLowerCase();
     final items = _items
         .where((p) => needle.isEmpty || p.name.toLowerCase().contains(needle))
@@ -160,6 +163,8 @@ class _PeopleTabState extends State<_PeopleTab> {
       ('western_adult', '欧美成人演员'),
       ('japanese_adult', '日本成人演员'),
       ('other', '其他演员'),
+      // 伪分类：有导演署名的全部人员（跨演员分类）
+      ('director', '导演'),
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),

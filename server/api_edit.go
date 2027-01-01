@@ -61,7 +61,10 @@ func queryLimit(r *http.Request, def, max int) int {
 
 func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
-	if category != "" && !personcat.Valid(category) {
+	// "director" is a pseudo-category: people credited as director (work_person
+	// role=director) across every actor category. Real categories stay the
+	// person.category values.
+	if category != "" && category != "director" && !personcat.Valid(category) {
 		writeError(w, http.StatusBadRequest, "invalid category")
 		return
 	}
@@ -84,6 +87,25 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
+	var directorIDs map[int64]bool
+	if category == "director" {
+		directorIDs = map[int64]bool{}
+		if drows, derr := s.db.QueryContext(ctx, `SELECT DISTINCT person_id FROM work_person WHERE role = 'director'`); derr == nil {
+			for drows.Next() {
+				var id int64
+				if drows.Scan(&id) == nil {
+					directorIDs[id] = true
+				}
+			}
+			_ = drows.Close()
+		}
+	}
+	inCategory := func(id int64, cat string) bool {
+		if category == "director" {
+			return directorIDs[id]
+		}
+		return category == "" || cat == category
+	}
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		rows, err := s.q.SearchPersons(ctx, model.SearchPersonsParams{Name: "%" + q + "%", Limit: int64(queryLimit(r, 50, 100))})
 		if err != nil {
@@ -92,7 +114,7 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]personJSON, 0, len(rows))
 		for _, row := range rows {
-			if category != "" && row.Category != category {
+			if !inCategory(row.ID, row.Category) {
 				continue
 			}
 			out = append(out, personJSON{
@@ -117,7 +139,7 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]personJSON, 0, len(rows))
 	for _, row := range rows {
-		if category != "" && row.Category != category {
+		if !inCategory(row.ID, row.Category) {
 			continue
 		}
 		if cupFilter != nil && !cupFilter[strings.ToUpper(strings.TrimSpace(row.Cup.String))] {
@@ -141,6 +163,11 @@ func (s *server) handleListPersons(w http.ResponseWriter, r *http.Request) {
 			counts[c.Category] = c.Count
 		}
 	}
+	// Pseudo-category count: people with a director credit (not exclusive with
+	// the actor categories above, clients exclude it when summing the total).
+	var directorCount int64
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT person_id) FROM work_person WHERE role = 'director'`).Scan(&directorCount)
+	counts["director"] = directorCount
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "categories": counts})
 }
 

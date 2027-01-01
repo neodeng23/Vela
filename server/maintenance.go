@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/neodeng23/Vela/core/imageinfo"
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/personcat"
+	"github.com/neodeng23/Vela/core/scrape"
 )
 
 // backfillImageDimensions fills image.width/height for files stored before
@@ -128,4 +131,103 @@ func derivePersonCategory(kind string, ctxs []model.ListAllPersonWorkContextsRow
 		}
 	}
 	return best
+}
+
+// backfillDirectorPersons turns work.director text (javdb / javbus / dmm /
+// r18dev only store the name as a string) into a real director credit, so the
+// work page can show a clickable 导演 chip that leads to the person's works
+// (same entity page as actors). Idempotent: works that already have a
+// director credit are skipped; a missing/unusable director just stays text.
+func (s *server) backfillDirectorPersons(ctx context.Context) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT w.id, TRIM(w.director), w.kind
+FROM work w
+WHERE TRIM(COALESCE(w.director, '')) <> ''
+  AND NOT EXISTS (SELECT 1 FROM work_person wp WHERE wp.work_id = w.id AND wp.role = 'director')`)
+	if err != nil {
+		slog.Warn("director backfill query failed", "err", err)
+		return
+	}
+	type pendingDirector struct {
+		workID int64
+		name   string
+		kind   string
+	}
+	var todo []pendingDirector
+	for rows.Next() {
+		var p pendingDirector
+		if err := rows.Scan(&p.workID, &p.name, &p.kind); err != nil {
+			rows.Close()
+			slog.Warn("director backfill scan failed", "err", err)
+			return
+		}
+		if strings.TrimSpace(p.name) != "" {
+			todo = append(todo, p)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		slog.Warn("director backfill rows failed", "err", err)
+		return
+	}
+	if err := rows.Close(); err != nil {
+		slog.Warn("director backfill close failed", "err", err)
+		return
+	}
+	now := model.Now()
+	// name → person id cache so a director with many works is resolved once.
+	byNorm := map[string]int64{}
+	created, linked := 0, 0
+	for _, t := range todo {
+		nn := scrape.NormalizeName(t.name)
+		if nn == "" {
+			continue
+		}
+		pid := byNorm[nn]
+		if pid == 0 {
+			row, gerr := s.q.GetPersonByIdentity(ctx, nn)
+			switch {
+			case gerr == nil:
+				pid = row.ID
+			case errors.Is(gerr, sql.ErrNoRows):
+				pk := "person"
+				cat := personcat.Other
+				if t.kind != "movie" && t.kind != "series" {
+					pk = "jav_performer"
+					cat = personcat.JapaneseAdult
+				}
+				res, cerr := s.q.CreatePerson(ctx, model.CreatePersonParams{
+					Name: t.name, NormalizedName: nn, Kind: pk, Category: cat,
+					UpdatedAt: now, CreatedAt: now,
+				})
+				if cerr != nil {
+					slog.Warn("director person create failed", "work", t.workID, "name", t.name, "err", cerr)
+					continue
+				}
+				if id, ierr := res.LastInsertId(); ierr == nil {
+					pid = id
+					created++
+				}
+			default:
+				slog.Warn("director person lookup failed", "work", t.workID, "name", t.name, "err", gerr)
+				continue
+			}
+			if pid != 0 {
+				byNorm[nn] = pid
+			}
+		}
+		if pid == 0 {
+			continue
+		}
+		if ierr := s.q.InsertWorkPerson(ctx, model.InsertWorkPersonParams{
+			WorkID: t.workID, PersonID: pid, Role: "director", OrderIndex: 0,
+		}); ierr != nil {
+			slog.Warn("director credit insert failed", "work", t.workID, "err", ierr)
+			continue
+		}
+		linked++
+	}
+	if linked > 0 || created > 0 {
+		slog.Info("backfilled director persons", "credits", linked, "persons", created)
+	}
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { groupWorkPersons } from '../../workPeople'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Film, History, Loader2, Play, Star } from 'lucide-react'
@@ -96,7 +97,13 @@ export function WorkHero({
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
   }, [work.synopsis, descExpanded])
-  const persons = (work.persons ?? []).filter((p, i, arr) => arr.findIndex((x) => x.person_id === p.person_id) === i)
+  const people = groupWorkPersons(work.persons)
+  const directors = people.directors
+  const personGroups = [
+    { label: '演员', list: people.cast },
+    { label: '导演', list: people.directors },
+    { label: '编剧', list: people.writers },
+  ].filter((g) => g.list.length > 0)
   const resumePosition = work.progress && !work.progress.finished
     ? resolvePlaybackResumePosition(
         work.progress.position_sec,
@@ -159,7 +166,7 @@ export function WorkHero({
             {work.duration_sec ? <span>{fmtDuration(work.duration_sec)}</span> : null}
             {work.maker ? <span>{work.maker}</span> : null}
             {work.series_name ? <span>{work.series_name}</span> : null}
-            {work.director ? <span>导演 {work.director}</span> : null}
+            {work.director && directors.length === 0 ? <span>导演 {work.director}</span> : null}
           </div>
           {genres.length > 0 ? (
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -295,10 +302,10 @@ export function WorkHero({
                 ))}
             </div>
           ) : null}
-          {persons.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="mr-1 text-xs text-dim">演员</span>
-              {persons.map((p) => (
+          {personGroups.map((g) => (
+            <div key={g.label} className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-xs text-dim">{g.label}</span>
+              {g.list.map((p) => (
                 <Link
                   key={p.person_id + p.role}
                   to="/person/$id"
@@ -322,7 +329,7 @@ export function WorkHero({
                 </Link>
               ))}
             </div>
-          ) : null}
+          ))}
         </div>
       </div>
     </div>

@@ -2000,3 +2000,50 @@ func TestScrapeURLHostsAndSourceURLs(t *testing.T) {
 		}
 	}
 }
+
+// A JAV source only yields the director as text (Draft.Director); persist
+// must also record it as a director credit so the work page has a clickable
+// 导演 chip. A missing director adds nothing and never fails the scrape.
+func TestServiceScrapeDirectorTextBecomesCredit(t *testing.T) {
+	dir := t.TempDir()
+	db, q, err := model.Open(filepath.Join(dir, "vela.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	res, err := db.Exec(`INSERT INTO work (kind, title, jav_number, created_at, updated_at) VALUES ('jav', '无题', 'ABC-001', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workID, _ := res.LastInsertId()
+
+	svc := NewService(q, db, dir)
+	// No Actors at all, only the director string (javdb/javbus/dmm/r18dev shape).
+	svc.SetSource(&fakeScraper{name: "javdb", draft: &Draft{
+		Source: "javdb", SourceID: "abc001", Title: "无题", Director: "紋℃",
+	}})
+	out, err := svc.Scrape(ctx, workID)
+	if err != nil || out.Status != "ok" {
+		t.Fatalf("scrape = %+v %v", out, err)
+	}
+	persons, err := q.ListWorkPersons(ctx, workID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range persons {
+		if p.Role == "director" && p.Name == "紋℃" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("director credit missing: %+v", persons)
+	}
+	// Re-scrape (now without a director) keeps working and leaves no error.
+	svc.SetSource(&fakeScraper{name: "javdb", draft: &Draft{Source: "javdb", Title: "无题"}})
+	if out, err = svc.Scrape(ctx, workID); err != nil || out.Status != "ok" {
+		t.Fatalf("rescape = %+v %v", out, err)
+	}
+}

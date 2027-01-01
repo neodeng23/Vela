@@ -433,6 +433,7 @@ func runServe(ctx context.Context, port int, dataDir, loginApp, host string) err
 	}
 	s.backfillImageDimensions(ctx)
 	s.backfillPersonCategories(ctx)
+	s.backfillDirectorPersons(ctx)
 	// Touch local library roots at startup: on macOS this raises the TCC
 	// network-volume permission prompt now rather than at first PVR play.
 	s.warmLocalLibraryAccess(serveCtx)

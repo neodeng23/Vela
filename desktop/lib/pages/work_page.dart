@@ -284,7 +284,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (d.durationSec > 0) formatDuration(d.durationSec),
       if (d.maker.isNotEmpty) d.maker,
       if (d.seriesName.isNotEmpty) d.seriesName,
-      if (d.director.isNotEmpty) '导演 ${d.director}',
+      // 有了导演词条之后就不再重复显示纯文本；没有导演词条（没刮到/没入库）才回退文本。
+      if (d.director.isNotEmpty && !d.persons.any((p) => p.role == 'director'))
+        '导演 ${d.director}',
     ].join(' · ');
     final playable = d.files
         .where((f) => f.valid != 0 && f.fileKind == 'video')
@@ -300,8 +302,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
             .length ??
         0;
     final resume = _resumePosition(d);
-    final seen = <int>{};
-    final persons = d.persons.where((p) => seen.add(p.id)).toList();
+    final people = groupWorkPersons(d.persons);
+    final persons = people.cast;
+    final directorPersons = people.directors;
+    final writerPersons = people.writers;
     final titleText = d.kind == 'episode' && d.seriesTitle.isNotEmpty
         ? '${d.seriesTitle} · ${d.title}'
         : d.title;
@@ -830,76 +834,81 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               ],
             ),
           ),
-        if (persons.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text(
-                  '演员',
-                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
-                ),
-                for (final p in persons)
-                  InkWell(
-                    onTap: () => _openLink(
-                      EntityPage(api: widget.api, kind: 'person', id: p.id),
-                    ),
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
-                      decoration: BoxDecoration(
-                        color: VelaColors.surface2,
-                        borderRadius: BorderRadius.circular(999),
+        for (final g in [
+          ('演员', persons),
+          ('导演', directorPersons),
+          ('编剧', writerPersons),
+        ])
+          if (g.$2.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    g.$1,
+                    style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+                  ),
+                  for (final p in g.$2)
+                    InkWell(
+                      onTap: () => _openLink(
+                        EntityPage(api: widget.api, kind: 'person', id: p.id),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ClipOval(
-                            child: SizedBox(
-                              width: 40,
-                              height: 40,
-                              child: p.imageId > 0
-                                  ? VelaImage(
-                                      api: widget.api,
-                                      url: '/image/${p.imageId}',
-                                      width: 96,
-                                      placeholderIcon: Icons.person_outline,
-                                    )
-                                  : Container(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.08,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        p.name.isNotEmpty
-                                            ? p.name.substring(0, 1)
-                                            : '?',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: VelaColors.dim,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+                        decoration: BoxDecoration(
+                          color: VelaColors.surface2,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ClipOval(
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: p.imageId > 0
+                                    ? VelaImage(
+                                        api: widget.api,
+                                        url: '/image/${p.imageId}',
+                                        width: 96,
+                                        placeholderIcon: Icons.person_outline,
+                                      )
+                                    : Container(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.08,
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          p.name.isNotEmpty
+                                              ? p.name.substring(0, 1)
+                                              : '?',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: VelaColors.dim,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            p.name,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: VelaColors.muted,
+                            const SizedBox(width: 8),
+                            Text(
+                              p.name,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: VelaColors.muted,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
         if (_editing)
           Padding(
             padding: const EdgeInsets.only(top: 14),

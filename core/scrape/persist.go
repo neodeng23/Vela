@@ -247,6 +247,35 @@ func (s *Service) persist(ctx context.Context, w model.Work, kind Kind, sel *sel
 			}
 		}
 	}
+	// 导演字段（javdb / javbus / dmm / r18dev 只给字符串）也记成一条 director
+	// 署名，内容页才能显示可点的「导演」词条。没刮到导演或没这条署名 → 什么都不做。
+	if !userOwned("persons") && !userOwned("director") {
+		if dir := strings.TrimSpace(params.Director.String); dir != "" {
+			dup := false
+			if rows, lerr := s.Q.ListWorkPersons(ctx, w.ID); lerr == nil {
+				for _, row := range rows {
+					if row.Role == "director" && strings.EqualFold(strings.TrimSpace(row.Name), dir) {
+						dup = true
+						break
+					}
+				}
+			}
+			if !dup {
+				dirCat := personcat.ForScrapeKind(string(kind))
+				if kind == KindMovie || kind == KindSeries {
+					dirCat = personcat.FromProductionCountriesJSON(params.ProductionCountries.String)
+				}
+				pid, perr := s.ensurePerson(ctx, dir, "", kind, dirCat)
+				if perr != nil {
+					slog.Warn("director person skipped", "work", w.ID, "err", perr)
+				} else if ierr := s.Q.InsertWorkPerson(ctx, model.InsertWorkPersonParams{
+					WorkID: w.ID, PersonID: pid, Role: "director", OrderIndex: 2000,
+				}); ierr != nil {
+					slog.Warn("director credit skipped", "work", w.ID, "err", ierr)
+				}
+			}
+		}
+	}
 
 	// tags (scrape-sourced rows only; user tags survive)
 	if v, ok := val("tags"); ok {

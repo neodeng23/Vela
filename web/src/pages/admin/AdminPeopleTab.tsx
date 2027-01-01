@@ -14,6 +14,8 @@ const PERSON_CATEGORY_TABS: { key: string; label: string }[] = [
   { key: 'western_adult', label: '欧美成人演员' },
   { key: 'japanese_adult', label: '日本成人演员' },
   { key: 'other', label: '其他演员' },
+  // 伪分类：有导演署名的全部人员（跨演员分类，后端 category=director）
+  { key: 'director', label: '导演' },
 ]
 
 const PERSON_CATEGORY_LABELS: Record<string, string> = {
@@ -119,7 +121,8 @@ export function PeopleTab() {
     },
   })
   const counts = q.data?.categories ?? {}
-  const total = Object.values(counts).reduce((n, v) => n + v, 0)
+  // 「导演」是伪分类（与上面的分类重叠），不计入全部总数
+  const total = Object.entries(counts).reduce((n, [k, v]) => (k === 'director' ? n : n + v), 0)
   const items = (q.data?.items ?? []).filter(
     (p) => !text.trim() || p.name.toLowerCase().includes(text.trim().toLowerCase()),
   )

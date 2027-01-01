@@ -71,7 +71,7 @@ type server struct {
 	fs            files115    // file operations client (same cookie)
 	play          directURLer // playback client: same cookie, no scan pacing
 	relayGate     *keyedSemaphore
-	playCheckSem  chan struct{} // play-check worker slots (playCheckConcurrency)
+	playCheckSem  chan struct{}   // play-check worker slots (playCheckConcurrency)
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
 	hlsMu         sync.Mutex
 	hlsRuns       map[string]*hlsSession // running ffmpeg segment session per cache dir

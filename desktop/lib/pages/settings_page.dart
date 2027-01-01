@@ -27,9 +27,9 @@ class SettingsPage extends StatelessWidget {
   final AppConfig config;
   final Future<void> Function() onResetConfig;
 
-  /// Null on platforms whose online update is not built yet (Android,
-  /// stage 4): the update section is omitted instead of exposing the
-  /// Windows installer path.
+  /// Null omits the update section (tests, or a shell that has no updater).
+  /// Both Windows and Android pass a controller; the installer behind it
+  /// is chosen per platform.
   final UpdateController? updateController;
   final UpdateInstallHost? updateHost;
 

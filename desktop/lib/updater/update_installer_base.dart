@@ -39,6 +39,13 @@ abstract class UpdateInstallerBase {
   /// Human-facing description of what "install" does here, for the
   /// confirmation dialog.
   String get installDescription;
+
+  /// True when handing the package to the system is all this process does
+  /// (Android: the system installer replaces the APK and restarts us).
+  /// The controller then stays in `downloaded` after a successful hand-off
+  /// instead of `starting`, so a user who backs out of the system dialog
+  /// is not stuck on a spinner — they can tap install again.
+  bool get handsOffToSystem => false;
 }
 
 UpdateInstallerBase defaultUpdateInstaller({String? appDir, String? dataDir}) =>
@@ -53,6 +60,9 @@ class WindowsUpdateInstaller implements UpdateInstallerBase {
     : _inner = UpdateInstaller(appDir: appDir, dataDir: dataDir);
 
   final UpdateInstaller _inner;
+
+  @override
+  bool get handsOffToSystem => false;
 
   @override
   String get installDescription => '退出 Vela 并由更新器替换程序文件';
@@ -86,6 +96,9 @@ class AndroidApkInstaller implements UpdateInstallerBase {
 
   @override
   String get installDescription => '交给系统安装器覆盖安装（同签名，配置和进度保留）';
+
+  @override
+  bool get handsOffToSystem => true;
 
   /// Whether the user has allowed "install unknown apps" for this app.
   /// Android 8+; always true before.

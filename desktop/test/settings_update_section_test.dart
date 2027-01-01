@@ -11,6 +11,7 @@ import 'package:vela_desktop/updater/app_version.dart';
 import 'package:vela_desktop/updater/update_controller.dart';
 import 'package:vela_desktop/updater/update_handshake.dart';
 import 'package:vela_desktop/updater/update_installer.dart';
+import 'package:vela_desktop/shell_platform.dart';
 import 'package:vela_desktop/updater/update_installer_base.dart';
 import 'package:vela_desktop/updater/update_manifest.dart';
 import 'package:vela_desktop/updater/update_service.dart';
@@ -102,6 +103,13 @@ class FakeInstaller implements UpdateInstallerBase {
   UpdateManifest? lastManifest;
   UpdateInstallHost? lastHost;
   Object? error;
+
+  /// Set to mimic the Android installer: a successful install only hands
+  /// the package to the system and this process keeps running.
+  bool handsOff = false;
+
+  @override
+  bool get handsOffToSystem => handsOff;
 
   @override
   String get installDescription => 'fake install';
@@ -294,6 +302,25 @@ void main() {
       expect(find.text('检查更新'), findsOneWidget);
       expect(find.text('正在检查更新…'), findsNothing);
       expect(find.text('发现新版本 v0.0.3 (build 3)'), findsOneWidget);
+    });
+
+    testWidgets('本平台暂无更新包：muted 提示而非红字错误', (tester) async {
+      final h = await _pumpSection(tester);
+      h.service.checkResult = const UpdateCheckResult(
+        status: UpdateCheckStatus.noPackageForPlatform,
+        current: AppVersion(0, 0, 2, build: 2),
+        note: '本平台（android-arm64）暂无更新包',
+      );
+
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+
+      expect(h.controller.phase, UpdatePhase.upToDate);
+      expect(h.controller.error, isNull);
+      expect(h.controller.noPlatformPackage, '本平台（android-arm64）暂无更新包');
+      expect(find.text('本平台（android-arm64）暂无更新包'), findsOneWidget);
+      expect(find.text('已是最新版本。'), findsNothing);
+      expect(find.text('下载更新'), findsNothing);
     });
 
     testWidgets('已是最新版本：展示“已是最新版本。”且不出现下载按钮', (tester) async {
@@ -766,4 +793,76 @@ void main() {
       expect(find.textContaining('上次更新未完成'), findsNothing);
     });
   });
+
+  testWidgets(
+    'Android hand-off: stays in downloaded, says the installer is open, second tap re-opens without a dialog',
+    (tester) async {
+      final h = await _pumpSection(tester);
+      h.installer.handsOff = true;
+      useAndroidShell();
+      addTearDown(resetShellPlatform);
+      await _driveToDownloaded(tester, h);
+      expect(find.text('安装更新'), findsOneWidget);
+      expect(find.textContaining('退出并替换'), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新'));
+      await tester.pumpAndSettle();
+      // Confirmation dialog → confirm.
+      expect(find.text('安装更新？'), findsOneWidget);
+      expect(find.textContaining('同签名覆盖安装'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(h.installer.installCalls, 1);
+      expect(h.controller.phase, UpdatePhase.downloaded);
+      expect(h.controller.isStarting, isFalse);
+      expect(h.controller.installerOpened, isTrue);
+      expect(find.text('再次打开安装器'), findsOneWidget);
+      expect(find.textContaining('已打开系统安装器'), findsOneWidget);
+      expect(find.textContaining('正在退出'), findsNothing);
+
+      // Second tap: straight to the installer again, no dialog.
+      await tester.tap(find.widgetWithText(FilledButton, '再次打开安装器'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.installer.installCalls, 2);
+      expect(find.text('安装更新？'), findsNothing);
+      expect(h.controller.phase, UpdatePhase.downloaded);
+    },
+  );
+
+  testWidgets(
+    'Android permission missing: error shown, "去允许安装" opens settings, install can be retried',
+    (tester) async {
+      final h = await _pumpSection(tester);
+      h.installer.handsOff = true;
+      useAndroidShell();
+      addTearDown(resetShellPlatform);
+      await _driveToDownloaded(tester, h);
+
+      h.installer.error = UpdateInstallPermissionException('请先允许 Vela「安装未知应用」');
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.controller.needsInstallPermission, isTrue);
+      expect(h.controller.phase, UpdatePhase.downloaded);
+      expect(find.textContaining('请先允许'), findsWidgets);
+      expect(find.widgetWithText(OutlinedButton, '去允许安装'), findsOneWidget);
+
+      // Grant it, retry → succeeds.
+      h.installer.error = null;
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '安装更新').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.installer.installCalls, 2);
+      expect(h.controller.needsInstallPermission, isFalse);
+      expect(h.controller.installerOpened, isTrue);
+      expect(find.widgetWithText(OutlinedButton, '去允许安装'), findsNothing);
+    },
+  );
 }

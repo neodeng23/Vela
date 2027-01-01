@@ -23,7 +23,12 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "canInstall" -> result.success(packageManager.canRequestPackageInstalls())
+                    // API 26+: "install unknown apps" is a per-app permission.
+                    // Below O the system prompts at install time instead.
+                    "canInstall" -> result.success(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                    )
                     "openInstaller" -> {
                         val path = call.argument<String>("path")
                         if (path == null) {

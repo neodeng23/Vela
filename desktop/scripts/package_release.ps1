@@ -920,7 +920,10 @@ try {
     Write-Host ("  Release page : {0}" -f $releaseUrl)
     Write-Host ''
     $releaseTitle = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { "Vela {0} (Windows x64)" -f $Version } else { "Vela {0}" -f $Version }
-    $uploadArgs = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { '`"{0}`" `"{1}`"' -f $zipPath, $latestPath } else { '`"{0}`" `"{1}`" `"{2}`"' -f $zipPath, $latestPath, $apkDest }
+    # Single-quoted format strings: the double quotes are literal, so the
+    # printed command line is copy-pasteable (a backtick here would be
+    # printed verbatim, not treated as an escape).
+    $uploadArgs = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { '"{0}" "{1}"' -f $zipPath, $latestPath } else { '"{0}" "{1}" "{2}"' -f $zipPath, $latestPath, $apkDest }
     Write-Host 'Nothing was uploaded or published by this script. Next steps are manual:'
     Write-Host ''
 
@@ -951,7 +954,8 @@ try {
         Write-Host '  # 3) If gh is not installed (this machine has no gh), use the GitHub Web UI instead:'
         Write-Host ("     - Open {0}/releases/new and choose the EXISTING tag {1} (already pushed in step 1); do not let GitHub create a new tag." -f $script:RepoUrl, $sectionTag)
         Write-Host ("     - Title: {0}; body: copy of {1}" -f $releaseTitle, $notesFull)
-        Write-Host ("     - Upload assets: {0} and {1} (same release; upload both before publishing)." -f $zipPath, $latestPath)
+        $webUploadList = if ([string]::IsNullOrWhiteSpace($AndroidApk)) { '{0} and {1}' -f $zipPath, $latestPath } else { '{0}, {1} and {2}' -f $zipPath, $latestPath, $apkDest }
+        Write-Host ("     - Upload assets: $webUploadList (same release; upload all before publishing).")
         Write-Host '     - Check asset names/sizes/digests and smoke-test the build, then publish the draft.'
         Write-Host ("     - Clients poll {0}/releases/latest/download/latest.json; it only moves when the release is published." -f $script:RepoUrl)
     }

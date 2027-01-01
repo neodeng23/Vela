@@ -29,18 +29,30 @@ class UpdateCancelledException extends UpdateException {
   UpdateCancelledException() : super('已取消下载');
 }
 
-enum UpdateCheckStatus { available, upToDate }
+enum UpdateCheckStatus {
+  available,
+  upToDate,
+
+  /// The manifest has no asset for this platform (e.g. an Android build
+  /// polling a release that shipped only the Windows zip).
+  noPackageForPlatform,
+}
 
 class UpdateCheckResult {
   const UpdateCheckResult({
     required this.status,
     required this.current,
     this.manifest,
+    this.note,
   });
 
   final UpdateCheckStatus status;
   final AppVersion current;
   final UpdateManifest? manifest;
+
+  /// Human text for statuses that are not errors but worth saying
+  /// (noPackageForPlatform).
+  final String? note;
 
   bool get isAvailable => status == UpdateCheckStatus.available;
 }
@@ -96,7 +108,9 @@ class UpdateService {
     Duration readIdleTimeout = const Duration(seconds: 60),
     HttpClient Function()? manifestClientFactory,
     HttpClient Function()? downloadClientFactory,
+    UpdatePlatform? platform,
   }) : _manifestUrl = manifestUrl,
+       _platform = platform,
        _downloadsDir = downloadsDir ?? updatesDownloadsDirPath(),
        _dataDir = dataDir ?? toolDataDir(),
        _freeSpace = freeSpace ?? defaultFreeSpaceBytes,
@@ -113,6 +127,9 @@ class UpdateService {
        );
 
   final String _manifestUrl;
+
+  /// Null = the running platform (see updatePlatform).
+  final UpdatePlatform? _platform;
   final String _downloadsDir;
   final String _dataDir;
   final int Function(String path) _freeSpace;
@@ -145,7 +162,7 @@ class UpdateService {
     _setUserAgent(current);
     try {
       final body = await _fetchManifest();
-      final manifest = parseUpdateManifest(body);
+      final manifest = parseUpdateManifest(body, platform: _platform);
       if (manifest.version.isNewerThan(current)) {
         return UpdateCheckResult(
           status: UpdateCheckStatus.available,
@@ -159,6 +176,12 @@ class UpdateService {
       );
     } on UpdateException {
       rethrow;
+    } on NoPlatformAssetException catch (e) {
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.noPackageForPlatform,
+        current: current,
+        note: e.message,
+      );
     } on UpdateManifestException catch (e) {
       throw UpdateException('更新清单无效：${e.message}');
     } catch (e) {

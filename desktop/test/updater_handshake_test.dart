@@ -101,6 +101,9 @@ class FakeInstaller implements UpdateInstallerBase {
   Object? error;
 
   @override
+  bool get handsOffToSystem => false;
+
+  @override
   String get installDescription => 'fake install';
 
   @override

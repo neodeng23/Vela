@@ -151,9 +151,11 @@ void main() {
     Duration responseTimeout = const Duration(seconds: 30),
     Duration readIdleTimeout = const Duration(seconds: 60),
     String manifestPath = '/latest.json',
+    UpdatePlatform? platform,
   }) {
     final service = UpdateService(
       manifestUrl: server.url(manifestPath),
+      platform: platform,
       downloadsDir: p.join(tmp.path, 'downloads'),
       dataDir: p.join(tmp.path, 'data'),
       freeSpace: freeSpace ?? (_) => 1 << 40,
@@ -334,6 +336,26 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('清单合法但缺本平台资产：noPackageForPlatform 结果，不抛错', () async {
+      // Server returns a Windows-only manifest; the parser is asked for the
+      // Android asset, the way the Android shell does.
+      final raw = _manifestJson();
+      final server = await _startServer((request, server) async {
+        request.response.write(jsonEncode(raw));
+        await request.response.close();
+      });
+      addTearDown(server.close);
+      final service = makeService(
+        server,
+        platform: UpdatePlatform.androidArm64,
+      );
+
+      final result = await service.checkForUpdate(const AppVersion(0, 0, 2));
+      expect(result.status, UpdateCheckStatus.noPackageForPlatform);
+      expect(result.manifest, isNull);
+      expect(result.note, contains('android-arm64'));
     });
 
     test('清单响应超过 256KiB：中止读取并抛 UpdateException', () async {

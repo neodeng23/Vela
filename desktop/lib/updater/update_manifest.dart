@@ -13,6 +13,13 @@ class UpdateManifestException implements Exception {
   String toString() => message;
 }
 
+/// The manifest is valid but carries no package for the platform this
+/// build runs on. Not a failure: the check succeeds and reports "nothing
+/// for this platform" instead of an error.
+class NoPlatformAssetException extends UpdateManifestException {
+  NoPlatformAssetException(super.message);
+}
+
 class UpdateAsset {
   const UpdateAsset({
     required this.name,
@@ -182,7 +189,7 @@ UpdateManifest parseUpdateManifest(String body, {UpdatePlatform? platform}) {
   final assets = assetsRaw.map((key, value) => MapEntry('$key', value));
   final platRaw = assets[target.assetKey];
   if (platRaw is! Map) {
-    throw UpdateManifestException('本平台（${target.assetKey}）暂无更新包');
+    throw NoPlatformAssetException('本平台（${target.assetKey}）暂无更新包');
   }
   final plat = platRaw.map((key, value) => MapEntry('$key', value));
 

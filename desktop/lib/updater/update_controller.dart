@@ -197,6 +197,11 @@ class UpdateController extends ChangeNotifier {
       } else {
         _manifest = null;
         _downloadedPath = null;
+        _installerOpened = false;
+        _noPlatformPackage =
+            result.status == UpdateCheckStatus.noPackageForPlatform
+            ? (result.note ?? '本平台暂无更新包')
+            : null;
         _phase = UpdatePhase.upToDate;
       }
     } on UpdateException catch (e) {
@@ -222,6 +227,7 @@ class UpdateController extends ChangeNotifier {
     _cancelToken = token;
     _error = null;
     _downloadedPath = null;
+    _installerOpened = false;
     _phase = UpdatePhase.downloading;
     _progress = 0;
     _downloadedBytes = 0;
@@ -283,6 +289,16 @@ class UpdateController extends ChangeNotifier {
     _notify();
     try {
       await _installer.install(manifest: manifest, host: host);
+      if (_installer.handsOffToSystem) {
+        // Android: the system installer is now on screen; this process
+        // keeps running. Stay in `downloaded` so backing out of the
+        // system dialog leaves a tappable "open again" instead of a
+        // spinner that nothing ever clears.
+        _starting = false;
+        _installerOpened = true;
+        _notify();
+        return;
+      }
       _phase = UpdatePhase.starting;
       _notify();
     } on UpdatePackageInvalidException catch (e) {
@@ -316,6 +332,17 @@ class UpdateController extends ChangeNotifier {
   /// unknown apps" permission is missing; the UI offers to open settings.
   bool get needsInstallPermission => _needsInstallPermission;
   bool _needsInstallPermission = false;
+
+  /// Set when the latest manifest is valid but ships nothing for this
+  /// platform; shown as a plain note, not an error.
+  String? get noPlatformPackage => _noPlatformPackage;
+  String? _noPlatformPackage;
+
+  /// True once the package was handed to the system installer (Android);
+  /// the UI says so and offers to open it again. Cleared by a new download
+  /// or a successful check that finds nothing newer.
+  bool get installerOpened => _installerOpened;
+  bool _installerOpened = false;
 
   /// Opens the system page for "install unknown apps" (Android). No-op
   /// elsewhere.

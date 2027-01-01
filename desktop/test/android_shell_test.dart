@@ -128,7 +128,9 @@ void main() {
     });
   });
 
-  testWidgets('Settings on Android shows no update section', (tester) async {
+  testWidgets('Settings on Android shows the update section (stage 4)', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     await tester.runAsync(() async {
@@ -144,8 +146,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(SettingsPage), findsOneWidget);
-      expect(find.text('更新'), findsNothing);
-      expect(find.textContaining('检查更新'), findsNothing);
+      // The Android shell owns an UpdateController (APK installer behind
+      // it); the section must be reachable, not a Windows-only feature.
+      await waitUntil(tester, () => find.text('更新').evaluate().isNotEmpty);
+      expect(find.text('更新'), findsOneWidget);
+      expect(find.textContaining('检查更新'), findsWidgets);
+      // Android wording, never the Windows helper's "exit and replace".
+      expect(find.textContaining('退出并替换'), findsNothing);
       // Admin hint reflects the Android shell (browser-only).
       expect(find.textContaining('在顶部「管理」标签内'), findsNothing);
       await cleanShell(tester);

@@ -14,6 +14,8 @@ import 'pages/settings_page.dart';
 import 'shell_navigation.dart';
 import 'shell_parts.dart';
 import 'task_dock.dart';
+import 'updater/update_controller.dart';
+import 'updater/update_installer.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -45,11 +47,23 @@ class _AndroidShellState extends State<AndroidShell> {
   String _scopeSig = '';
   String? _error;
   bool _starting = true;
+  // Online update (stage 4). The controller picks the APK installer by
+  // itself from the shell switch; the host carries real no-op semantics
+  // because the Android installer never consumes them (the system
+  // replaces the package, this process does not close itself).
+  late final UpdateController _updateController = UpdateController();
+  static final UpdateInstallHost _updateHost = UpdateInstallHost(
+    mode: 'connect',
+    prepareForUpdate: () async => true,
+    closeWindow: () async {},
+    isSyncRunning: () async => false,
+  );
 
   @override
   void initState() {
     super.initState();
     _shellNav.addListener(_onNavChanged);
+    unawaited(_updateController.initialize());
     _start();
   }
 
@@ -57,6 +71,7 @@ class _AndroidShellState extends State<AndroidShell> {
   void dispose() {
     _shellNav.removeListener(_onNavChanged);
     _shellNav.dispose();
+    _updateController.dispose();
     _scope?.removeListener(_onScopeChangedForStacks);
     _scope?.dispose();
     _api?.close();
@@ -160,9 +175,9 @@ class _AndroidShellState extends State<AndroidShell> {
         api: api,
         config: widget.config,
         onResetConfig: widget.onResetConfig,
-        // Stage 4 (online update) is not built for Android yet: no
-        // update section, so the Windows installer path is never
-        // reachable from this shell. Admin is browser-only here.
+        updateController: _updateController,
+        updateHost: _updateHost,
+        // No in-app admin on Android; tab 3 is never selected here.
         hasAdminTab: false,
       ),
       _ => const SizedBox.shrink(),

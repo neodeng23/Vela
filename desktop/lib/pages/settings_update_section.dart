@@ -114,16 +114,19 @@ class SettingsUpdateSection extends StatelessWidget {
   List<Widget> _body(BuildContext context, UpdateManifest? m) {
     final phase = controller.phase;
     if (controller.isStarting) {
-      return const [
+      return [
         Row(
           children: [
-            SizedBox(
+            const SizedBox(
               width: 16,
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 10),
-            Text('正在退出并应用更新…', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 10),
+            Text(
+              isAndroidShell ? '正在打开系统安装器…' : '正在退出并应用更新…',
+              style: const TextStyle(fontSize: 13),
+            ),
           ],
         ),
       ];
@@ -137,10 +140,11 @@ class SettingsUpdateSection extends StatelessWidget {
       ];
     }
     if (phase == UpdatePhase.upToDate) {
-      return const [
+      final note = controller.noPlatformPackage;
+      return [
         Text(
-          '已是最新版本。',
-          style: TextStyle(fontSize: 13, color: VelaColors.muted),
+          note ?? '已是最新版本。',
+          style: const TextStyle(fontSize: 13, color: VelaColors.muted),
         ),
       ];
     }
@@ -214,9 +218,14 @@ class SettingsUpdateSection extends StatelessWidget {
       ]);
     } else if (phase == UpdatePhase.downloaded) {
       final android = isAndroidShell;
+      final opened = controller.installerOpened;
       children.addAll([
         Text(
-          android ? '已下载并校验完成，可以交给系统安装器覆盖安装。' : '已下载并校验完成，可以退出并替换程序文件。',
+          android
+              ? (opened
+                    ? '已打开系统安装器，请按提示完成安装；完成后应用会自动重启。'
+                    : '已下载并校验完成，可以交给系统安装器覆盖安装。')
+              : '已下载并校验完成，可以退出并替换程序文件。',
           style: const TextStyle(fontSize: 12, color: VelaColors.muted),
         ),
         const SizedBox(height: 10),
@@ -227,7 +236,7 @@ class SettingsUpdateSection extends StatelessWidget {
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: VelaColors.accent),
               onPressed: () => _confirmInstall(context),
-              child: Text(android ? '安装更新' : '立即更新并重启'),
+              child: Text(android ? (opened ? '再次打开安装器' : '安装更新') : '立即更新并重启'),
             ),
             OutlinedButton(
               onPressed: controller.downloadUpdate,
@@ -268,6 +277,15 @@ class SettingsUpdateSection extends StatelessWidget {
     final m = controller.manifest;
     final to = m == null ? '新版本' : 'v${m.versionText}';
     if (android) {
+      // Already handed off once: the user backed out of the system dialog
+      // or wants to see it again — just open it, no second confirmation.
+      if (controller.installerOpened) {
+        await controller.install(host);
+        if (context.mounted && controller.error != null) {
+          showSnack(context, controller.error!);
+        }
+        return;
+      }
       // No exit on our side: the system installer replaces the package
       // and restarts the app. Same signature keeps config and progress.
       final ok = await confirmAction(

@@ -111,6 +111,17 @@ func (c *Client) InvalidateDirect(pickcode string) {
 	c.direct.invalidatePickcode(pickcode)
 }
 
+// CachedDirectURL returns a still-valid cached CDN URL for pickcode without
+// contacting 115. A coalescing caller (server directURLBatcher) uses it so
+// cache hits are served immediately instead of waiting behind a paced batch
+// queue.
+func (c *Client) CachedDirectURL(pickcode string) (DirectURL, bool) {
+	if pickcode == "" {
+		return DirectURL{}, false
+	}
+	return c.direct.get(c.directCacheKey(pickcode))
+}
+
 // DirectURL resolves (and caches) the CDN URL for one pickcode.
 func (c *Client) DirectURL(ctx context.Context, pickcode string) (*DirectURL, error) {
 	if pickcode == "" {

@@ -67,9 +67,10 @@ type server struct {
 	db *sql.DB
 
 	mu            sync.RWMutex
-	cli           client115   // nil = no 115 cookie configured
-	fs            files115    // file operations client (same cookie)
-	play          directURLer // playback client: same cookie, no scan pacing
+	cli           client115         // nil = no 115 cookie configured
+	fs            files115          // file operations client (same cookie)
+	play          directURLer       // playback client: same cookie, no scan pacing
+	directBatch   *directURLBatcher // batcher behind play: coalesces + paces 115 downurl calls
 	relayGate     *keyedSemaphore
 	playCheckSem  chan struct{}   // play-check worker slots (playCheckConcurrency)
 	hlsSourceGate *keyedSemaphore // one ffmpeg per 115 pickcode (upstream c=2 link)
@@ -347,10 +348,12 @@ func (s *server) load115Cookie(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	batch := newDirectURLBatcher(play)
 	s.mu.Lock()
 	s.cli = cli
 	s.fs = cli
-	s.play = play
+	s.play = batch
+	s.directBatch = batch
 	s.mu.Unlock()
 	return nil
 }
@@ -365,6 +368,7 @@ func (s *server) save115Cookie(ctx context.Context, cookie string) error {
 	if err != nil {
 		return err
 	}
+	batch := newDirectURLBatcher(play)
 	err = s.q.SetSetting(ctx, model.SetSettingParams{Key: setting115Cookie, Value: cookie, UpdatedAt: model.Now()})
 	if err != nil {
 		return err
@@ -372,7 +376,8 @@ func (s *server) save115Cookie(ctx context.Context, cookie string) error {
 	s.mu.Lock()
 	s.cli = cli
 	s.fs = cli
-	s.play = play
+	s.play = batch
+	s.directBatch = batch
 	s.mu.Unlock()
 	return nil
 }

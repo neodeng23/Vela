@@ -483,7 +483,8 @@ SELECT mf.id, COALESCE(mf.work_id, 0), mf.relative_path, mf.file_name,
        COALESCE(sw.title, ''),
        COALESCE(w.episode_number, 0),
        mf.size_bytes,
-       CASE WHEN mf.file_kind = 'image' THEN 1 ELSE COALESCE(w.scrapable, 1) END
+       CASE WHEN mf.file_kind = 'image' THEN 1 ELSE COALESCE(w.scrapable, 1) END,
+       COALESCE(mf.pickcode, '')
 FROM media_file mf
 LEFT JOIN work w ON w.id = mf.work_id
 LEFT JOIN work sw ON sw.id = w.series_id
@@ -503,6 +504,7 @@ ORDER BY mf.relative_path ASC`
 	}
 	dirs := map[string]*dirAcc{}
 	files := []folderFileJSON{}
+	imagePickcodes := []string{}
 	foundAny := false
 	for rows.Next() {
 		var fileID, workID int64
@@ -510,8 +512,9 @@ ORDER BY mf.relative_path ASC`
 		var year, dur, posterID, posterW, posterH, epNum, sizeBytes int64
 		var seriesTitle string
 		var scrapable int64
+		var pickcode string
 		if err := rows.Scan(&fileID, &workID, &relPath, &fileName, &title, &kind,
-			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum, &sizeBytes, &scrapable); err != nil {
+			&year, &dur, &posterID, &posterW, &posterH, &seriesTitle, &epNum, &sizeBytes, &scrapable, &pickcode); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -545,6 +548,9 @@ ORDER BY mf.relative_path ASC`
 			if kind == "image" {
 				poster = fmt.Sprintf("/api/files/%d/image", fileID)
 				posterIDOut = 0
+				if pickcode != "" {
+					imagePickcodes = append(imagePickcodes, pickcode)
+				}
 			}
 			files = append(files, folderFileJSON{
 				FileID: fileID, WorkID: workID, FileName: fileName, Title: title, Kind: kind, RelativePath: relPath,
@@ -594,6 +600,11 @@ ORDER BY mf.relative_path ASC`
 			}
 			segments = append(segments, folderSegmentJSON{Name: p, Path: cur})
 		}
+	}
+	// 115 图库：这份目录里的图片 direct URL 提前按批量队列换好，缩略图请求直接命中缓存
+	// （见 directURLBatcher：一张图一次 downurl 会把 115 打出 405 风控）。
+	if lib.Source == "115" && len(imagePickcodes) > 0 {
+		s.prefetch115DirectURLs(imagePickcodes)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"library_id": lib.ID, "library_name": lib.Name, "path": path,

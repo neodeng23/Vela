@@ -76,6 +76,7 @@ func (s *server) handleAgentManifest(w http.ResponseWriter, r *http.Request) {
 			{"id": "unmatched.ignore_batch", "method": "POST", "path": "/api/unmatched/ignore", "body": map[string]any{"ids": []int{}}, "description": "未匹配池批量出口：一次忽略多个未匹配文件（仅池内行生效，离开列表，文件不动）"},
 			{"id": "duplicates.media.list", "method": "GET", "path": "/api/duplicates/media", "description": "按内容 sha1 分组列出重复媒体文件"},
 			{"id": "duplicates.media.resolve", "method": "POST", "path": "/api/duplicates/media/resolve", "body": map[string]any{"keep_file_id": 0, "delete_file_ids": []int{}}, "description": "保留一个重复文件并删除同组其余文件"},
+			{"id": "duplicates.works.replace", "method": "POST", "path": "/api/duplicates/works/replace", "body": map[string]any{"keep_file_id": 0, "delete_file_id": 0}, "description": "同一部片子的两文件重复组：删除 delete_file_id，并把 keep_file_id 移到它的位置（同库同目录同名，不重新扫描/刮削）"},
 			{"id": "persons.list", "method": "GET", "path": "/api/persons?category=&limit=", "description": "演员列表（domestic/western/western_adult/japanese_adult/other）"},
 			{"id": "persons.patch", "method": "PATCH", "path": "/api/persons/{id}", "body": map[string]any{"category": "domestic|western|western_adult|japanese_adult|other"}, "description": "手改演员分类（user 所有权）"},
 			{"id": "persons.avatar", "method": "POST", "path": "/api/persons/{id}/avatar", "body": map[string]any{"url": "http(s) 图片地址", "crop": map[string]any{"x": 0, "y": 0, "w": 1, "h": 1}}, "description": "设置自定义头像（也支持 multipart file 上传或 category+file 选 Gfriends）"},

@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -505,6 +508,178 @@ func (s *server) handleResolveWorkDuplicateMedia(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": failed == 0, "keep_file_id": req.KeepFileID,
 		"deleted": deleted, "failed": failed, "results": results,
+	})
+}
+
+// replaceDuplicateRequest: keep_file_id is the copy that survives,
+// delete_file_id is the copy that gets deleted (the kept file then takes its
+// place).
+type replaceDuplicateRequest struct {
+	KeepFileID   int64 `json:"keep_file_id"`
+	DeleteFileID int64 `json:"delete_file_id"`
+}
+
+// handleReplaceWorkDuplicate replaces one file of a two-file same-film
+// duplicate group with the other: the deleted copy is removed and the kept
+// copy is moved to the deleted copy's exact location (library, folder and
+// file name) through the storage's own API (115 move + rename, local
+// os.Rename). The kept media_file row follows the file, so no rescan or
+// rescrape is needed. Only two-file groups qualify.
+func (s *server) handleReplaceWorkDuplicate(w http.ResponseWriter, r *http.Request) {
+	var req replaceDuplicateRequest
+	if err := jsonDecodeBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.KeepFileID <= 0 || req.DeleteFileID <= 0 || req.KeepFileID == req.DeleteFileID {
+		writeError(w, http.StatusBadRequest, "keep_file_id and delete_file_id are required")
+		return
+	}
+	ctx := r.Context()
+	groups, err := s.listWorkDuplicateGroups(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var groupFiles map[int64]bool
+	groupCount := 0
+	groupReason := ""
+	for _, g := range groups {
+		found := false
+		for _, f := range g.Files {
+			if f.ID == req.KeepFileID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+		groupCount = g.Count
+		groupReason = g.Reason
+		groupFiles = map[int64]bool{}
+		for _, f := range g.Files {
+			groupFiles[f.ID] = true
+		}
+		break
+	}
+	if groupFiles == nil {
+		writeError(w, http.StatusBadRequest, "keep file is not part of a same-film duplicate group")
+		return
+	}
+	if groupReason == "multi_disc" {
+		writeError(w, http.StatusBadRequest, "multi-disc/multi-part files are not duplicates and cannot be replaced")
+		return
+	}
+	if groupCount != 2 || !groupFiles[req.DeleteFileID] {
+		writeError(w, http.StatusBadRequest, "replace needs both files of a two-file duplicate group")
+		return
+	}
+	keep, err := s.q.GetMediaFile(ctx, req.KeepFileID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (keep.Valid == 0 || keep.FileKind != "video")) {
+		writeError(w, http.StatusNotFound, "keep file not found or not a valid video")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	del, err := s.q.GetMediaFile(ctx, req.DeleteFileID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (del.Valid == 0 || del.FileKind != "video")) {
+		writeError(w, http.StatusNotFound, "delete file not found or not a valid video")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	libKeep, err := s.q.GetLibrary(ctx, keep.LibraryID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	libDel, err := s.q.GetLibrary(ctx, del.LibraryID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if libKeep.Source != libDel.Source {
+		writeError(w, http.StatusBadRequest, "cannot replace across 115 and local libraries")
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(keep.FileName), filepath.Ext(del.FileName)) {
+		writeError(w, http.StatusBadRequest, "file extensions differ; cannot rename the kept file to the deleted file's name")
+		return
+	}
+
+	// 1) delete the copy being replaced (storage API + media_file invalid).
+	workDeleted, err := s.deleteMediaFile(ctx, del, libDel)
+	if err != nil {
+		writeOpError(w, err)
+		return
+	}
+	// 2) move the kept file to the deleted file's exact location.
+	switch libDel.Source {
+	case "115":
+		cli := s.files115()
+		if cli == nil {
+			writeError(w, http.StatusServiceUnavailable, "115 is not configured")
+			return
+		}
+		fid := keep.Cid.String
+		if fid == "" {
+			writeError(w, http.StatusConflict, "file has no 115 cid")
+			return
+		}
+		targetCID := del.ParentCid.String
+		if targetCID == "" {
+			writeError(w, http.StatusConflict, "deleted file has no 115 folder")
+			return
+		}
+		if keep.ParentCid.String != targetCID {
+			if err := cli.Move(ctx, []string{fid}, targetCID); err != nil {
+				writeFileOpError(w, err)
+				return
+			}
+		}
+		if keep.FileName != del.FileName {
+			if err := cli.Rename(ctx, fid, del.FileName); err != nil {
+				writeFileOpError(w, err)
+				return
+			}
+		}
+	case "local":
+		oldFull := filepath.Join(libKeep.RootPath.String, filepath.FromSlash(keep.RelativePath))
+		newFull := filepath.Join(libDel.RootPath.String, filepath.FromSlash(del.RelativePath))
+		if err := os.Rename(oldFull, newFull); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		// (library_id, relative_path) is unique for local rows: the
+		// invalidated row's path must be freed before the kept row takes it.
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM media_file WHERE id = ?`, del.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	default:
+		writeError(w, http.StatusBadGateway, "unsupported library source")
+		return
+	}
+	// 3) the kept row follows the file to its new location (same work and the
+	// same name the deleted duplicate already had — nothing to re-parse).
+	if err := s.q.UpdateMediaFileLocation(ctx, model.UpdateMediaFileLocationParams{
+		LibraryID: del.LibraryID, ParentCid: del.ParentCid, RelativePath: del.RelativePath, FileName: del.FileName, ID: keep.ID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE play_progress SET media_file_id = ? WHERE media_file_id = ?`, keep.ID, del.ID); err != nil {
+		slog.Warn("repoint play_progress after replace failed", "keep", keep.ID, "deleted", del.ID, "err", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "keep_file_id": keep.ID, "deleted_file_id": del.ID,
+		"library_id": del.LibraryID, "relative_path": del.RelativePath, "file_name": del.FileName,
+		"work_deleted": workDeleted,
 	})
 }
 

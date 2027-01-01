@@ -2,6 +2,34 @@ part of '../admin_page.dart';
 
 // ─────────────────────────── Duplicates ───────────────────────────
 
+/// 同一部片子重复组的默认保留项：后加进来的那个文件（created_at 最新，其次 id 最大）。
+int latestAddedDuplicateFileId(List<Map<String, dynamic>> files) {
+  if (files.isEmpty) return 0;
+  var best = files.first;
+  for (final f in files.skip(1)) {
+    final a = asStr(f['created_at']);
+    final b = asStr(best['created_at']);
+    if (a.compareTo(b) > 0 || (a == b && asInt(f['id']) > asInt(best['id']))) {
+      best = f;
+    }
+  }
+  return asInt(best['id']);
+}
+
+/// 「替换」是否可用：正好两个文件、同来源（115/本地）、扩展名相同。
+bool canReplaceDuplicateWork(List<Map<String, dynamic>> files) {
+  if (files.length != 2) return false;
+  String ext(Map<String, dynamic> f) {
+    final n = asStr(f['file_name']);
+    final i = n.lastIndexOf('.');
+    return i > 0 ? n.substring(i).toLowerCase() : '';
+  }
+
+  return asStr(files[0]['library_source']) ==
+          asStr(files[1]['library_source']) &&
+      ext(files[0]) == ext(files[1]);
+}
+
 class _DuplicatesTab extends StatefulWidget {
   const _DuplicatesTab({required this.api});
   final ApiClient api;
@@ -17,6 +45,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
   String? _err;
   final Map<String, int> _keeps = {};
   String _busy = '';
+  String _busyAct = '';
   String _msg = '';
 
   @override
@@ -75,6 +104,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     final key = _keyOf(g);
     setState(() {
       _busy = key;
+      _busyAct = 'dismiss';
       _msg = '';
     });
     try {
@@ -87,7 +117,12 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     } catch (e) {
       if (mounted) setState(() => _msg = '操作失败：${friendlyError(e)}');
     } finally {
-      if (mounted) setState(() => _busy = '');
+      if (mounted) {
+        setState(() {
+          _busy = '';
+          _busyAct = '';
+        });
+      }
     }
   }
 
@@ -109,7 +144,9 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     if (saved != null && files.any((f) => asInt(f['id']) == saved)) {
       return saved;
     }
-    return files.isEmpty ? 0 : asInt(files.first['id']);
+    if (files.isEmpty) return 0;
+    if (_mode == 'works') return latestAddedDuplicateFileId(files);
+    return asInt(files.first['id']);
   }
 
   Future<void> _resolve(Map<String, dynamic> g) async {
@@ -135,6 +172,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     if (!ok || !mounted) return;
     setState(() {
       _busy = key;
+      _busyAct = 'resolve';
       _msg = '';
     });
     try {
@@ -160,7 +198,71 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
     } catch (e) {
       if (mounted) setState(() => _msg = '删除失败：${friendlyError(e)}');
     } finally {
-      if (mounted) setState(() => _busy = '');
+      if (mounted) {
+        setState(() {
+          _busy = '';
+          _busyAct = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _replace(Map<String, dynamic> g) async {
+    final key = _keyOf(g);
+    final keep = _keepOf(g);
+    final files = asMapList(g['files']);
+    Map<String, dynamic>? keepFile;
+    Map<String, dynamic>? other;
+    for (final f in files) {
+      if (asInt(f['id']) == keep) {
+        keepFile = f;
+      } else {
+        other ??= f;
+      }
+    }
+    final del = other;
+    final kept = keepFile;
+    if (kept == null || del == null) return;
+    final delId = asInt(del['id']);
+    final delLib = asStr(del['library_name']);
+    final delRel = asStr(del['relative_path']);
+    final ok = await confirmAction(
+      context,
+      title: '替换重复文件',
+      message:
+          '删除文件 #$delId（$delLib · $delRel），\n'
+          '并把保留的文件 #$keep（${asStr(kept['library_name'])} · ${asStr(kept['relative_path'])}）移到它的位置？\n'
+          '115 文件进入回收站，本地文件直接删除且不可恢复。',
+      confirmLabel: '替换',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _busy = key;
+      _busyAct = 'replace';
+      _msg = '';
+    });
+    try {
+      final res = await widget.api.replaceWorkDuplicate(
+        keepFileId: keep,
+        deleteFileId: delId,
+      );
+      final map = asMap(res);
+      if (!mounted) return;
+      setState(() {
+        _msg =
+            '已用 #$keep 替换 #$delId（现位于 $delLib · ${asStr(map['relative_path'])}）';
+      });
+      _load();
+    } catch (e) {
+      if (mounted) setState(() => _msg = '替换失败：${friendlyError(e)}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = '';
+          _busyAct = '';
+        });
+      }
     }
   }
 
@@ -181,7 +283,7 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
         ),
         const SizedBox(height: 2),
         const Text(
-          '① 内容相同（SHA1 一致）；② 同一部片子（刮削一致/同作品重复文件）；③ 多碟片（同作品多段文件，不参与去重）。不是重复的分组可点「都不是重复」保留全部并隐藏。',
+          '① 内容相同（SHA1 一致）；② 同一部片子（刮削一致/同作品重复文件）；③ 多碟片（同作品多段文件，不参与去重）。不是重复的分组可点「全部保留」隐藏该组。',
           style: TextStyle(fontSize: 12, color: VelaColors.muted),
         ),
         const SizedBox(height: 10),
@@ -373,7 +475,9 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  child: Text(_busy == key ? '处理中…' : '确认保留全部'),
+                  child: Text(
+                    _busy == key && _busyAct == 'dismiss' ? '处理中…' : '确认保留全部',
+                  ),
                 )
               else ...[
                 OutlinedButton(
@@ -381,8 +485,22 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  child: Text(_busy == key ? '处理中…' : '都不是重复（全部保留）'),
+                  child: Text(
+                    _busy == key && _busyAct == 'dismiss' ? '处理中…' : '全部保留',
+                  ),
                 ),
+                if (_mode == 'works' && canReplaceDuplicateWork(files)) ...[
+                  const SizedBox(width: 6),
+                  OutlinedButton(
+                    onPressed: _busy == key ? null : () => _replace(g),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: Text(
+                      _busy == key && _busyAct == 'replace' ? '替换中…' : '替换',
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 6),
                 OutlinedButton(
                   onPressed: _busy == key ? null : () => _resolve(g),
@@ -391,7 +509,11 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                     side: BorderSide(color: Colors.red.shade900),
                     visualDensity: VisualDensity.compact,
                   ),
-                  child: Text(_busy == key ? '删除中…' : '删除其余 ${count - 1} 个'),
+                  child: Text(
+                    _busy == key && _busyAct == 'resolve'
+                        ? '删除中…'
+                        : '删除其余 ${count - 1} 个',
+                  ),
                 ),
               ],
             ],

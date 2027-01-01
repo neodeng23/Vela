@@ -264,6 +264,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/duplicates/media/resolve", s.handleResolveDuplicateMedia)
 	mux.HandleFunc("GET /api/duplicates/works", s.handleListWorkDuplicateMedia)
 	mux.HandleFunc("POST /api/duplicates/works/resolve", s.handleResolveWorkDuplicateMedia)
+	mux.HandleFunc("POST /api/duplicates/works/replace", s.handleReplaceWorkDuplicate)
 	mux.HandleFunc("POST /api/libraries/{id}/empty-folders/check", s.handleCheckEmptyFolders)
 	mux.HandleFunc("POST /api/libraries/{id}/empty-folders/delete", s.handleDeleteEmptyFolders)
 	mux.HandleFunc("GET /api/agent/v1/manifest", s.handleAgentManifest)

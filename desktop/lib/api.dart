@@ -968,6 +968,18 @@ class ApiClient {
     );
   }
 
+  /// 同一部片子的两文件重复组：删掉 deleteFileId，把 keepFileId 移到它的位置。
+  Future<dynamic> replaceWorkDuplicate({
+    required int keepFileId,
+    required int deleteFileId,
+  }) async {
+    return _request(
+      'POST',
+      '/api/duplicates/works/replace',
+      body: {'keep_file_id': keepFileId, 'delete_file_id': deleteFileId},
+    );
+  }
+
   Future<int> checkEmptyFolders(int libraryId) async {
     final j = await _request(
       'POST',

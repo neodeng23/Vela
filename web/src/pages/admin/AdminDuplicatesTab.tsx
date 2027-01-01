@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api'
 import { fmtBytes } from '../../format'
+import { canReplaceDuplicate, defaultKeepId } from '../../duplicates'
 import { panel, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
 type DuplicateFile = {
@@ -20,6 +21,7 @@ type DuplicateFile = {
   duration_sec?: number
   width?: number
   height?: number
+  created_at?: string
 }
 
 type DuplicateGroup = {
@@ -43,6 +45,7 @@ export function DuplicatesTab() {
   const [mode, setMode] = useState<'sha1' | 'works' | 'multidisc'>('sha1')
   const [keeps, setKeeps] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState('')
+  const [busyAct, setBusyAct] = useState('')
   const [msg, setMsg] = useState('')
   const sha1Q = useQuery({
     queryKey: ['duplicates-media'],
@@ -100,7 +103,11 @@ export function DuplicatesTab() {
   const ignoredCount = mode === 'sha1' ? (sha1Q.data?.ignored_groups ?? 0) : (worksQ.data?.ignored_groups ?? 0)
   const dismissKind: 'media' | 'works' = mode === 'sha1' ? 'media' : 'works'
   const keepOf = (g: GroupView): number =>
-    keeps[g.key] && g.files.some((f) => f.id === keeps[g.key]) ? keeps[g.key] : (g.files[0]?.id ?? 0)
+    keeps[g.key] && g.files.some((f) => f.id === keeps[g.key])
+      ? keeps[g.key]
+      : mode === 'works'
+        ? defaultKeepId(g.files)
+        : (g.files[0]?.id ?? 0)
   const resolve = async (g: GroupView) => {
     const keep = keepOf(g)
     const rest = g.files.filter((f) => f.id !== keep).map((f) => f.id)
@@ -111,6 +118,7 @@ export function DuplicatesTab() {
         : `保留文件 #${keep}（「${g.title}」），删除同一部片子的其余 ${rest.length} 个文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`
     if (!confirm(tip)) return
     setBusy(g.key)
+    setBusyAct('resolve')
     setMsg('')
     try {
       const res = await api<{ ok: boolean; deleted: number; failed: number; results: { file_id: number; ok: boolean; error?: string }[] }>(
@@ -130,10 +138,42 @@ export function DuplicatesTab() {
       setMsg('删除失败：' + (e as Error).message)
     } finally {
       setBusy('')
+      setBusyAct('')
+    }
+  }
+  const replace = async (g: GroupView) => {
+    const keep = keepOf(g)
+    const keepFile = g.files.find((f) => f.id === keep)
+    const delFile = g.files.find((f) => f.id !== keep)
+    if (!keepFile || !delFile) return
+    const tip =
+      `删除文件 #${delFile.id}（${delFile.library_name} · ${delFile.relative_path}），\n` +
+      `并把保留的文件 #${keepFile.id}（${keepFile.library_name} · ${keepFile.relative_path}）移到它的位置？\n` +
+      '115 文件进入回收站，本地文件直接删除且不可恢复。'
+    if (!confirm(tip)) return
+    setBusy(g.key)
+    setBusyAct('replace')
+    setMsg('')
+    try {
+      const res = await api<{ ok: boolean; relative_path: string }>('/api/duplicates/works/replace', {
+        method: 'POST',
+        body: JSON.stringify({ keep_file_id: keep, delete_file_id: delFile.id }),
+      })
+      setMsg(`已用 #${keep} 替换 #${delFile.id}（现位于 ${delFile.library_name} · ${res.relative_path}）`)
+      await qc.invalidateQueries({ queryKey: ['duplicates-media'] })
+      await qc.invalidateQueries({ queryKey: ['duplicates-works'] })
+      await qc.invalidateQueries({ queryKey: ['works'] })
+      await qc.invalidateQueries({ queryKey: ['libraries'] })
+    } catch (e) {
+      setMsg('替换失败：' + (e as Error).message)
+    } finally {
+      setBusy('')
+      setBusyAct('')
     }
   }
   const dismiss = async (g: GroupView) => {
     setBusy(g.key)
+    setBusyAct('dismiss')
     setMsg('')
     try {
       await api('/api/duplicates/dismiss', { method: 'POST', body: JSON.stringify({ kind: dismissKind, key: g.key }) })
@@ -144,6 +184,7 @@ export function DuplicatesTab() {
       setMsg('操作失败：' + (e as Error).message)
     } finally {
       setBusy('')
+      setBusyAct('')
     }
   }
   const restore = async () => {
@@ -160,7 +201,7 @@ export function DuplicatesTab() {
     <div>
       <PageHead
         title="重复媒体"
-        desc="① 内容相同（SHA1 一致，多为同一文件多份拷贝）；② 同一部片子（刮削到同一身份/同一作品的重复文件）；③ 多碟片（同一作品的多段文件，不参与去重）。不是重复的分组可点「都不是重复」保留全部并隐藏。"
+        desc="① 内容相同（SHA1 一致，多为同一文件多份拷贝）；② 同一部片子（刮削到同一身份/同一作品的重复文件）；③ 多碟片（同一作品的多段文件，不参与去重）。不是重复的分组可点「全部保留」隐藏该组。"
       />
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {([
@@ -235,15 +276,25 @@ export function DuplicatesTab() {
                         disabled={busy === g.key}
                         className="ml-auto rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
                       >
-                        {busy === g.key ? '处理中…' : '都不是重复（全部保留）'}
+                        {busy === g.key && busyAct === 'dismiss' ? '处理中…' : '全部保留'}
                       </button>
+                      {mode === 'works' && canReplaceDuplicate(g.files, true) ? (
+                        <button
+                          type="button"
+                          onClick={() => void replace(g)}
+                          disabled={busy === g.key}
+                          className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
+                        >
+                          {busy === g.key && busyAct === 'replace' ? '替换中…' : '替换'}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => void resolve(g)}
                         disabled={busy === g.key}
                         className="rounded-full border border-red-500/35 px-3.5 py-1.5 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
                       >
-                        {busy === g.key ? '删除中…' : `删除其余 ${g.count - 1} 个`}
+                        {busy === g.key && busyAct === 'resolve' ? '删除中…' : `删除其余 ${g.count - 1} 个`}
                       </button>
                     </>
                   )}

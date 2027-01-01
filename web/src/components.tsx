@@ -604,7 +604,12 @@ export function ContinueCard({
         params: { seriesId: String(item.series_id) },
         search: { episode: String(item.work_id) },
       }
-    : { to: '/work/$workId' as const, params: { workId: String(item.work_id) } }
+    : {
+        to: '/work/$workId' as const,
+        params: { workId: String(item.work_id) },
+        // 与 Flutter 一致：继续观看点进去直接开播（详情页 + 自动播放）。
+        search: { autoplay: '1' },
+      }
   return (
     <Link
       {...linkProps}

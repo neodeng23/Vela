@@ -189,11 +189,13 @@ class MoveDialog extends StatefulWidget {
   final String title;
 
   /// Performs the move to (targetLibraryId, targetCid, targetPath). Throwing
-  /// keeps the dialog open and shows the error inline.
+  /// keeps the dialog open and shows the error inline. `progress(done, total)`
+  /// drives the dialog's progress bar (multi-item moves call it per item).
   final Future<void> Function(
     int targetLibraryId,
     String? targetCid,
     String? targetPath,
+    void Function(int done, int total) progress,
   )
   onMove;
 
@@ -213,6 +215,13 @@ class _MoveDialogState extends State<MoveDialog> {
   final _filterCtrl = TextEditingController();
   bool _busy = false;
   String _err = '';
+  List<Map<String, dynamic>> _searchItems = const [];
+  bool _searchLoading = false;
+  String _searchErr = '';
+  Timer? _searchDebounce;
+  int _searchSeq = 0;
+  int _progressDone = 0;
+  int _progressTotal = 0;
 
   @override
   void initState() {
@@ -223,6 +232,7 @@ class _MoveDialogState extends State<MoveDialog> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _filterCtrl.dispose();
     super.dispose();
   }
@@ -234,6 +244,7 @@ class _MoveDialogState extends State<MoveDialog> {
       setState(() {
         _all = libs;
         _loadingLibs = false;
+        _targetId = _defaultTargetId(libs);
       });
       _resetTarget();
     } catch (e) {
@@ -252,11 +263,31 @@ class _MoveDialogState extends State<MoveDialog> {
     return null;
   }
 
+  /// 默认目标库：优先 J（归档的常驻目标库），没有 J（或来源不同源）就沿用来源库。
+  int _defaultTargetId(List<Library> libs) {
+    final sourceLib = libs
+        .where((l) => l.id == widget.sourceLibraryId)
+        .firstOrNull;
+    final targets = sourceLib == null
+        ? libs
+        : libs.where((l) => l.source == sourceLib.source).toList();
+    for (final l in targets) {
+      if (l.name == 'J') return l.id;
+    }
+    return widget.sourceLibraryId;
+  }
+
   void _resetTarget() {
     final t = _target;
     _cidStack.clear();
     _path = '';
     _dirs = const [];
+    _searchDebounce?.cancel();
+    _searchSeq++;
+    _filterCtrl.clear();
+    _searchItems = const [];
+    _searchLoading = false;
+    _searchErr = '';
     if (t != null && t.source == '115' && t.rootCid.isNotEmpty) {
       _cidStack.add((cid: t.rootCid, name: t.name));
       _browse();
@@ -329,19 +360,231 @@ class _MoveDialogState extends State<MoveDialog> {
         parentPath: t.source == '115' ? null : _path,
         name: name,
       );
+      _searchDebounce?.cancel();
+      _searchSeq++;
       _filterCtrl.clear();
+      if (mounted) {
+        setState(() {
+          _searchItems = const [];
+          _searchLoading = false;
+          _searchErr = '';
+        });
+      }
       await _browse();
     } catch (e) {
       if (mounted) setState(() => _err = '新建文件夹失败：${friendlyError(e)}');
     }
   }
 
-  List<Map<String, dynamic>> get _visibleDirs {
-    final q = _filterCtrl.text.trim().toLowerCase();
-    if (q.isEmpty) return _dirs;
-    return _dirs
-        .where((d) => asStr(d['name']).toLowerCase().contains(q))
-        .toList();
+  void _scheduleFolderSearch(String q) {
+    _searchDebounce?.cancel();
+    if (q.isEmpty) {
+      _searchSeq++;
+      setState(() {
+        _searchItems = const [];
+        _searchLoading = false;
+        _searchErr = '';
+      });
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
+      _runFolderSearch(q);
+    });
+  }
+
+  /// 搜索框非空时全库搜文件夹（不是只过滤当前层级）。
+  Future<void> _runFolderSearch(String q) async {
+    final t = _target;
+    if (t == null) return;
+    final seq = ++_searchSeq;
+    setState(() {
+      _searchLoading = true;
+      _searchErr = '';
+    });
+    try {
+      final items = await widget.api.searchFolders(t.id, q);
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _searchItems = items;
+        _searchLoading = false;
+      });
+    } catch (e) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _searchErr = friendlyError(e);
+        _searchLoading = false;
+      });
+    }
+  }
+
+  /// 跳到全库搜索结果里的文件夹（115 需要先取回祖先链重建面包屑）。
+  Future<void> _jumpToSearchHit(Map<String, dynamic> hit) async {
+    final t = _target;
+    if (t == null) return;
+    _searchDebounce?.cancel();
+    _searchSeq++;
+    _filterCtrl.clear();
+    setState(() {
+      _searchItems = const [];
+      _searchLoading = false;
+      _searchErr = '';
+    });
+    if (t.source != '115') {
+      setState(() => _path = asStr(hit['path']));
+      _browse();
+      return;
+    }
+    final cid = asStr(hit['cid']);
+    if (cid.isEmpty) {
+      setState(() => _err = '该文件夹没有 115 cid，无法进入');
+      return;
+    }
+    setState(() => _browseLoading = true);
+    try {
+      final chain = await widget.api.categoryPath115(cid);
+      if (!mounted) return;
+      var start = 0;
+      for (var i = 0; i < chain.length; i++) {
+        if (chain[i].cid == t.rootCid) {
+          start = i;
+          break;
+        }
+      }
+      setState(() {
+        _cidStack
+          ..clear()
+          ..addAll(chain.sublist(start));
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _browseLoading = false;
+        _err = '进入文件夹失败：${friendlyError(e)}';
+      });
+      return;
+    }
+    _browse();
+  }
+
+  Widget _buildBrowserPanel(Library t) {
+    final query = _filterCtrl.text.trim();
+    if (query.isNotEmpty) {
+      if (_searchLoading) {
+        return const Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      }
+      if (_searchErr.isNotEmpty) {
+        return Center(
+          child: Text(
+            _searchErr,
+            style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+          ),
+        );
+      }
+      if (_searchItems.isEmpty) {
+        return Center(
+          child: Text(
+            '全库没有匹配「$query」的文件夹，可点右侧新建',
+            style: const TextStyle(fontSize: 12, color: VelaColors.dim),
+          ),
+        );
+      }
+      return Material(
+        color: Colors.transparent,
+        child: ListView(
+          children: [
+            for (final hit in _searchItems)
+              ListTile(
+                dense: true,
+                leading: const Icon(
+                  Icons.folder,
+                  size: 18,
+                  color: Colors.amber,
+                ),
+                title: Text(
+                  asStr(hit['name']),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                subtitle: Text(
+                  asStr(hit['path']),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
+                trailing: Text(
+                  '${asInt(hit['count'])} 个文件',
+                  style: const TextStyle(fontSize: 11, color: VelaColors.muted),
+                ),
+                onTap: () => _jumpToSearchHit(hit),
+              ),
+          ],
+        ),
+      );
+    }
+    if (_browseLoading) {
+      return const Center(
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (_browseErr != null) {
+      return Center(
+        child: Text(
+          _browseErr!,
+          style: TextStyle(fontSize: 12, color: Colors.red.shade300),
+        ),
+      );
+    }
+    if (_dirs.isEmpty) {
+      return const Center(
+        child: Text(
+          '当前文件夹内没有子文件夹',
+          style: TextStyle(fontSize: 12, color: VelaColors.dim),
+        ),
+      );
+    }
+    return Material(
+      color: Colors.transparent,
+      child: ListView(
+        children: [
+          for (final d in _dirs)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.folder, size: 18, color: Colors.amber),
+              title: Text(
+                asStr(d['name']),
+                style: const TextStyle(fontSize: 12),
+              ),
+              onTap: () {
+                _filterCtrl.clear();
+                if (t.source == '115') {
+                  setState(
+                    () => _cidStack.add((
+                      cid: asStr(d['key']),
+                      name: asStr(d['name']),
+                    )),
+                  );
+                } else {
+                  setState(
+                    () => _path = _path.isEmpty
+                        ? asStr(d['name'])
+                        : '$_path/${asStr(d['name'])}',
+                  );
+                }
+                _browse();
+              },
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -353,13 +596,23 @@ class _MoveDialogState extends State<MoveDialog> {
     setState(() {
       _busy = true;
       _err = '';
+      _progressDone = 0;
+      _progressTotal = 0;
     });
+    void onProgress(int done, int total) {
+      if (!mounted) return;
+      setState(() {
+        _progressDone = done;
+        _progressTotal = total;
+      });
+    }
+
     try {
       if (t.source == '115') {
         if (_cidStack.isEmpty) throw ApiException(0, '115 媒体库缺少 root_cid');
-        await widget.onMove(t.id, _cidStack.last.cid, null);
+        await widget.onMove(t.id, _cidStack.last.cid, null, onProgress);
       } else {
-        await widget.onMove(t.id, null, _path);
+        await widget.onMove(t.id, null, _path, onProgress);
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -505,75 +758,7 @@ class _MoveDialogState extends State<MoveDialog> {
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(color: Colors.white10),
                             ),
-                            child: _browseLoading
-                                ? const Center(
-                                    child: SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  )
-                                : _browseErr != null
-                                ? Center(
-                                    child: Text(
-                                      _browseErr!,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.red.shade300,
-                                      ),
-                                    ),
-                                  )
-                                : _visibleDirs.isEmpty
-                                ? Center(
-                                    child: Text(
-                                      _filterCtrl.text.trim().isEmpty
-                                          ? '当前文件夹内没有子文件夹'
-                                          : '没有匹配「${_filterCtrl.text.trim()}」的文件夹，可点右侧新建',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: VelaColors.dim,
-                                      ),
-                                    ),
-                                  )
-                                : ListView(
-                                    children: [
-                                      for (final d in _visibleDirs)
-                                        ListTile(
-                                          dense: true,
-                                          leading: const Icon(
-                                            Icons.folder,
-                                            size: 18,
-                                            color: Colors.amber,
-                                          ),
-                                          title: Text(
-                                            asStr(d['name']),
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          onTap: () {
-                                            _filterCtrl.clear();
-                                            if (t.source == '115') {
-                                              setState(
-                                                () => _cidStack.add((
-                                                  cid: asStr(d['key']),
-                                                  name: asStr(d['name']),
-                                                )),
-                                              );
-                                            } else {
-                                              setState(
-                                                () => _path = _path.isEmpty
-                                                    ? asStr(d['name'])
-                                                    : '$_path/${asStr(d['name'])}',
-                                              );
-                                            }
-                                            _browse();
-                                          },
-                                        ),
-                                    ],
-                                  ),
+                            child: _buildBrowserPanel(t),
                           ),
                           const SizedBox(height: 6),
                           Row(
@@ -585,13 +770,32 @@ class _MoveDialogState extends State<MoveDialog> {
                                   decoration: const InputDecoration(
                                     isDense: true,
                                     prefixIcon: Icon(Icons.search, size: 15),
-                                    hintText: '搜索文件夹，或输入名称新建…',
+                                    hintText: '搜索全库文件夹，或输入名称新建…',
                                   ),
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (v) {
+                                    setState(() {});
+                                    _scheduleFolderSearch(v.trim());
+                                  },
                                   onSubmitted: (_) {
                                     final q = _filterCtrl.text
                                         .trim()
                                         .toLowerCase();
+                                    // 搜索态：全库结果里同名命中就直接跳进去。
+                                    if (q.isNotEmpty) {
+                                      final hit = _searchItems
+                                          .where(
+                                            (h) =>
+                                                asStr(
+                                                  h['name'],
+                                                ).toLowerCase() ==
+                                                q,
+                                          )
+                                          .firstOrNull;
+                                      if (hit != null) {
+                                        _jumpToSearchHit(hit);
+                                        return;
+                                      }
+                                    }
                                     final exact = _dirs
                                         .where(
                                           (d) =>
@@ -646,6 +850,29 @@ class _MoveDialogState extends State<MoveDialog> {
                         ),
                       ),
                     ),
+                  if (_busy) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: _progressTotal > 0
+                            ? _progressDone / _progressTotal
+                            : null,
+                        minHeight: 4,
+                      ),
+                    ),
+                    if (_progressTotal > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '已移动 $_progressDone / $_progressTotal',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: VelaColors.muted,
+                          ),
+                        ),
+                      ),
+                  ],
                 ],
               ),
       ),
@@ -656,7 +883,13 @@ class _MoveDialogState extends State<MoveDialog> {
         ),
         FilledButton(
           onPressed: _busy || t == null ? null : _submit,
-          child: Text(_busy ? '移动中…' : '移动到此处'),
+          child: Text(
+            _busy
+                ? (_progressTotal > 0
+                      ? '移动中… $_progressDone/$_progressTotal'
+                      : '移动中…')
+                : '移动到此处',
+          ),
         ),
       ],
     );

@@ -632,11 +632,12 @@ void main() {
             await tester.tap(find.text('库2（local）').last);
             await _pumpReal(tester, 400);
             await tester.tap(find.text('移动到此处'));
-            await _waitUntil(tester, () => mock.batchRequests.isNotEmpty);
-            final moveBody = mock.batchRequests.first;
-            expect(moveBody['action'], 'move');
-            expect((moveBody['work_ids'] as List).length, 3);
-            expect(moveBody['target_library_id'], 2);
+            // 批量移动按部逐个提交（进度条按部推进）：3 部 → 3 次 move 请求。
+            await _waitUntil(tester, () => mock.batchRequests.length >= 3);
+            final moveReqs = mock.batchRequests.take(3).toList();
+            expect(moveReqs.every((b) => b['action'] == 'move'), isTrue);
+            expect(moveReqs.expand((b) => (b['work_ids'] as List)).length, 3);
+            expect(moveReqs.every((b) => b['target_library_id'] == 2), isTrue);
             await _pumpReal(tester, 400);
             expect(find.text('批量选择'), findsOneWidget);
             expect(tester.takeException(), isNull);
@@ -659,7 +660,10 @@ void main() {
             );
             await _pumpReal(tester, 250);
             await tester.tap(find.widgetWithText(FilledButton, '删除').last);
-            await _waitUntil(tester, () => mock.batchRequests.length >= 2);
+            await _waitUntil(
+              tester,
+              () => mock.batchRequests.any((b) => b['action'] == 'delete'),
+            );
             final deleteBody = mock.batchRequests.last;
             expect(deleteBody['action'], 'delete');
             expect((deleteBody['work_ids'] as List).length, 3);

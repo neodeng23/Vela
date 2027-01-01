@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, Folder, FolderPlus, Loader2, Search as SearchIcon } from 'lucide-react'
 import { api, type Library, type WorkFile } from '../../api'
 import { fmtBytes } from '../../format'
 import { Modal } from '../../Modal'
+
+type FolderHit = { name: string; path: string; cid?: string; count: number }
 
 export function MoveFileDialog({
   file,
@@ -30,6 +32,19 @@ export function MoveFileDialog({
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [searchItems, setSearchItems] = useState<FolderHit[]>([])
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchErr, setSearchErr] = useState('')
+
+  // 默认目标库：优先 J（归档的常驻目标库），没有 J 就沿用来源库。
+  const defaulted = useRef(false)
+  useEffect(() => {
+    if (defaulted.current || !libs.data) return
+    defaulted.current = true
+    const jay = targets.find((l) => l.name === 'J')
+    if (jay && jay.id !== targetId) setTargetId(jay.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libs.data])
 
   useEffect(() => {
     if (!target) return
@@ -41,8 +56,43 @@ export function MoveFileDialog({
     setPath('')
     setFilter('')
     setErr('')
+    setSearchItems([])
+    setSearchErr('')
+    setSearchLoading(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetId, target?.root_cid, target?.source])
+
+  // 搜索框非空时全库搜文件夹（不是只过滤当前层级），带 280ms 防抖。
+  const filterTrim = filter.trim()
+  useEffect(() => {
+    if (!target || !filterTrim) {
+      setSearchItems([])
+      setSearchLoading(false)
+      setSearchErr('')
+      return
+    }
+    let cancelled = false
+    setSearchLoading(true)
+    setSearchErr('')
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api<{ items: FolderHit[] }>(
+          `/api/libraries/${targetId}/folders/search?q=${encodeURIComponent(filterTrim)}`,
+        )
+        if (cancelled) return
+        setSearchItems(res.items ?? [])
+        setSearchLoading(false)
+      } catch (e) {
+        if (cancelled) return
+        setSearchErr((e as Error).message)
+        setSearchLoading(false)
+      }
+    }, 280)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [targetId, filterTrim, target])
 
   const currentCid = cidStack.length ? cidStack[cidStack.length - 1].cid : ''
   const browse115 = useQuery({
@@ -66,8 +116,7 @@ export function MoveFileDialog({
   const allDirs: { key: string; name: string }[] = is115
     ? (browse115.data?.dirs ?? []).map((d) => ({ key: d.id, name: d.name }))
     : (browseFs.data?.dirs ?? []).map((name) => ({ key: name, name }))
-  const filterText = filter.trim().toLowerCase()
-  const dirs = filterText ? allDirs.filter((d) => d.name.toLowerCase().includes(filterText)) : allDirs
+  const dirs = allDirs
   const browseLoading = is115 ? browse115.isLoading || browse115.isFetching : browseFs.isLoading || browseFs.isFetching
   const browseErr = (is115 ? browse115.error : browseFs.error) as Error | null
   const pathParts = path.split('/').filter(Boolean)
@@ -77,6 +126,31 @@ export function MoveFileDialog({
     setFilter('')
     if (is115) setCidStack((st) => [...st, { cid: key, name }])
     else setPath((p) => (p ? `${p}/${name}` : name))
+  }
+
+  // 跳到全库搜索结果里的文件夹（115 先取回祖先链重建面包屑）。
+  const jumpHit = async (hit: FolderHit) => {
+    if (!target) return
+    setFilter('')
+    setErr('')
+    if (!is115) {
+      setPath(hit.path)
+      return
+    }
+    if (!hit.cid) {
+      setErr('该文件夹没有 115 cid，无法进入')
+      return
+    }
+    try {
+      const cp = await api<{ cid: string; name: string; ancestors: { cid: string; name: string }[] }>(
+        '/api/115/category-path?cid=' + encodeURIComponent(hit.cid),
+      )
+      const chain = [...(cp.ancestors ?? []), { cid: hit.cid, name: cp.name }]
+      const idx = chain.findIndex((c) => c.cid === target.root_cid)
+      setCidStack(chain.slice(idx >= 0 ? idx : 0))
+    } catch (e) {
+      setErr('进入文件夹失败：' + (e as Error).message)
+    }
   }
   const goCrumb = (index: number) => {
     if (is115) setCidStack((st) => st.slice(0, index + 1))
@@ -172,16 +246,42 @@ export function MoveFileDialog({
               {is115 && !target.root_cid ? <span className="text-red-300">该库没有 root_cid</span> : null}
             </div>
             <div className="max-h-56 space-y-0.5 overflow-y-auto rounded-lg border border-white/[0.06] bg-surface p-1">
-              {browseLoading ? (
+              {filterTrim ? (
+                searchLoading ? (
+                  <div className="flex items-center gap-2 px-2 py-4 text-xs text-muted">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> 搜索全库文件夹…
+                  </div>
+                ) : searchErr ? (
+                  <div className="px-2 py-3 text-xs text-red-300">{searchErr}</div>
+                ) : searchItems.length === 0 ? (
+                  <div className="px-2 py-4 text-center text-xs text-dim">
+                    全库没有匹配「{filterTrim}」的文件夹，可点右侧新建
+                  </div>
+                ) : (
+                  searchItems.map((hit) => (
+                    <button
+                      key={hit.path}
+                      type="button"
+                      onClick={() => void jumpHit(hit)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[13px] text-muted hover:bg-white/[0.06] hover:text-fg"
+                    >
+                      <Folder className="h-4 w-4 shrink-0 text-amber-300/75" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{hit.name}</span>
+                        <span className="block truncate text-[11px] text-dim">{hit.path}</span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-dim">{hit.count} 个文件</span>
+                    </button>
+                  ))
+                )
+              ) : browseLoading ? (
                 <div className="flex items-center gap-2 px-2 py-4 text-xs text-muted">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取文件夹…
                 </div>
               ) : browseErr ? (
                 <div className="px-2 py-3 text-xs text-red-300">{browseErr.message}</div>
               ) : dirs.length === 0 ? (
-                <div className="px-2 py-4 text-center text-xs text-dim">
-                  {filterText ? `没有匹配「${filter.trim()}」的文件夹，可点右侧新建` : '当前文件夹内没有子文件夹'}
-                </div>
+                <div className="px-2 py-4 text-center text-xs text-dim">当前文件夹内没有子文件夹</div>
               ) : (
                 dirs.map((d) => (
                   <button
@@ -202,12 +302,18 @@ export function MoveFileDialog({
                 <input
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  placeholder="搜索文件夹，或输入名称新建…"
+                  placeholder="搜索全库文件夹，或输入名称新建…"
                   className="h-8 w-full rounded-lg border border-white/10 bg-surface pl-8 pr-2.5 text-xs outline-none focus:border-white/25"
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
-                      const exact = allDirs.find((d) => d.name.toLowerCase() === filter.trim().toLowerCase())
+                      const q = filter.trim().toLowerCase()
+                      const hit = searchItems.find((h) => h.name.toLowerCase() === q)
+                      if (q && hit) {
+                        void jumpHit(hit)
+                        return
+                      }
+                      const exact = allDirs.find((d) => d.name.toLowerCase() === q)
                       if (exact) enterDir(exact.name, exact.key)
                       else void createFolder()
                     }
@@ -231,6 +337,11 @@ export function MoveFileDialog({
         ) : null}
 
         {err ? <div className="rounded-lg border border-red-500/25 bg-red-500/[0.06] px-3 py-2 text-xs text-red-300">{err}</div> : null}
+        {busy ? (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="移动进度">
+            <div className="h-full w-1/2 animate-pulse rounded-full bg-accent" />
+          </div>
+        ) : null}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-9 rounded-full border border-white/15 px-4 text-xs text-muted hover:text-fg">
             取消

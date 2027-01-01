@@ -105,7 +105,7 @@ class _MediaSourceRowState extends State<_MediaSourceRow> {
                 api: widget.api,
                 sourceLibraryId: f.libraryId,
                 itemLabel: '${f.fileName} · ${formatBytes(f.sizeBytes)}',
-                onMove: (targetLib, targetCid, targetPath) =>
+                onMove: (targetLib, targetCid, targetPath, progress) =>
                     widget.api.moveFile(
                       f.id,
                       targetLibraryId: targetLib,

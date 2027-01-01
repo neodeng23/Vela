@@ -601,6 +601,111 @@ ORDER BY mf.relative_path ASC`
 	})
 }
 
+type folderSearchHitJSON struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	CID   string `json:"cid,omitempty"`
+	Count int    `json:"count"`
+}
+
+// handleLibraryFolderSearch searches folder names across a whole library
+// (every folder holding at least one valid file), for the move dialog's
+// all-library folder search. 115 folders carry their own cid (the files'
+// parent_cid) so the dialog can jump straight into a hit.
+func (s *server) handleLibraryFolderSearch(w http.ResponseWriter, r *http.Request) {
+	libID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || libID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid library id")
+		return
+	}
+	if _, err := s.q.GetLibrary(r.Context(), libID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "library not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if q == "" {
+		writeError(w, http.StatusBadRequest, "q is required")
+		return
+	}
+	limit := 30
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 {
+		if v > 100 {
+			v = 100
+		}
+		limit = v
+	}
+	rows, err := s.db.QueryContext(r.Context(), `
+SELECT mf.relative_path, COALESCE(mf.parent_cid, '')
+FROM media_file mf
+WHERE mf.library_id = ? AND mf.valid = 1 AND mf.file_kind IN ('video', 'image')`, libID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	type folderAcc struct {
+		cid   string
+		count int
+	}
+	dirs := map[string]*folderAcc{}
+	for rows.Next() {
+		var rel, cid string
+		if err := rows.Scan(&rel, &cid); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		rel = strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "/")
+		i := strings.LastIndexByte(rel, '/')
+		if i <= 0 {
+			continue
+		}
+		dir := rel[:i]
+		a := dirs[dir]
+		if a == nil {
+			a = &folderAcc{}
+			dirs[dir] = a
+		}
+		a.count++
+		if a.cid == "" && cid != "" {
+			a.cid = cid
+		}
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	hits := make([]folderSearchHitJSON, 0, 16)
+	for dir, a := range dirs {
+		name := dir
+		if i := strings.LastIndexByte(dir, '/'); i >= 0 {
+			name = dir[i+1:]
+		}
+		if !strings.Contains(strings.ToLower(name), q) {
+			continue
+		}
+		hits = append(hits, folderSearchHitJSON{Name: name, Path: dir, CID: a.cid, Count: a.count})
+	}
+	// exact folder-name match first, then folders with more files, then path.
+	sort.SliceStable(hits, func(i, j int) bool {
+		ei, ej := strings.ToLower(hits[i].Name) == q, strings.ToLower(hits[j].Name) == q
+		if ei != ej {
+			return ei
+		}
+		if hits[i].Count != hits[j].Count {
+			return hits[i].Count > hits[j].Count
+		}
+		return hits[i].Path < hits[j].Path
+	})
+	total := len(hits)
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": hits, "total": total})
+}
+
 // POST /api/libraries/{id}/folder-scrapable {"path":"...", "scrapable": false}
 //
 // One-shot bulk toggle: flips work.scrapable for every work owning a valid

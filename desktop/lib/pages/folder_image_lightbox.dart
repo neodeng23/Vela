@@ -302,7 +302,7 @@ class _FolderImageLightboxState extends State<FolderImageLightbox> {
           sourceLibraryId: widget.libraryId,
           title: '移动图片',
           itemLabel: file.fileName,
-          onMove: (lib, cid, path) => widget.api.moveFile(
+          onMove: (lib, cid, path, progress) => widget.api.moveFile(
             file.fileId,
             targetLibraryId: lib,
             targetCid: cid,

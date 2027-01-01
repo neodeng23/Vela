@@ -435,6 +435,32 @@ func (s *server) handle115Browse(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"cid": cid, "dirs": dirs})
 }
 
+// handle115CategoryPath returns one 115 directory's own name and its ancestor
+// chain (cid + name, root first). The move dialog uses it to rebuild its
+// breadcrumb after jumping to a folder found by the all-library folder search.
+func (s *server) handle115CategoryPath(w http.ResponseWriter, r *http.Request) {
+	cid := strings.TrimSpace(r.URL.Query().Get("cid"))
+	if cid == "" {
+		writeError(w, http.StatusBadRequest, "cid is required")
+		return
+	}
+	cli := s.files115()
+	if cli == nil {
+		writeError(w, http.StatusServiceUnavailable, "115 is not configured")
+		return
+	}
+	name, ancestors, err := cli.CategoryPath(r.Context(), cid)
+	if err != nil {
+		writeFileOpError(w, err)
+		return
+	}
+	chain := make([]map[string]any, 0, len(ancestors))
+	for _, a := range ancestors {
+		chain = append(chain, map[string]any{"cid": a.ID, "name": a.Name})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cid": cid, "name": name, "ancestors": chain})
+}
+
 // handleFSBrowse lists subdirectories under a local library directory.
 func (s *server) handleFSBrowse(w http.ResponseWriter, r *http.Request) {
 	libID, err := strconv.ParseInt(r.URL.Query().Get("library_id"), 10, 64)

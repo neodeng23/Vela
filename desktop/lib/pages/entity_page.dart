@@ -180,7 +180,7 @@ class _EntityPageState extends State<EntityPage> {
         title: '批量移动',
         sourceLibraryId: 0,
         itemLabel: '选中的 ${ids.length} 部作品的全部媒体文件',
-        onMove: (targetLibraryId, targetCid, targetPath) async {
+        onMove: (targetLibraryId, targetCid, targetPath, progress) async {
           final res = await widget.api.batchWorks(
             action: 'move',
             workIds: ids,

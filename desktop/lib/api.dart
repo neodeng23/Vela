@@ -753,6 +753,32 @@ class ApiClient {
     );
   }
 
+  /// 全库搜索文件夹（移动弹窗的搜索框用）：[{name, path, cid, count}]。
+  Future<List<Map<String, dynamic>>> searchFolders(
+    int libraryId,
+    String q,
+  ) async {
+    final res = await _request(
+      'GET',
+      '/api/libraries/$libraryId/folders/search',
+      query: {'q': q},
+    );
+    return asMapList(asMap(res)['items']);
+  }
+
+  /// 115 目录的名字 + 祖先链（root 在前，末尾是自身）—— 跳到搜索结果目录后重建面包屑。
+  Future<List<({String cid, String name})>> categoryPath115(String cid) async {
+    final res = asMap(
+      await _request('GET', '/api/115/category-path', query: {'cid': cid}),
+    );
+    final chain = <({String cid, String name})>[];
+    for (final a in asMapList(res['ancestors'])) {
+      chain.add((cid: asStr(a['cid']), name: asStr(a['name'])));
+    }
+    chain.add((cid: cid, name: asStr(res['name'])));
+    return chain;
+  }
+
   Future<dynamic> createFolder({
     required int libraryId,
     String? parentCid,

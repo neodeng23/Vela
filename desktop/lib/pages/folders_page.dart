@@ -302,15 +302,27 @@ class _FoldersPageState extends State<FoldersPage> {
         title: '批量移动',
         sourceLibraryId: _worksCtrl.libId,
         itemLabel: '选中的 ${ids.length} 部作品的全部媒体文件',
-        onMove: (targetLibraryId, targetCid, targetPath) async {
-          final res = await widget.api.batchWorks(
-            action: 'move',
-            workIds: ids,
-            targetLibraryId: targetLibraryId,
-            targetCid: targetCid,
-            targetPath: targetPath,
-          );
-          final failed = asInt(asMap(res)['failed']);
+        onMove: (targetLibraryId, targetCid, targetPath, progress) async {
+          // 一部一部地移，进度条按 部 推进（一次 batch 调用拿不到中间进度）。
+          var failed = 0;
+          for (var i = 0; i < ids.length; i++) {
+            final res = await widget.api.batchWorks(
+              action: 'move',
+              workIds: [ids[i]],
+              targetLibraryId: targetLibraryId,
+              targetCid: targetCid,
+              targetPath: targetPath,
+            );
+            final map = asMap(res);
+            var f = asInt(map['failed']);
+            if (f == 0 && map['results'] is List) {
+              for (final r in asMapList(map['results'])) {
+                if (!asBool(r['ok'])) f++;
+              }
+            }
+            failed += f;
+            progress(i + 1, ids.length);
+          }
           if (failed > 0) {
             throw ApiException(0, '$failed 个文件移动失败');
           }
@@ -638,6 +650,7 @@ class _FoldersPageState extends State<FoldersPage> {
       int targetLib,
       String? targetCid,
       String? targetPath,
+      void Function(int done, int total) progress,
     )
     onMove,
   }) async {
@@ -659,7 +672,7 @@ class _FoldersPageState extends State<FoldersPage> {
       title: '移动作品',
       itemLabel: w.kind == 'series' ? '${w.title} · 剧集' : w.title,
       sourceLibraryId: _libId,
-      onMove: (lib, cid, path) => widget.api.batchWorks(
+      onMove: (lib, cid, path, progress) => widget.api.batchWorks(
         action: 'move',
         workIds: [w.id],
         targetLibraryId: lib,
@@ -677,7 +690,7 @@ class _FoldersPageState extends State<FoldersPage> {
       title: '移动媒体文件',
       itemLabel: f.displayTitle,
       sourceLibraryId: _libId,
-      onMove: (lib, cid, path) => widget.api.moveFile(
+      onMove: (lib, cid, path, progress) => widget.api.moveFile(
         f.fileId,
         targetLibraryId: lib,
         targetCid: cid,
@@ -694,7 +707,7 @@ class _FoldersPageState extends State<FoldersPage> {
       title: '移动文件夹',
       itemLabel: '${d.name} · ${d.count} 个文件',
       sourceLibraryId: _libId,
-      onMove: (lib, cid, path) => widget.api.moveFolder(
+      onMove: (lib, cid, path, progress) => widget.api.moveFolder(
         _libId,
         d.path,
         targetLibraryId: lib,

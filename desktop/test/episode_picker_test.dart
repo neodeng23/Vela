@@ -9,7 +9,8 @@ SeriesSeason _season(int n, List<(int, int)> eps) => SeriesSeason(
   seasonNumber: n,
   name: '',
   episodes: [
-    for (final (id, num) in eps) SeriesEpisode(id: id, title: '', episodeNumber: num),
+    for (final (id, num) in eps)
+      SeriesEpisode(id: id, title: '', episodeNumber: num),
   ],
 );
 

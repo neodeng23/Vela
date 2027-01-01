@@ -125,9 +125,7 @@ class _SeriesPageState extends State<SeriesPage> {
         _loading = false;
         _error = null;
       });
-      if (!silent &&
-          widget.initialEpisodeId > 0 &&
-          !_initialEpisodePlayed) {
+      if (!silent && widget.initialEpisodeId > 0 && !_initialEpisodePlayed) {
         _initialEpisodePlayed = true;
         final pos = episodePosById(d, widget.initialEpisodeId);
         if (pos != null) _playEpisodeAt(pos);
@@ -432,11 +430,9 @@ class _SeriesPageState extends State<SeriesPage> {
                   : EpisodePickerData(
                       seasons: series.seasons,
                       currentEpisodeId: ep.id,
-                      onSelectEpisode: (episode, seasonIndex) =>
-                          _playEpisodeAt((
-                            episode: episode,
-                            seasonIndex: seasonIndex,
-                          )),
+                      onSelectEpisode: (episode, seasonIndex) => _playEpisodeAt(
+                        (episode: episode, seasonIndex: seasonIndex),
+                      ),
                     ),
               onSwitchFile: (next) {
                 setState(() => _playingFile = next);

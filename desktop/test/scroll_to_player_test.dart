@@ -354,10 +354,7 @@ void main() {
           ),
         ),
       );
-      await _waitUntil(
-        tester,
-        () => find.text('多碟测试影片').evaluate().isNotEmpty,
-      );
+      await _waitUntil(tester, () => find.text('多碟测试影片').evaluate().isNotEmpty);
       await _pumpReal(tester, 200);
 
       final scrollable = tester.state<ScrollableState>(

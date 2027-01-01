@@ -33,8 +33,7 @@ class EpisodePickerPanel extends StatefulWidget {
 
   final List<SeriesSeason> seasons;
   final int currentEpisodeId;
-  final void Function(SeriesEpisode episode, int seasonIndex)?
-  onSelectEpisode;
+  final void Function(SeriesEpisode episode, int seasonIndex)? onSelectEpisode;
 
   /// 多碟片（非剧集）：碟数、当前碟（0 起）、切碟回调。
   final int discCount;

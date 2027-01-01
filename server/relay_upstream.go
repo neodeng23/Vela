@@ -265,6 +265,12 @@ func newByteWindow() *byteWindow {
 	return &byteWindow{buckets: make([]windowBucket, n)}
 }
 
+// resetConn starts a new window for a fresh upstream connection: buckets
+// cleared, connection clock restarted. Called after a rotation or a failed
+// open — anything where the previous connection's samples no longer say
+// anything about the upstream. A normal slice boundary must NOT go through
+// this (see rollover): the same upstream keeps flowing and the healthy
+// stretch has to survive it.
 func (b *byteWindow) resetConn(now time.Time) {
 	b.mu.Lock()
 	for i := range b.buckets {
@@ -272,6 +278,17 @@ func (b *byteWindow) resetConn(now time.Time) {
 	}
 	b.cur = 0
 	b.connStart = now
+	b.readStart = time.Time{}
+	b.mu.Unlock()
+}
+
+// rollover is the normal slice boundary: the next range request goes to the
+// same upstream at the same pace. Buckets and the connection clock carry
+// over so the watchdog keeps judging (and a healthy stretch keeps running)
+// across slices. Only the in-flight Read marker is stale — the old body is
+// closed — so that alone is cleared.
+func (b *byteWindow) rollover() {
+	b.mu.Lock()
 	b.readStart = time.Time{}
 	b.mu.Unlock()
 }
@@ -615,6 +632,9 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 	resp, cancel := firstResp, firstCancel
 	st.setCancel(cancel)
 	st.win.resetConn(time.Now())
+	// Set when the current slice ended in a rotation, so the next open
+	// starts a fresh window instead of rolling over (see below).
+	rotated := false
 
 	stopWatch := st.startWatchdog()
 	defer stopWatch()
@@ -650,7 +670,16 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 				return
 			}
 			st.setCancel(cancel)
-			st.win.resetConn(time.Now())
+			// A rotation already started a fresh window in rotate(); a
+			// normal slice boundary keeps rolling so the healthy stretch
+			// survives it (fast links finish a slice in well under the
+			// watchdog's minimum connection age).
+			if rotated {
+				st.win.resetConn(time.Now())
+				rotated = false
+			} else {
+				st.win.rollover()
+			}
 		}
 		sliceEnd := min(st.end, st.pos+upstreamSliceBytes-1)
 		for st.pos <= sliceEnd {
@@ -680,6 +709,7 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 				if !st.rotate("slow", &d) {
 					return
 				}
+				rotated = true
 				break
 			}
 			if rerr != nil {
@@ -696,6 +726,7 @@ func (st *relayStream) run(firstResp *http.Response, firstCancel context.CancelF
 				if !st.rotate("err", &d) {
 					return
 				}
+				rotated = true
 				break
 			}
 		}

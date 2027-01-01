@@ -878,3 +878,140 @@ func TestRelay115RotatesRefreshesStaleLink(t *testing.T) {
 		t.Fatalf("resolves=%d invalidates=%d, want a refresh on the first rotation of a stale link", resolves, invalidates)
 	}
 }
+
+// TestRelay115FastSlicesStillClearBackoff: a healthy stream made of short
+// slices (each under upstreamMinConnAge) must still accumulate a healthy
+// stretch and clear the ladder. Before the fix every slice boundary reset
+// the window's connection clock, so no tick was ever judgeable and the
+// backoff from one early blip stayed for the whole stream (review 3.4).
+func TestRelay115FastSlicesStillClearBackoff(t *testing.T) {
+	fastRelayTimings(t)
+	s, db := newTestServer(t)
+	fid := insertRelay115File(t, db, 1<<20, 1_600_000)
+	st := &relayStream{
+		s: s, f: model.MediaFile{ID: fid}, need: 200_000,
+		win: newByteWindow(), ctx: context.Background(),
+		pli: newFakeRelay115("http://127.0.0.1:1/f"),
+	}
+	var d *c115.DirectURL
+	// One error rotation puts the ladder up; the URL is fresh and badRot=1
+	// so no refresh.
+	st.win.resetConn(time.Now())
+	st.rotate("err", &d)
+	st.mu.Lock()
+	if st.gap == 0 || st.badRot != 1 {
+		st.mu.Unlock()
+		t.Fatalf("precondition: ladder must be up, gap=%v badRot=%d", st.gap, st.badRot)
+	}
+	st.mu.Unlock()
+
+	// Healthy slices of 60 ms each (< minAge), rolling across boundaries
+	// the way run() does: bytes arrive every tick, the slice completes, the
+	// next connection starts. Feed for well past healthyFor.
+	base := time.Now()
+	st.win.resetConn(base)
+	tick := 0
+	for slice := 0; slice < 20 && st.gap > 0; slice++ {
+		for i := 0; i < 3; i++ { // 3 ticks × 20 ms = 60 ms per slice
+			tick++
+			now := base.Add(time.Duration(tick) * upstreamTick)
+			st.win.endRead(1<<20, 0)
+			st.watchTick(now)
+		}
+		// Slice boundary: run() opens the next slice; the window rolls
+		// over (same upstream), it is not reset.
+		st.win.rollover()
+	}
+	st.mu.Lock()
+	gap, bad := st.gap, st.badRot
+	st.mu.Unlock()
+	if gap != 0 || bad != 0 {
+		t.Fatalf("healthy fast slices never cleared the ladder: gap=%v badRot=%d (ticks=%d)", gap, bad, tick)
+	}
+}
+
+// TestRelay115RunFastSlicesClearBackoff drives run() end to end over two
+// slices that each finish faster than upstreamMinConnAge: the window must
+// roll over at the boundary (not reset), so the healthy stretch survives
+// and the ladder clears. The first slice is served slowly once to trip a
+// rotation, then both slices are served fast.
+func TestRelay115RunFastSlicesClearBackoff(t *testing.T) {
+	fastRelayTimings(t)
+	upstreamHealthyFor = 300 * time.Millisecond
+	upstreamSliceBytes = 256 << 10 // 256 KiB slices
+	t.Cleanup(func() { upstreamSliceBytes = 16 << 20 })
+	s, db := newTestServer(t)
+	data := relayPattern(3 << 20) // 3 MiB = 12 slices
+	var slow atomic.Bool
+	slow.Store(true)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, end, ok := cdnSliceRange(r, int64(len(data)))
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		writeCDNSliceHeaders(w, start, end, int64(len(data)))
+		f, _ := w.(http.Flusher)
+		if slow.Load() {
+			// Dribble the first slice so the watchdog trips and rotates.
+			_, _ = w.Write(data[start : start+1024])
+			if f != nil {
+				f.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
+		// Headers at once, a pause before the body (the open itself is the
+		// slice boundary — the watchdog keeps ticking through it), then
+		// the whole slice in one burst so readWait stays near zero like a
+		// real fast CDN. 12 slices × 80 ms ≈ 1 s > healthyFor.
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(80 * time.Millisecond):
+		}
+		if _, err := w.Write(data[start : end+1]); err != nil {
+			return
+		}
+		if f != nil {
+			f.Flush()
+		}
+	}))
+	defer cdn.Close()
+	s.play = newFakeRelay115(cdn.URL + "/f")
+	fid := insertRelay115File(t, db, int64(len(data)), 1_600_000)
+	h := s.routes()
+	base := "/api/files/" + strconv.FormatInt(fid, 10)
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- doRequest(h, http.MethodGet, base+"/stream", "") }()
+	// Wait for the first rotation, then serve fast.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if live, ok := s.relayLiveOf(fid); ok && live.Rotations >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	slow.Store(false)
+	select {
+	case rec := <-done:
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+			t.Fatalf("stream = %d len=%d", rec.Code, rec.Body.Len())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream did not finish")
+	}
+	live, _ := s.relayLiveOf(fid)
+	if live.Rotations < 1 {
+		t.Fatalf("expected the slow first slice to rotate: %+v", live)
+	}
+	// Twelve fast slices (3 MiB; each is one burst, well under minAge) after
+	// the rotation: the ladder must have cleared while it still ran.
+	if live.GapMs != 0 || live.BadRotations != 0 {
+		t.Fatalf("ladder still up after healthy fast slices: gap=%dms badRot=%d", live.GapMs, live.BadRotations)
+	}
+}

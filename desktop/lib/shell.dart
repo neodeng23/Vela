@@ -310,7 +310,7 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
         );
         if (await pending.exists()) await pending.delete();
       } catch (_) {}
-      throw ApiException(409, '正在播放视频，本次同步数据未应用；请退出播放后重新同步');
+      throw SyncApplyRefused('正在播放视频，本次同步数据未应用；请退出播放后重新同步');
     }
     await AppShutdown.stopLocalServerForRestart();
     final probe = ApiClient(AppConfig.standaloneBase);

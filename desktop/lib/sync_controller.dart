@@ -5,6 +5,19 @@ import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'models.dart';
 
+/// Thrown by the host's `restartLocalServer` when the pulled snapshot must
+/// not be applied right now (playback started mid-sync). Distinct from the
+/// server's 409 "another sync is running", which the controller waits out:
+/// this one is a refusal the user has to see.
+class SyncApplyRefused implements Exception {
+  SyncApplyRefused(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Owns one standalone sync at a time and keeps its progress state alive
 /// across page switches. The server is the source of truth while a sync is
 /// running (`/api/sync/status`); this controller polls it and also holds the
@@ -312,6 +325,11 @@ class SyncController extends ChangeNotifier {
         final restart = _restartLocalServer;
         if (restart != null) await restart();
       }
+    } on SyncApplyRefused catch (e) {
+      // The host refused to apply the snapshot (playback is running). Not
+      // a server 409 to wait out: the sync is over, nothing was applied,
+      // and the user has to be told so.
+      _localError = e.message;
     } on ApiException catch (e) {
       if (_cancelRequested) {
         // 取消已受理：服务端结束请求（含连接中断）不算失败。

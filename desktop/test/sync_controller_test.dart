@@ -445,6 +445,28 @@ void main() {
     expect(c.controlError, isNull);
   });
 
+  test('播放中拒绝应用快照：SyncApplyRefused 显示为 localError，不当成服务端 409 等待', () async {
+    // Playback started mid-sync: the host's restartLocalServer drops the
+    // staged snapshot and throws SyncApplyRefused. The controller must
+    // surface it, not wait for a server that is already idle.
+    final h = await _attach(
+      restart: (_) async =>
+          throw SyncApplyRefused('正在播放视频，本次同步数据未应用；请退出播放后重新同步'),
+    );
+    final c = h.controller;
+    await _waitFor(() => c.status.isNotEmpty);
+    final run = c.runSync();
+    await _waitFor(() => h.server.running && c.canPause);
+    h.server.finishRun();
+    await run;
+    expect(h.restarts, 1, reason: 'the host was asked to apply the snapshot');
+    expect(c.busy, isFalse);
+    expect(c.canceled, isFalse);
+    expect(c.paused, isFalse);
+    expect(c.localError, '正在播放视频，本次同步数据未应用；请退出播放后重新同步');
+    expect(c.controlError, isNull);
+  });
+
   test('取消：syncRun 返回 canceled，不重启、不报错，下次运行清除 canceled', () async {
     final h = await _attach();
     final c = h.controller;

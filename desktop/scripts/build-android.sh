@@ -4,7 +4,8 @@
 # Prerequisites (installed once, see vela-dev skill "Android 目标"):
 #   - JDK 17 via Homebrew (keg-only, located through JAVA_HOME)
 #   - Android command-line SDK at /opt/homebrew/share/android-commandlinetools
-#   - Flutter SDK at $FLUTTER_SDK (defaults to the scratch checkout)
+#   - Flutter SDK at $FLUTTER_SDK (defaults to ~/code/flutter-sdk/flutter,
+#     a durable location — the scratch dir is pruned after 24h idle)
 #   - desktop/android/key.properties pointing at the release keystore
 #
 # Output: desktop/build/app/outputs/flutter-apk/app-release.apk
@@ -15,7 +16,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR/.."   # desktop/
 
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home}"
-FLUTTER_SDK="${FLUTTER_SDK:-$HOME/.hermes/cache/scratch/flutter-sdk/flutter}"
+FLUTTER_SDK="${FLUTTER_SDK:-$HOME/code/flutter-sdk/flutter}"
 export PATH="$FLUTTER_SDK/bin:$JAVA_HOME/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"

@@ -1,7 +1,7 @@
 name: vela_desktop
 description: "Vela Windows desktop client (Flutter + media_kit, dual mode)."
 publish_to: 'none'
-version: 0.0.6+6
+version: 0.0.7+7
 
 environment:
   sdk: ">=3.12.0 <4.0.0"

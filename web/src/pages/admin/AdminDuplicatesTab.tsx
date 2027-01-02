@@ -1,9 +1,11 @@
 import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { api } from '../../api'
 import { fmtBytes } from '../../format'
 import { canReplaceDuplicate, defaultKeepId } from '../../duplicates'
+import { useSyncUrlQuery } from '../../urlSync'
 import { panel, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
 
 type DuplicateFile = {
@@ -41,10 +43,45 @@ type DuplicateList = {
   ignored_groups?: number
 }
 
+type DupMode = 'sha1' | 'works' | 'multidisc'
+const DUP_MODES: DupMode[] = ['sha1', 'works', 'multidisc']
+const KEEPS_KEY = 'vela:duplicates-keeps'
+
 export function DuplicatesTab() {
   const qc = useQueryClient()
-  const [mode, setMode] = useState<'sha1' | 'works' | 'multidisc'>('sha1')
-  const [keeps, setKeeps] = useState<Record<string, number>>({})
+  const syncUrlQuery = useSyncUrlQuery()
+  // mode 同步进地址栏（?tab=duplicates&mode=works）：点进影片详情再返回时
+  // 还停在原来那个子页，而不是掉回默认的 SHA1。
+  const [mode, setMode] = useState<DupMode>(() => {
+    const raw = new URLSearchParams(window.location.search).get('mode')
+    return raw && (DUP_MODES as string[]).includes(raw) ? (raw as DupMode) : 'sha1'
+  })
+  const switchMode = (m: DupMode) => {
+    setMode(m)
+    setMsg('')
+    syncUrlQuery({ mode: m === 'sha1' ? null : m }, { expectedPath: '/admin' })
+  }
+  // 进详情页再返回会重挂载本组件：保留的「选中的保留项」放 sessionStorage，
+  // 不然用户选的保留文件会被悄悄重置成默认项，接着点删除会删错文件。
+  const [keeps, setKeeps] = useState<Record<string, number>>(() => {
+    try {
+      const raw = sessionStorage.getItem(KEEPS_KEY)
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const pickKeep = (groupKey: string, fileId: number) => {
+    setKeeps((prev) => {
+      const next = { ...prev, [groupKey]: fileId }
+      try {
+        sessionStorage.setItem(KEEPS_KEY, JSON.stringify(next))
+      } catch {
+        // 隐私模式/存储被禁：仅丢失「返回后仍记得选择」，不影响其他逻辑
+      }
+      return next
+    })
+  }
   const [busy, setBusy] = useState('')
   const [busyAct, setBusyAct] = useState('')
   const [msg, setMsg] = useState('')
@@ -213,10 +250,7 @@ export function DuplicatesTab() {
           <button
             key={m.key}
             type="button"
-            onClick={() => {
-              setMode(m.key)
-              setMsg('')
-            }}
+            onClick={() => switchMode(m.key)}
             className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
               mode === m.key ? 'bg-fg font-medium text-bg' : 'border border-white/10 text-muted hover:text-fg'
             }`}
@@ -325,7 +359,7 @@ export function DuplicatesTab() {
                             type="radio"
                             name={`dup-${g.key}`}
                             checked={active}
-                            onChange={() => setKeeps((prev) => ({ ...prev, [g.key]: f.id }))}
+                            onChange={() => pickKeep(g.key, f.id)}
                             className="h-4 w-4 accent-[var(--color-accent)]"
                           />
                         )}
@@ -336,7 +370,18 @@ export function DuplicatesTab() {
                         )}
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
-                            <span className="truncate font-medium">{f.work_title || f.file_name}</span>
+                            {f.work_id ? (
+                              <Link
+                                to="/work/$workId"
+                                params={{ workId: String(f.work_id) }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="truncate font-medium hover:text-accent hover:underline"
+                              >
+                                {f.work_title || f.file_name}
+                              </Link>
+                            ) : (
+                              <span className="truncate font-medium">{f.work_title || f.file_name}</span>
+                            )}
                             {f.work_id ? <span className="text-[11px] text-dim">作品 #{f.work_id}</span> : null}
                             {f.jav_number ? <span className="font-mono text-[11px] text-muted">{f.jav_number}</span> : null}
                           </span>

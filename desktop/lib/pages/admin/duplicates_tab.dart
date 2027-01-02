@@ -92,6 +92,23 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
   String _keyOf(Map<String, dynamic> g) =>
       _mode == 'sha1' ? asStr(g['sha1']) : asStr(g['key']);
 
+  /// 点文件行里的作品名进详情页；返回时 AdminPage 还在栈下，tab/子页原样保留。
+  void _openWork(Map<String, dynamic> f) {
+    final id = asInt(f['work_id']);
+    if (id <= 0) return;
+    Navigator.of(context).push<void>(
+      velaPageRoute<void>(
+        builder: (_) => WorkDetailPage(
+          api: widget.api,
+          workId: id,
+          title: asStr(f['work_title']).isNotEmpty
+              ? asStr(f['work_title'])
+              : asStr(f['file_name']),
+        ),
+      ),
+    );
+  }
+
   List<Map<String, dynamic>> _groupsOf(Map<String, dynamic>? data) {
     if (data == null) return const [];
     if (_mode == 'multidisc') return asMapList(data['multi_disc_items']);
@@ -583,14 +600,27 @@ class _DuplicatesTabState extends State<_DuplicatesTab> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            asStr(f['work_title']).isNotEmpty
-                                ? asStr(f['work_title'])
-                                : asStr(f['file_name']),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
+                          if (asInt(f['work_id']) > 0)
+                            InkWell(
+                              onTap: () => _openWork(f),
+                              child: Text(
+                                asStr(f['work_title']).isNotEmpty
+                                    ? asStr(f['work_title'])
+                                    : asStr(f['file_name']),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            )
+                          else
+                            Text(
+                              asStr(f['work_title']).isNotEmpty
+                                  ? asStr(f['work_title'])
+                                  : asStr(f['file_name']),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
                           Text(
                             '${asStr(f['library_name'])}（${asStr(f['library_source'])}） · ${asStr(f['relative_path'])}',
                             maxLines: 1,

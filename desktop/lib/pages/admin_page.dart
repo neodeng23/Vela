@@ -17,6 +17,7 @@ import '../widgets.dart';
 import 'admin_nav.dart';
 import 'entity_page.dart';
 import 'folders_page.dart';
+import 'work_page.dart';
 
 part 'admin/overview_tab.dart';
 part 'admin/libraries_tab.dart';

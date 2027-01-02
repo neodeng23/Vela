@@ -36,6 +36,24 @@ const double kPlayerControlsDeadZone = 112;
 bool isPlayerToggleZone(double localY, double height) =>
     localY < height - kPlayerControlsDeadZone;
 
+/// 桌面全局快捷键（[FocusManager.addEarlyKeyEventHandler]）是否该接管这次
+/// 按键。全屏层自己处理、焦点本来就在播放器子树、还没开播、播放器页面被盖
+/// 住、或焦点在输入框里打字时都不接管。
+bool shouldTakeGlobalPlayerKey({
+  required bool fullscreen,
+  required bool windowFullscreen,
+  required bool focusInPlayer,
+  required bool opened,
+  required bool foreground,
+  required bool typing,
+}) =>
+    !fullscreen &&
+    !windowFullscreen &&
+    !focusInPlayer &&
+    opened &&
+    foreground &&
+    !typing;
+
 /// 这一路播放是否走「分轨兼容」：手动选择（[override]）优先，否则看播放体检
 /// 的结论（`bad` → 分轨）。
 bool shouldUseSplitAudio(String playCheck, {bool? override}) =>
@@ -270,6 +288,13 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       if (d != _duration && mounted) setState(() => _duration = d);
     });
     unawaited(_initPrefs());
+    // 桌面：没进全屏 / 窗口全屏时也要能用方向键等快捷键 —— 焦点常在页面别处
+    // （文字选区、页面按钮），只靠下面的 Focus 节点会漏。挂 FocusManager 的
+    // early handler，等价 web 的 window keydown；只在「这个播放器是当前前台
+    // 播放器」时生效，输入框 / 全屏层 / 后台页都放行。
+    if (!isAndroidShell) {
+      FocusManager.instance.addEarlyKeyEventHandler(_onGlobalKeyEvent);
+    }
     _loadPlan();
     _progressTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -404,6 +429,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     PlaybackActivity.unregister();
     AppShutdown.unregisterProgressFlusher(_progressFlusher);
     _disposed = true;
+    FocusManager.instance.removeEarlyKeyEventHandler(_onGlobalKeyEvent);
     widget.trackSelection.removeListener(_onTrackSelectionChanged);
     final obs = _hostObserver;
     final route = _hostRoute;
@@ -1090,6 +1116,32 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
     }
     _bumpControls();
     return KeyEventResult.handled;
+  }
+
+  /// 桌面全局快捷键入口（等价 web 的 window keydown）：播放器在前台页面里、
+  /// 且没进全屏/窗口全屏时，即使焦点不在播放器上（点过页面文字、页面按钮）
+  /// 方向键也照常快进/音量。以下情况放行不抢键：全屏层自己的 Focus 在处理、
+  /// 焦点本来就在播放器子树里、还没开播、页面被盖住、正在输入框里打字。
+  KeyEventResult _onGlobalKeyEvent(KeyEvent event) {
+    if (_disposed || !mounted) return KeyEventResult.ignored;
+    if (!shouldTakeGlobalPlayerKey(
+      fullscreen: _fullscreen,
+      windowFullscreen: _windowFullscreen,
+      focusInPlayer: _focusNode.hasFocus,
+      opened: _opened,
+      foreground: _isPlaybackForeground,
+      typing: _isTypingInTextField,
+    )) {
+      return KeyEventResult.ignored;
+    }
+    return _onKeyEvent(_focusNode, event);
+  }
+
+  bool get _isTypingInTextField {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
   double get _sliderMax =>

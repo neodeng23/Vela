@@ -53,6 +53,7 @@ func mustInsert(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 func TestLibraryPatchAndScheduledScan(t *testing.T) {
 	s, db := newTestServer(t)
 	s.dataDir = t.TempDir()
+	s.scrapeService().SetSource(&schedFakeSource{name: "tmdb"})
 	root := t.TempDir()
 	now := "2026-12-25T00:00:00Z"
 	res, err := db.Exec(`INSERT INTO library (name, kind, source, root_path, created_at) VALUES ('Local','movie','local',?,?)`, root, now)
@@ -82,10 +83,17 @@ func TestLibraryPatchAndScheduledScan(t *testing.T) {
 		t.Fatalf("missing library = %d", rec.Code)
 	}
 
-	waitJobs := func(n int) []string {
+	countJobs := func(typ string) int {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM job WHERE library_id=? AND type=?`, libID, typ).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	waitJobs := func(typ string, n int) {
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			rows, err := db.Query(`SELECT status FROM job WHERE library_id=? AND type='scan' ORDER BY id`, libID)
+			rows, err := db.Query(`SELECT status FROM job WHERE library_id=? AND type=? ORDER BY id`, libID, typ)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,34 +112,69 @@ func TestLibraryPatchAndScheduledScan(t *testing.T) {
 					}
 				}
 				if done {
-					return sts
+					return
 				}
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %d jobs (have %v)", n, sts)
+				t.Fatalf("timed out waiting for %d %s jobs (have %v)", n, typ, sts)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
 
-	st := newSchedulerState()
-	nowT := time.Now()
-	s.schedulerTick(t.Context(), st, nowT)
-	waitJobs(1)
-	// Adding a local file no longer triggers anything: scanning is manual.
+	// Saving the interval restarted the countdown: nothing fires before the
+	// interval elapses.
+	saveT := time.Now()
+	s.schedulerTick(t.Context(), saveT.Add(10*time.Second))
+	time.Sleep(100 * time.Millisecond)
+	if n := countJobs("scan"); n != 0 {
+		t.Fatalf("scheduled scan fired before its interval: %d", n)
+	}
+
+	// The first scheduled run lands one interval after the save. A scan that
+	// adds nothing chains no scrape.
+	s.schedulerTick(t.Context(), saveT.Add(15*time.Minute))
+	waitJobs("scan", 1)
+	time.Sleep(100 * time.Millisecond)
+	if n := countJobs("scrape"); n != 0 {
+		t.Fatalf("empty scheduled scan chained a scrape: %d", n)
+	}
+
+	// The anchor moved to that run's start: not due again 10s later.
+	s.schedulerTick(t.Context(), saveT.Add(15*time.Minute).Add(10*time.Second))
+	time.Sleep(100 * time.Millisecond)
+	if n := countJobs("scan"); n != 1 {
+		t.Fatalf("scan fired before the next interval: %d", n)
+	}
+
+	// A new file appears: the next scheduled scan adds it and chains the
+	// library's default scrape (works without an ok scrape_record).
 	if err := os.WriteFile(filepath.Join(root, "b.mp4"), []byte("y"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.schedulerTick(t.Context(), st, nowT.Add(10*time.Second))
-	time.Sleep(100 * time.Millisecond)
-	var count int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM job WHERE library_id=? AND type='scan'`, libID).Scan(&count)
-	if count != 1 {
-		t.Fatalf("file change started a scan: jobs=%d", count)
+	s.schedulerTick(t.Context(), saveT.Add(30*time.Minute))
+	waitJobs("scan", 2)
+	waitJobs("scrape", 1)
+
+	// Disabling the schedule clears the anchor.
+	if rec := doRequest(h, http.MethodPatch, "/api/libraries/"+strconv.FormatInt(libID, 10), `{"scan_settings":{"scan_interval_minutes":0}}`); rec.Code != http.StatusOK {
+		t.Fatalf("disable interval = %d", rec.Code)
 	}
-	// Interval elapsed: a second scheduled scan starts.
-	s.schedulerTick(t.Context(), st, nowT.Add(15*time.Minute))
-	waitJobs(2)
+	if _, ok := s.scanAutoAnchor(t.Context(), libID); ok {
+		t.Fatalf("anchor still present after disabling the schedule")
+	}
+}
+
+// schedFakeSource keeps the chained scrape offline in tests: no candidates.
+type schedFakeSource struct{ name string }
+
+func (f *schedFakeSource) Name() string          { return f.name }
+func (f *schedFakeSource) Policy() scrape.Policy { return scrape.Policy{MaxRequests: 4} }
+func (f *schedFakeSource) Search(context.Context, scrape.Query) ([]scrape.Candidate, error) {
+	return nil, nil
+}
+func (f *schedFakeSource) Fetch(context.Context, scrape.Candidate) (*scrape.Draft, error) {
+	return nil, scrape.ErrNotFound
 }
 
 func TestPlayTracksRemembered(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/neodeng23/Vela/core/model"
 	"github.com/neodeng23/Vela/core/region"
@@ -138,6 +139,10 @@ func (s *server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if cfg := parseScanConfig(scanSettings); cfg.ScanIntervalMinutes > 0 {
+		// Countdown starts at creation: first scheduled run one interval later.
+		s.setScanAutoAnchor(ctx, id, time.Now())
 	}
 	writeJSON(w, http.StatusCreated, libraryJSONFromModel(lib))
 }

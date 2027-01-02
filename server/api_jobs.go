@@ -51,7 +51,7 @@ func jobToJSON(j model.Job) jobJSON {
 	return out
 }
 
-func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe bool) (int64, error) {
+func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe bool, autoScrape bool) (int64, error) {
 	var full scan.C115
 	if lib.Source == "115" {
 		cli := s.current115()
@@ -83,7 +83,7 @@ func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe b
 		return 0, err
 	}
 	jobID, _ := res.LastInsertId()
-	go s.runScan(jobID, lib, full, skipProbe)
+	go s.runScan(jobID, lib, full, skipProbe, autoScrape)
 	return jobID, nil
 }
 
@@ -112,7 +112,7 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	jobID, err := s.enqueueScan(ctx, lib, opts.SkipProbe)
+	jobID, err := s.enqueueScan(ctx, lib, opts.SkipProbe, false)
 	if err != nil {
 		switch {
 		case errors.Is(err, errScanRunning):
@@ -164,7 +164,7 @@ func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 	switch job.Type {
 	case "scan":
-		newID, err := s.enqueueScan(ctx, lib, false)
+		newID, err := s.enqueueScan(ctx, lib, false, false)
 		if err != nil {
 			switch {
 			case errors.Is(err, errScanRunning):
@@ -459,7 +459,7 @@ func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "job_id": id})
 }
 
-func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool) {
+func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool, autoScrape bool) {
 	jr := s.startJob(jobID)
 	ctx, done := jr.runner()
 	defer done()
@@ -495,6 +495,19 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		"matched", stat.Matched, "unmatched", stat.Unmatched,
 		"probe_failed", stat.ProbeFailed, "probe_risk", stat.ProbeRisk,
 		"ms_listing", stat.MsListing, "ms_confirm", stat.MsConfirm, "ms_process", stat.MsProcess)
+	// A scheduled run is scan + auto scrape: when the scan added works, chain
+	// the library's default scrape (works still without an ok scrape_record).
+	if autoScrape && ctx.Err() == nil && stat.New > 0 {
+		if _, serr := s.enqueueScrape(context.WithoutCancel(ctx), lib, scrapeLibraryRequest{}); serr != nil {
+			if errors.Is(serr, errScrapeRunning) {
+				slog.Info("scheduled scrape skipped: a scrape is already running", "library", lib.Name)
+			} else {
+				slog.Warn("scheduled scrape failed to start", "library", lib.Name, "err", serr)
+			}
+		} else {
+			slog.Info("scheduled scrape started", "library", lib.Name)
+		}
+	}
 	jr.finish("done", stat, nil)
 }
 

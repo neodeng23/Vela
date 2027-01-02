@@ -63,7 +63,7 @@ export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: nu
     <div>
       <PageHead
         title="媒体库"
-        desc="管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录。"
+        desc="管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录；定时到点会先扫描，扫描发现新片后自动把该库没刮过的作品刮一遍。"
         actions={
           <button type="button" onClick={() => setShowCreate((v) => !v)} className={showCreate ? btn : btnPrimary}>
             {showCreate ? '取消新增' : <><Plus className="h-3.5 w-3.5" /> 新增媒体库</>}
@@ -139,8 +139,8 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
             <option value="local">本地目录（含 NAS/PVR 挂载）</option>
           </select>
         </label>
-        <label className="block text-xs text-muted">定时扫描（分钟，0=关）
-          <input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} />
+        <label className="block text-xs text-muted">定时（分钟，0=关；到点扫描，有新片自动刮削）
+          <input value={interval} onChange={(e) => setInterval(e.target.value)} inputMode="numeric" className={`${input} mt-1 w-full`} placeholder="例如 1440（每天）" />
         </label>
         <label className="block text-xs text-muted">内容产地（库内作品默认产地）
           <select value={region} onChange={(e) => setRegion(e.target.value)} className={`${input} mt-1 w-full`}>
@@ -239,7 +239,7 @@ function LibraryCard({ l, scanning, scraping, scanJob, scrapeJob, onScan, onScra
       ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-muted">
+        <label className="flex items-center gap-1.5 text-xs text-muted" title="保存后从这一刻起算：每个间隔到点时先扫描；扫描发现新片后自动刮一遍未刮过的作品">
           定时
           <input value={intervalMin} onChange={(e) => setIntervalMin(e.target.value)} inputMode="numeric" className="h-8 w-14 rounded-lg border border-white/10 bg-bg px-2 text-right text-xs outline-none focus:border-white/30" />
           分钟

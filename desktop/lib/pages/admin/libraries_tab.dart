@@ -156,7 +156,7 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    '管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录。',
+                    '管理 115 与本地媒体库。扫描只在你点「扫描」或设定的定时到点时执行，不自动监听本地目录；定时到点会先扫描，扫描发现新片后自动把该库没刮过的作品刮一遍。',
                     style: TextStyle(fontSize: 12, color: VelaColors.muted),
                   ),
                 ],
@@ -411,7 +411,7 @@ class _CreateLibraryFormState extends State<_CreateLibraryForm> {
                   controller: _interval,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: '定时扫描（分钟，0=关）',
+                    labelText: '定时（分钟，0=关；到点扫描，有新片自动刮削）',
                     isDense: true,
                   ),
                 ),

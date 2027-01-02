@@ -26,6 +26,7 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
   String _actorMsg = '';
   bool _saving = false;
   String _msg = '';
+  String _actionBusy = '';
 
   @override
   void initState() {
@@ -161,6 +162,53 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
       if (mounted) setState(() => _msg = friendlyError(e));
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _clearScrape() async {
+    final ok = await confirmAction(
+      context,
+      title: '删除刮削',
+      message:
+          '清空「${widget.work.title}」的所有刮削文字信息？\n标题恢复为番号/文件名，演员、标签、刮削记录一并删除，不可恢复。',
+      confirmLabel: '删除刮削',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _actionBusy = 'clear';
+      _msg = '';
+    });
+    try {
+      await widget.api.clearWorkScrape(widget.work.id);
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _actionBusy = '');
+    }
+  }
+
+  Future<void> _deleteCover() async {
+    final ok = await confirmAction(
+      context,
+      title: '删除封面',
+      message: '删除「${widget.work.title}」的封面和剧照图片？不可恢复。',
+      confirmLabel: '删除封面',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _actionBusy = 'cover';
+      _msg = '';
+    });
+    try {
+      await widget.api.deleteWorkCover(widget.work.id);
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _actionBusy = '');
     }
   }
 
@@ -356,26 +404,48 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
               ),
             ),
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || _actionBusy.isNotEmpty ? null : _save,
                 child: Text(_saving ? '保存中…' : '保存字段'),
               ),
-              const SizedBox(width: 12),
-              const Flexible(
-                child: Text(
-                  '修改过的字段会标记为用户所有，刮削不会覆盖',
-                  style: TextStyle(fontSize: 12, color: VelaColors.muted),
+              OutlinedButton(
+                onPressed: _saving || _actionBusy.isNotEmpty
+                    ? null
+                    : _clearScrape,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red.shade300,
+                  side: BorderSide(
+                    color: Colors.red.shade300.withValues(alpha: 0.4),
+                  ),
                 ),
+                child: Text(_actionBusy == 'clear' ? '删除中…' : '删除刮削'),
               ),
-              if (_msg.isNotEmpty) ...[
-                const SizedBox(width: 10),
+              OutlinedButton(
+                onPressed: _saving || _actionBusy.isNotEmpty
+                    ? null
+                    : _deleteCover,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red.shade300,
+                  side: BorderSide(
+                    color: Colors.red.shade300.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Text(_actionBusy == 'cover' ? '删除中…' : '删除封面'),
+              ),
+              const Text(
+                '修改过的字段会标记为用户所有，刮削不会覆盖',
+                style: TextStyle(fontSize: 12, color: VelaColors.muted),
+              ),
+              if (_msg.isNotEmpty)
                 Text(
                   _msg,
                   style: TextStyle(fontSize: 12, color: Colors.red.shade300),
                 ),
-              ],
             ],
           ),
         ],

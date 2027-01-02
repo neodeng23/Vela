@@ -660,6 +660,16 @@ class ApiClient {
     await _request('PATCH', '/api/works/$id', body: body);
   }
 
+  /// 删除这部作品的所有刮削文字信息（回到未刮削，标题回番号/文件名）。
+  Future<void> clearWorkScrape(int id) async {
+    await _request('POST', '/api/works/$id/scrape/clear');
+  }
+
+  /// 删除这部作品的封面/剧照图片（poster + backdrop + still）。
+  Future<void> deleteWorkCover(int id) async {
+    await _request('DELETE', '/api/works/$id/cover');
+  }
+
   /// 开始（或重新开始）播放体检：服务端把文件置 checking 并在后台检查。
   Future<PlayCheckState> startPlayCheck(int workId) async {
     final j = await _request('POST', '/api/works/$workId/play-check');

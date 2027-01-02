@@ -189,3 +189,19 @@ DELETE FROM duplicate_dismissal WHERE kind = ? AND group_key = ?;
 
 -- name: DeleteDuplicateDismissalsByKind :exec
 DELETE FROM duplicate_dismissal WHERE kind = ?;
+
+-- name: ClearWorkScrapeFields :exec
+UPDATE work SET
+  title = ?, original_title = NULL, year = NULL, release_date = NULL, end_date = NULL,
+  duration_sec = NULL, synopsis = NULL, critic_rating = NULL, tagline = NULL,
+  official_rating = NULL, homepage_url = NULL, production_companies = NULL,
+  production_countries = NULL, genres = NULL, status = NULL, maker = NULL,
+  label = NULL, director = NULL, series_name = NULL, tmdb_id = NULL,
+  imdb_id = NULL, external_ids = NULL, field_owners = '{}', updated_at = ?
+WHERE id = ?;
+
+-- name: DeleteWorkTags :exec
+DELETE FROM work_tag WHERE work_id = ?;
+
+-- name: DeleteScrapeRecordsByWork :exec
+DELETE FROM scrape_record WHERE work_id = ?;

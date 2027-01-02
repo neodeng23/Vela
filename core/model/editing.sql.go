@@ -10,6 +10,28 @@ import (
 	"database/sql"
 )
 
+const clearWorkScrapeFields = `-- name: ClearWorkScrapeFields :exec
+UPDATE work SET
+  title = ?, original_title = NULL, year = NULL, release_date = NULL, end_date = NULL,
+  duration_sec = NULL, synopsis = NULL, critic_rating = NULL, tagline = NULL,
+  official_rating = NULL, homepage_url = NULL, production_companies = NULL,
+  production_countries = NULL, genres = NULL, status = NULL, maker = NULL,
+  label = NULL, director = NULL, series_name = NULL, tmdb_id = NULL,
+  imdb_id = NULL, external_ids = NULL, field_owners = '{}', updated_at = ?
+WHERE id = ?
+`
+
+type ClearWorkScrapeFieldsParams struct {
+	Title     string `json:"title"`
+	UpdatedAt string `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) ClearWorkScrapeFields(ctx context.Context, arg ClearWorkScrapeFieldsParams) error {
+	_, err := q.db.ExecContext(ctx, clearWorkScrapeFields, arg.Title, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const countPersonsByCategory = `-- name: CountPersonsByCategory :many
 SELECT category, COUNT(*) AS count
 FROM person
@@ -114,6 +136,15 @@ func (q *Queries) DeletePersonDismissals(ctx context.Context, arg DeletePersonDi
 	return err
 }
 
+const deleteScrapeRecordsByWork = `-- name: DeleteScrapeRecordsByWork :exec
+DELETE FROM scrape_record WHERE work_id = ?
+`
+
+func (q *Queries) DeleteScrapeRecordsByWork(ctx context.Context, workID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteScrapeRecordsByWork, workID)
+	return err
+}
+
 const deleteWorkCast = `-- name: DeleteWorkCast :exec
 DELETE FROM work_person WHERE work_id = ? AND role IN ('actor', 'actress')
 `
@@ -143,6 +174,15 @@ type DeleteWorkTagParams struct {
 
 func (q *Queries) DeleteWorkTag(ctx context.Context, arg DeleteWorkTagParams) error {
 	_, err := q.db.ExecContext(ctx, deleteWorkTag, arg.WorkID, arg.TagID)
+	return err
+}
+
+const deleteWorkTags = `-- name: DeleteWorkTags :exec
+DELETE FROM work_tag WHERE work_id = ?
+`
+
+func (q *Queries) DeleteWorkTags(ctx context.Context, workID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkTags, workID)
 	return err
 }
 

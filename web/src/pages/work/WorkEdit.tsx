@@ -35,6 +35,42 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
   const [actorMsg, setActorMsg] = useState('')
   const [msg, setMsg] = useState('')
   const [saving, setSaving] = useState(false)
+  const [actionBusy, setActionBusy] = useState('')
+
+  const clearScrape = async () => {
+    if (actionBusy) return
+    if (
+      !confirm(
+        `清空「${work.title}」的所有刮削文字信息？\n标题恢复为番号/文件名，演员、标签、刮削记录一并删除，不可恢复。`,
+      )
+    )
+      return
+    setActionBusy('clear')
+    setMsg('')
+    try {
+      await api(`/api/works/${work.id}/scrape/clear`, { method: 'POST' })
+      onDone()
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  const deleteCover = async () => {
+    if (actionBusy) return
+    if (!confirm(`删除「${work.title}」的封面和剧照图片？不可恢复。`)) return
+    setActionBusy('cover')
+    setMsg('')
+    try {
+      await api(`/api/works/${work.id}/cover`, { method: 'DELETE' })
+      onDone()
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setActionBusy('')
+    }
+  }
 
   useEffect(() => {
     const q = actorQuery.trim()
@@ -200,9 +236,23 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
         </div>
         {actorMsg ? <div className="mt-1 text-xs text-red-400">{actorMsg}</div> : null}
       </div>
-      <div className="mt-3 flex items-center gap-3">
-        <button onClick={save} disabled={saving} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40">
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button onClick={save} disabled={saving || !!actionBusy} className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40">
           {saving ? '保存中…' : '保存字段'}
+        </button>
+        <button
+          onClick={clearScrape}
+          disabled={saving || !!actionBusy}
+          className="rounded-full border border-red-400/40 px-4 py-1.5 text-xs text-red-300 transition-colors hover:border-red-400/70 disabled:opacity-40"
+        >
+          {actionBusy === 'clear' ? '删除中…' : '删除刮削'}
+        </button>
+        <button
+          onClick={deleteCover}
+          disabled={saving || !!actionBusy}
+          className="rounded-full border border-red-400/40 px-4 py-1.5 text-xs text-red-300 transition-colors hover:border-red-400/70 disabled:opacity-40"
+        >
+          {actionBusy === 'cover' ? '删除中…' : '删除封面'}
         </button>
         <span className="text-xs text-muted">修改过的字段会标记为用户所有，刮削不会覆盖</span>
         {msg ? <span className="text-xs text-red-400">{msg}</span> : null}

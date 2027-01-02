@@ -206,6 +206,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/works/{id}/play-check", s.handleStartPlayCheck)
 	mux.HandleFunc("POST /api/works/{id}/tags", s.handleMutateWorkTag)
 	mux.HandleFunc("POST /api/works/{id}/cover", s.handleWorkCover)
+	mux.HandleFunc("DELETE /api/works/{id}/cover", s.handleDeleteWorkCover)
+	mux.HandleFunc("POST /api/works/{id}/scrape/clear", s.handleClearWorkScrape)
 	mux.HandleFunc("POST /api/works/batch", s.handleBatchWorks)
 	mux.HandleFunc("POST /api/works/{id}/scrape/preview", s.handleScrapePreview)
 	mux.HandleFunc("POST /api/works/{id}/scrape/apply", s.handleScrapeApply)

@@ -296,11 +296,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (d.director.isNotEmpty && !d.persons.any((p) => p.role == 'director'))
         '导演 ${d.director}',
     ];
-    final meta = [
-      ...metaLead,
-      if (d.maker.isNotEmpty) d.maker,
-      ...metaTail,
-    ].join(' · ');
+    final meta = [...metaLead, ...metaTail].join(' · ');
     final playable = d.files
         .where((f) => f.valid != 0 && f.fileKind == 'video')
         .toList();
@@ -594,57 +590,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                 message: d.rating > 0
                                     ? '${ratingSourceLabel(d.ratingSource)} · ${d.rating.toStringAsFixed(1)} / ${ratingScale(d.ratingSource)}'
                                     : meta,
-                                child: Text.rich(
-                                  TextSpan(
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: VelaColors.muted,
-                                    ),
-                                    children: [
-                                      if (metaLead.isNotEmpty)
-                                        TextSpan(
-                                          text:
-                                              metaLead.join(' · ') +
-                                              (d.maker.isNotEmpty ||
-                                                      metaTail.isNotEmpty
-                                                  ? ' · '
-                                                  : ''),
-                                        ),
-                                      if (d.maker.isNotEmpty)
-                                        WidgetSpan(
-                                          alignment:
-                                              PlaceholderAlignment.baseline,
-                                          baseline: TextBaseline.alphabetic,
-                                          child: GestureDetector(
-                                            key: const ValueKey(
-                                              'work-maker-link',
-                                            ),
-                                            onTap: () => _openMaker(d.maker),
-                                            child: MouseRegion(
-                                              cursor: SystemMouseCursors.click,
-                                              child: Text(
-                                                d.maker,
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  color: VelaColors.fg,
-                                                  decoration:
-                                                      TextDecoration.underline,
-                                                  decorationColor:
-                                                      VelaColors.dim,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      if (d.maker.isNotEmpty &&
-                                          metaTail.isNotEmpty)
-                                        const TextSpan(text: ' · '),
-                                      if (metaTail.isNotEmpty)
-                                        TextSpan(text: metaTail.join(' · ')),
-                                      if (d.rating > 0 &&
-                                          ratingScale(d.ratingSource) == 5)
-                                        const TextSpan(text: ' /5 · JavDB'),
-                                    ],
+                                child: Text(
+                                  meta +
+                                      (d.rating > 0 &&
+                                              ratingScale(d.ratingSource) == 5
+                                          ? ' /5 · JavDB'
+                                          : ''),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: VelaColors.muted,
                                   ),
                                 ),
                               ),
@@ -890,9 +844,29 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               ],
             ),
           ),
+        if (d.maker.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  '片商',
+                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                ),
+                VelaTag(
+                  d.maker,
+                  key: const ValueKey('work-maker-link'),
+                  onTap: () => _openMaker(d.maker),
+                ),
+              ],
+            ),
+          ),
         for (final g in [
-          ('演员', persons),
           ('导演', directorPersons),
+          ('演员', persons),
           ('编剧', writerPersons),
         ])
           if (g.$2.isNotEmpty)

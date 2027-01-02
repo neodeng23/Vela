@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload, ZoomIn } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, Folder, FolderOpen, ImagePlus, Play, RefreshCw, Trash2, Upload, ZoomIn } from 'lucide-react'
 import {
   api,
   fmtDuration,
@@ -789,6 +789,14 @@ export default function FoldersPage() {
   const [coverDir, setCoverDir] = useState<FolderDir | null>(null)
   const [imageFileId, setImageFileId] = useState<number | null>(null)
   const [imageModal, setImageModal] = useState<{ kind: 'move' | 'rename' | 'delete'; file: FolderFile } | null>(null)
+  // 右下角「回到顶部」按钮：滚离顶部后才出现。
+  const [showBackTop, setShowBackTop] = useState(false)
+  useEffect(() => {
+    const onScroll = () => setShowBackTop(window.scrollY > 480)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
   const queryClient = useQueryClient()
   const activeLibs = filtered ? libraries.filter((l) => selected.includes(l.id)) : libraries
   const lib = activeLibs.find((l) => l.id === libId)
@@ -985,6 +993,7 @@ export default function FoldersPage() {
             {path ? (
               <button
                 type="button"
+                data-vela-back
                 onClick={() => {
                   const idx = path.lastIndexOf('/')
                   goPath(idx > 0 ? path.slice(0, idx) : '')
@@ -1206,6 +1215,17 @@ export default function FoldersPage() {
           />
         )
       ) : null}
+      <button
+        type="button"
+        aria-label="回到顶部"
+        title="回到顶部"
+        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        className={`fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-surface/95 text-fg shadow-lg transition-all hover:bg-surface2 ${
+          showBackTop ? 'opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
+        }`}
+      >
+        <ArrowUp className="h-5 w-5" />
+      </button>
     </div>
   )
 }

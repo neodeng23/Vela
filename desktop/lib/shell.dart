@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'platform_shell.dart';
@@ -531,79 +532,108 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
       closeWindow: () => _closeWindowNow(),
       isSyncRunning: _isSyncRunning,
     );
-    return ShellNavigationScope(
-      navigation: _shellNav,
-      child: AdminNavScope(
-        controller: _adminNav,
-        child: LibraryScopeScope(
-          scope: scope,
-          child: Scaffold(
-            body: Stack(
-              children: [
-                Column(
-                  children: [
-                    velaSelectionArea(
-                      _TopBar(
-                        tab: _shellNav.currentTab,
-                        canPop: _shellNav.canPopCurrent,
-                        onBack: () {
-                          if (hasOpenAppDialog) {
-                            dismissOpenAppDialogs();
-                          } else {
-                            _shellNav.popCurrent();
-                          }
-                        },
-                        onTab: (i) {
-                          if (hasOpenAppDialog) {
-                            dismissOpenAppDialogs();
-                            // 弹窗开着时点当前 tab 只关弹窗，不触发 selectTab 的「回根」。
-                            if (i == _shellNav.currentTab) return;
-                          }
-                          _shellNav.selectTab(i);
-                        },
-                        subtitle: widget.config.isStandalone ? '独立模式' : null,
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: _onShellKeyEvent,
+      child: ShellNavigationScope(
+        navigation: _shellNav,
+        child: AdminNavScope(
+          controller: _adminNav,
+          child: LibraryScopeScope(
+            scope: scope,
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  Column(
+                    children: [
+                      velaSelectionArea(
+                        _TopBar(
+                          tab: _shellNav.currentTab,
+                          canPop: _shellNav.canPopCurrent,
+                          onBack: () {
+                            if (hasOpenAppDialog) {
+                              dismissOpenAppDialogs();
+                            } else {
+                              _shellNav.popCurrent();
+                            }
+                          },
+                          onTab: (i) {
+                            if (hasOpenAppDialog) {
+                              dismissOpenAppDialogs();
+                              // 弹窗开着时点当前 tab 只关弹窗，不触发 selectTab 的「回根」。
+                              if (i == _shellNav.currentTab) return;
+                            }
+                            _shellNav.selectTab(i);
+                          },
+                          subtitle: widget.config.isStandalone ? '独立模式' : null,
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          if (constraints.maxWidth >= 900) {
-                            return Row(
-                              children: [
-                                if (_shellNav.currentTab ==
-                                    ShellNavigation.adminTabIndex)
-                                  const SideAdminRail()
-                                else
-                                  KeyedSubtree(
-                                    key: const ValueKey('library-side-rail'),
-                                    child: AnimatedSize(
-                                      duration: const Duration(
-                                        milliseconds: 200,
-                                      ),
-                                      alignment: Alignment.topLeft,
-                                      child: velaSelectionArea(
-                                        SideLibraryRail(
-                                          scope: scope,
-                                          expanded: !_sidebarCollapsed,
-                                          onToggleExpand: () {
-                                            setState(
-                                              () => _sidebarCollapsed =
-                                                  !_sidebarCollapsed,
-                                            );
-                                            unawaited(
-                                              DesktopStateStore.patch({
-                                                'sidebar_collapsed':
-                                                    _sidebarCollapsed,
-                                              }),
-                                            );
-                                          },
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            if (constraints.maxWidth >= 900) {
+                              return Row(
+                                children: [
+                                  if (_shellNav.currentTab ==
+                                      ShellNavigation.adminTabIndex)
+                                    const SideAdminRail()
+                                  else
+                                    KeyedSubtree(
+                                      key: const ValueKey('library-side-rail'),
+                                      child: AnimatedSize(
+                                        duration: const Duration(
+                                          milliseconds: 200,
+                                        ),
+                                        alignment: Alignment.topLeft,
+                                        child: velaSelectionArea(
+                                          SideLibraryRail(
+                                            scope: scope,
+                                            expanded: !_sidebarCollapsed,
+                                            onToggleExpand: () {
+                                              setState(
+                                                () => _sidebarCollapsed =
+                                                    !_sidebarCollapsed,
+                                              );
+                                              unawaited(
+                                                DesktopStateStore.patch({
+                                                  'sidebar_collapsed':
+                                                      _sidebarCollapsed,
+                                                }),
+                                              );
+                                            },
+                                          ),
                                         ),
                                       ),
                                     ),
+                                  const VerticalDivider(
+                                    width: 1,
+                                    thickness: 1,
+                                    color: VelaColors.line,
                                   ),
-                                const VerticalDivider(
-                                  width: 1,
-                                  thickness: 1,
+                                  Expanded(
+                                    child: _buildTabStacks(
+                                      api,
+                                      scope,
+                                      updateHost,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                if (_shellNav.currentTab ==
+                                    ShellNavigation.adminTabIndex)
+                                  velaSelectionArea(const TopAdminRail())
+                                else
+                                  velaSelectionArea(
+                                    KeyedSubtree(
+                                      key: const ValueKey('library-top-rail'),
+                                      child: LibraryRail(scope: scope),
+                                    ),
+                                  ),
+                                const Divider(
+                                  height: 1,
                                   color: VelaColors.line,
                                 ),
                                 Expanded(
@@ -615,51 +645,47 @@ class _ShellPageState extends State<ShellPage> with WindowListener {
                                 ),
                               ],
                             );
-                          }
-                          return Column(
-                            children: [
-                              if (_shellNav.currentTab ==
-                                  ShellNavigation.adminTabIndex)
-                                velaSelectionArea(const TopAdminRail())
-                              else
-                                velaSelectionArea(
-                                  KeyedSubtree(
-                                    key: const ValueKey('library-top-rail'),
-                                    child: LibraryRail(scope: scope),
-                                  ),
-                                ),
-                              const Divider(height: 1, color: VelaColors.line),
-                              Expanded(
-                                child: _buildTabStacks(api, scope, updateHost),
-                              ),
-                            ],
-                          );
-                        },
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                Positioned(
-                  right: 16,
-                  bottom: 16,
-                  child: TaskDock(
-                    api: api,
-                    onOpenTasks: () {
-                      _adminNav.openTab('jobs');
-                      _shellNav.selectTab(ShellNavigation.adminTabIndex);
-                    },
-                    onJobFinished: () {
-                      final scope = _scope;
-                      if (scope != null) unawaited(scope.load());
-                    },
+                    ],
                   ),
-                ),
-              ],
+                  Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: TaskDock(
+                      api: api,
+                      onOpenTasks: () {
+                        _adminNav.openTab('jobs');
+                        _shellNav.selectTab(ShellNavigation.adminTabIndex);
+                      },
+                      onJobFinished: () {
+                        final scope = _scope;
+                        if (scope != null) unawaited(scope.load());
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  KeyEventResult _onShellKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    if (hasOpenAppDialog) {
+      dismissOpenAppDialogs();
+      return KeyEventResult.handled;
+    }
+    return _shellNav.handleEscape()
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   Widget _buildTabStacks(

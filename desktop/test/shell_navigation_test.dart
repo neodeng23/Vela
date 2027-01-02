@@ -650,4 +650,83 @@ void main() {
       Error.throwWithStackTrace(bodyError!, bodyStack!);
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
+  testWidgets('Esc = 返回：顶部出现返回箭头时 Esc pop 当前 tab；根路由上 Esc 无动作', (tester) async {
+    final env = await _startMockEnv();
+    final server = env.server;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+
+    Object? bodyError;
+    StackTrace? bodyStack;
+    try {
+      await tester
+          .runAsync(() async {
+            try {
+              await _pumpShell(tester, env.base);
+              expect(tester.takeException(), isNull);
+              final shellNav = ShellNavigationScope.maybeOf(
+                tester.element(find.byKey(shellTabButtonKey(0))),
+              )!;
+
+              // 根路由没有返回箭头：Esc 什么也不做。
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await _pumpReal(tester, 200);
+              expect(tester.takeException(), isNull);
+              expect(shellNav.canPopCurrent, isFalse);
+
+              // 内容 tab 进详情页：顶栏出现返回箭头 → Esc 等同点它。
+              await tester.tap(find.byKey(shellTabButtonKey(1)));
+              await _waitFor(
+                tester,
+                () => find.byType(FoldersPage).evaluate().isNotEmpty,
+              );
+              await _pumpReal(tester, 400);
+              unawaited(
+                Navigator.of(tester.element(find.byType(FoldersPage))).push(
+                  velaPageRoute<void>(
+                    builder: (_) =>
+                        const Scaffold(body: Center(child: Text('占位详情'))),
+                  ),
+                ),
+              );
+              await _waitFor(
+                tester,
+                () => find.text('占位详情').evaluate().isNotEmpty,
+              );
+              await _pumpReal(tester, 300);
+              expect(shellNav.canPopCurrent, isTrue);
+              expect(find.byType(VelaBackButton), findsOneWidget);
+
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              final deadline = DateTime.now().add(const Duration(seconds: 5));
+              while (DateTime.now().isBefore(deadline) &&
+                  find
+                      .text('占位详情', skipOffstage: false)
+                      .evaluate()
+                      .isNotEmpty) {
+                await Future<void>.delayed(const Duration(milliseconds: 20));
+                await tester.pump(const Duration(milliseconds: 50));
+              }
+              expect(tester.takeException(), isNull);
+              expect(find.text('占位详情', skipOffstage: false), findsNothing);
+              expect(shellNav.canPopCurrent, isFalse);
+              expect(find.byType(VelaBackButton), findsNothing);
+            } catch (e, st) {
+              bodyError = e;
+              bodyStack = st;
+            } finally {
+              await _cleanUpShell(tester, server);
+            }
+          })
+          .timeout(const Duration(seconds: 60));
+    } finally {
+      await server.close(force: true);
+    }
+
+    expect(tester.takeException(), isNull);
+    if (bodyError != null) {
+      Error.throwWithStackTrace(bodyError!, bodyStack!);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

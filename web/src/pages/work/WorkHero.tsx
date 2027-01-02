@@ -100,8 +100,8 @@ export function WorkHero({
   const people = groupWorkPersons(work.persons)
   const directors = people.directors
   const personGroups = [
-    { label: '演员', list: people.cast },
     { label: '导演', list: people.directors },
+    { label: '演员', list: people.cast },
     { label: '编剧', list: people.writers },
   ].filter((g) => g.list.length > 0)
   const resumePosition = work.progress && !work.progress.finished
@@ -164,16 +164,6 @@ export function WorkHero({
               </span>
             ) : null}
             {work.duration_sec ? <span>{fmtDuration(work.duration_sec)}</span> : null}
-            {work.maker ? (
-              <Link
-                to="/maker"
-                search={{ name: work.maker }}
-                title="查看该片商的全部作品"
-                className="transition-colors hover:text-fg"
-              >
-                {work.maker}
-              </Link>
-            ) : null}
             {work.series_name ? <span>{work.series_name}</span> : null}
             {work.director && directors.length === 0 ? <span>导演 {work.director}</span> : null}
           </div>
@@ -309,6 +299,19 @@ export function WorkHero({
                     {t.name}
                   </Link>
                 ))}
+            </div>
+          ) : null}
+          {work.maker ? (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-dim">片商</span>
+              <Link
+                to="/maker"
+                search={{ name: work.maker }}
+                title="查看该片商的全部作品"
+                className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
+              >
+                {work.maker}
+              </Link>
             </div>
           ) : null}
           {personGroups.map((g) => (

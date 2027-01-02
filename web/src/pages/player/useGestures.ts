@@ -276,6 +276,7 @@ export function useGestures({
       if (el && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable)) return
       const k = e.key
       if (k === 'Escape' && webFullscreen) {
+        e.preventDefault()
         setWebFullscreen(false)
         return
       }

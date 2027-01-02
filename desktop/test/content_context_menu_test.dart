@@ -8,6 +8,7 @@ import 'package:vela_desktop/api.dart';
 import 'package:vela_desktop/desktop_state.dart';
 import 'package:vela_desktop/library_scope.dart';
 import 'package:vela_desktop/pages/folders_page.dart';
+import 'package:vela_desktop/shell_navigation.dart';
 import 'package:vela_desktop/theme.dart';
 import 'package:vela_desktop/widgets.dart';
 
@@ -214,7 +215,11 @@ Future<void> _waitUntil(
   await tester.pump();
 }
 
-Future<void> _openFoldersPage(WidgetTester tester, _MockState mock) async {
+Future<void> _openFoldersPage(
+  WidgetTester tester,
+  _MockState mock, {
+  ShellNavigation? nav,
+}) async {
   final dir = Directory.systemTemp.createTempSync('vela_ctx_menu_test_');
   DesktopStateStore.debugPathOverride =
       '${dir.path}${Platform.pathSeparator}desktop_state.json';
@@ -234,14 +239,13 @@ Future<void> _openFoldersPage(WidgetTester tester, _MockState mock) async {
   addTearDown(api.close);
   final scope = LibraryScope(api);
   await scope.load();
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: buildVelaTheme(),
-      home: Scaffold(
-        body: velaSelectionArea(FoldersPage(api: api, scope: scope)),
-      ),
-    ),
+  Widget page = Scaffold(
+    body: velaSelectionArea(FoldersPage(api: api, scope: scope)),
   );
+  if (nav != null) {
+    page = ShellNavigationScope(navigation: nav, child: page);
+  }
+  await tester.pumpWidget(MaterialApp(theme: buildVelaTheme(), home: page));
   await _waitUntil(tester, () => find.text('片A').evaluate().isNotEmpty);
   await _pumpReal(tester, 300);
 }
@@ -331,6 +335,38 @@ void main() {
 
       expect(find.text('退出批量'), findsOneWidget);
       expect(find.text('已选 1 项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpReal(tester, 100);
+    });
+  });
+
+  testWidgets('多选模式下 Esc 退出多选（经 ShellNavigation.handleEscape 级联）', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final mock = _MockState();
+      final nav = ShellNavigation(initialTab: 1);
+      addTearDown(nav.dispose);
+      await _openFoldersPage(tester, mock, nav: nav);
+
+      // 进入多选前：没有页面模式拦截器，也没返回栈 → 不消费 Esc。
+      expect(nav.handleEscape(), isFalse);
+
+      await _rightClick(tester, find.text('片A'));
+      await tester.tap(find.text('多选'));
+      await _pumpReal(tester, 300);
+      expect(find.text('退出批量'), findsOneWidget);
+      expect(find.text('已选 1 项'), findsOneWidget);
+
+      // Esc 被页面多选拦截器消费 → 退出多选、清空选择。
+      expect(nav.handleEscape(), isTrue);
+      await _pumpReal(tester, 300);
+      expect(find.text('退出批量'), findsNothing);
+      expect(find.text('已选 1 项'), findsNothing);
+
+      // 退出后不再拦截。
+      expect(nav.handleEscape(), isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await _pumpReal(tester, 100);

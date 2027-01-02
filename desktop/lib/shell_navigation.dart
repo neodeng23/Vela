@@ -89,6 +89,30 @@ class ShellNavigation extends ChangeNotifier {
     tabNavigator(_currentTab)?.maybePop();
   }
 
+  /// Esc 级联：页面内模式（如内容页/演员页的多选）注册的拦截器先跑，返回
+  /// true 表示已消费这次 Esc（例如退出多选）；都不吃时回退到「顶部有返回
+  /// 箭头 = 返回」——和点顶部返回箭头一样 pop 当前 tab 的栈。
+  final List<bool Function()> _escapeHandlers = <bool Function()>[];
+
+  void addEscapeHandler(bool Function() handler) {
+    _escapeHandlers.add(handler);
+  }
+
+  void removeEscapeHandler(bool Function() handler) {
+    _escapeHandlers.remove(handler);
+  }
+
+  bool handleEscape() {
+    for (final h in _escapeHandlers.reversed.toList()) {
+      if (h()) return true;
+    }
+    if (canPopCurrent) {
+      popCurrent();
+      return true;
+    }
+    return false;
+  }
+
   void popToRoot(int index) {
     tabNavigator(index)?.popUntil((r) => r.isFirst);
   }

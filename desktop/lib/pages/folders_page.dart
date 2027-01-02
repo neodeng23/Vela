@@ -14,6 +14,7 @@ import 'work_page.dart';
 import 'work/work_scrape_dialog.dart';
 import 'folder_image_lightbox.dart';
 import 'series_page.dart';
+import '../shell_navigation.dart';
 import '../tag_filter.dart';
 
 class FoldersPage extends StatefulWidget {
@@ -51,6 +52,8 @@ class _FoldersPageState extends State<FoldersPage> {
   late bool _worksMode;
   final ScrollController _worksScrollCtrl = ScrollController();
   final ScrollController _folderScrollCtrl = ScrollController();
+  // 右下角「回到顶部」按钮：滚离顶部超过阈值才显示。
+  final ValueNotifier<bool> _showBackTop = ValueNotifier<bool>(false);
   late final _ContentWorksController _worksCtrl = _ContentWorksController(
     widget.api,
   );
@@ -61,6 +64,7 @@ class _FoldersPageState extends State<FoldersPage> {
   bool _deleting = false;
   bool _ctxBusy = false;
   LibraryScope? _boundScope;
+  ShellNavigation? _shellNav;
   bool _started = false;
   String _lastFilterSig = '';
   int _folderLoadSeq = 0;
@@ -73,12 +77,20 @@ class _FoldersPageState extends State<FoldersPage> {
     _worksMode = widget.initialWorksMode;
     _lastFilterSig = _worksFilterSig;
     _worksScrollCtrl.addListener(_onWorksScroll);
+    _worksScrollCtrl.addListener(_syncBackTop);
+    _folderScrollCtrl.addListener(_syncBackTop);
     _worksCtrl.addListener(_onWorksCtrlFilterChanged);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final nav = ShellNavigationScope.maybeOf(context);
+    if (!identical(nav, _shellNav)) {
+      _shellNav?.removeEscapeHandler(_onEscape);
+      _shellNav = nav;
+      nav?.addEscapeHandler(_onEscape);
+    }
     final effective = widget.scope ?? LibraryScopeScope.maybeOf(context);
     if (!identical(effective, _boundScope)) {
       _boundScope?.removeListener(_onScope);
@@ -92,17 +104,44 @@ class _FoldersPageState extends State<FoldersPage> {
     }
   }
 
+  // Esc 退出多选模式（Shell 的 Esc 级联先问页面内模式）。
+  bool _onEscape() {
+    if (!_selecting) return false;
+    _toggleSelecting();
+    return true;
+  }
+
   @override
   void dispose() {
+    _shellNav?.removeEscapeHandler(_onEscape);
     _boundScope?.removeListener(_onScope);
     _searchTimer?.cancel();
     _searchCtrl.dispose();
     _worksScrollCtrl.removeListener(_onWorksScroll);
+    _worksScrollCtrl.removeListener(_syncBackTop);
+    _folderScrollCtrl.removeListener(_syncBackTop);
     _worksCtrl.removeListener(_onWorksCtrlFilterChanged);
     _worksScrollCtrl.dispose();
     _folderScrollCtrl.dispose();
+    _showBackTop.dispose();
     _worksCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncBackTop() {
+    final ctrl = _worksMode ? _worksScrollCtrl : _folderScrollCtrl;
+    final show = ctrl.hasClients && ctrl.offset > 480;
+    if (_showBackTop.value != show) _showBackTop.value = show;
+  }
+
+  void _scrollToTop() {
+    final ctrl = _worksMode ? _worksScrollCtrl : _folderScrollCtrl;
+    if (!ctrl.hasClients) return;
+    ctrl.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+    );
   }
 
   // 滑到底自动加载下一页（不需要手点「加载更多」）
@@ -233,6 +272,7 @@ class _FoldersPageState extends State<FoldersPage> {
     } else if (_libId > 0) {
       _load(_path);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncBackTop());
   }
 
   void _onSearchChanged(String v) {
@@ -751,11 +791,44 @@ class _FoldersPageState extends State<FoldersPage> {
 
   @override
   Widget build(BuildContext context) {
-    return IndexedStack(
-      index: _worksMode ? 0 : 1,
+    return Stack(
       children: [
-        _buildWorksScrollView(context),
-        _buildFoldersScrollView(context),
+        IndexedStack(
+          index: _worksMode ? 0 : 1,
+          children: [
+            _buildWorksScrollView(context),
+            _buildFoldersScrollView(context),
+          ],
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _showBackTop,
+            builder: (context, show, _) {
+              if (!show) return const SizedBox.shrink();
+              return Material(
+                color: VelaColors.surface2,
+                shape: const CircleBorder(),
+                elevation: 4,
+                child: InkWell(
+                  key: const ValueKey('folders-back-to-top'),
+                  customBorder: const CircleBorder(),
+                  onTap: _scrollToTop,
+                  child: const SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Icon(
+                      Icons.arrow_upward,
+                      size: 20,
+                      color: VelaColors.fg,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

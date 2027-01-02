@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { TaskDock } from './TaskDock'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
@@ -253,6 +253,24 @@ function readSidebarCollapsed(): boolean {
 export function Shell() {
   const pathname = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
+  // Esc = 返回：页面顶部有「返回」按钮（data-vela-back）时，Esc 等同点击它。
+  // 弹窗（role=dialog）或其他自己处理 Esc 的地方（灯箱、播放器网页全屏）先走，
+  // 所以延到下一个宏任务再确认没有 defaultPrevented / 弹窗还开着才返回。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const t = e.target as HTMLElement | null
+      if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return
+      window.setTimeout(() => {
+        if (e.defaultPrevented) return
+        if (document.querySelector('[role="dialog"]')) return
+        const back = document.querySelector<HTMLElement>('[data-vela-back]')
+        if (back && !back.hasAttribute('disabled')) back.click()
+      }, 0)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const toggleSidebar = () =>
     setSidebarCollapsed((v) => {
       const next = !v
@@ -597,18 +615,20 @@ export function ContinueCard({
       ? Math.min(100, Math.round((item.position_sec / item.duration_sec) * 100))
       : 0
   // 剧集单集：不进单集详情页，直接打开所属剧集页并续播这一集（?episode=<work id>）。
+  // 注意：TanStack Router 会把字符串 search 值 JSON 序列化（'1' → %221%22），
+  // 而页面用 URLSearchParams 直接读原始数字，所以这里必须传 number。
   const asEpisode = item.kind === 'episode' && (item.series_id ?? 0) > 0
   const linkProps = asEpisode
     ? {
         to: '/series/$seriesId' as const,
         params: { seriesId: String(item.series_id) },
-        search: { episode: String(item.work_id) },
+        search: { episode: item.work_id },
       }
     : {
         to: '/work/$workId' as const,
         params: { workId: String(item.work_id) },
         // 与 Flutter 一致：继续观看点进去直接开播（详情页 + 自动播放）。
-        search: { autoplay: '1' },
+        search: { autoplay: 1 },
       }
   return (
     <Link

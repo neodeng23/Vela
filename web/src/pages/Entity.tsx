@@ -204,6 +204,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
         <button
           type="button"
+          data-vela-back
           onClick={goBack}
           className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
         >

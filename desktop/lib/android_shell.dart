@@ -294,99 +294,125 @@ class _AndroidShellState extends State<AndroidShell> {
       },
       child: ShellNavigationScope(
         navigation: _shellNav,
-        child: LibraryScopeScope(
-          scope: scope,
-          child: Scaffold(
-            body: Stack(
-              children: [
-                Column(
-                  children: [
-                    SafeArea(
-                      bottom: false,
-                      child: _AndroidTopBar(
-                        tab: _shellNav.currentTab,
-                        canPop: _shellNav.canPopCurrent,
-                        onBack: _onBack,
-                        // Tabs live in the top bar only when there is no
-                        // bottom navigation (wide layout).
-                        showTabs: !_isNarrow(context),
-                        onTab: _shellNav.selectTab,
-                        railHidden: _railHidden,
-                        onToggleRail: _isNarrow(context)
-                            ? null
-                            : () => setState(() => _railHidden = !_railHidden),
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: _onShellKeyEvent,
+          child: LibraryScopeScope(
+            scope: scope,
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  Column(
+                    children: [
+                      SafeArea(
+                        bottom: false,
+                        child: _AndroidTopBar(
+                          tab: _shellNav.currentTab,
+                          canPop: _shellNav.canPopCurrent,
+                          onBack: _onBack,
+                          // Tabs live in the top bar only when there is no
+                          // bottom navigation (wide layout).
+                          showTabs: !_isNarrow(context),
+                          onTab: _shellNav.selectTab,
+                          railHidden: _railHidden,
+                          onToggleRail: _isNarrow(context)
+                              ? null
+                              : () =>
+                                    setState(() => _railHidden = !_railHidden),
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          // Same breakpoint as the top bar / bottom bar
-                          // decision (_isNarrow).
-                          final narrow = _isNarrow(context);
-                          if (!narrow) {
-                            return Row(
-                              children: [
-                                // 顶栏图标可把左侧媒体库栏整个隐藏（不是折叠成
-                                // 窄图标栏）：隐藏后内容区占满全宽。
-                                if (!_railHidden) ...[
-                                  velaSelectionArea(
-                                    KeyedSubtree(
-                                      key: const ValueKey('library-side-rail'),
-                                      child: SideLibraryRail(
-                                        scope: scope,
-                                        expanded: true,
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            // Same breakpoint as the top bar / bottom bar
+                            // decision (_isNarrow).
+                            final narrow = _isNarrow(context);
+                            if (!narrow) {
+                              return Row(
+                                children: [
+                                  // 顶栏图标可把左侧媒体库栏整个隐藏（不是折叠成
+                                  // 窄图标栏）：隐藏后内容区占满全宽。
+                                  if (!_railHidden) ...[
+                                    velaSelectionArea(
+                                      KeyedSubtree(
+                                        key: const ValueKey(
+                                          'library-side-rail',
+                                        ),
+                                        child: SideLibraryRail(
+                                          scope: scope,
+                                          expanded: true,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const VerticalDivider(
-                                    width: 1,
-                                    thickness: 1,
-                                    color: VelaColors.line,
-                                  ),
+                                    const VerticalDivider(
+                                      width: 1,
+                                      thickness: 1,
+                                      color: VelaColors.line,
+                                    ),
+                                  ],
+                                  Expanded(child: _tabStacks(api, scope)),
                                 ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                velaSelectionArea(
+                                  KeyedSubtree(
+                                    key: const ValueKey('library-top-rail'),
+                                    child: LibraryRail(scope: scope),
+                                  ),
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  color: VelaColors.line,
+                                ),
                                 Expanded(child: _tabStacks(api, scope)),
                               ],
                             );
-                          }
-                          return Column(
-                            children: [
-                              velaSelectionArea(
-                                KeyedSubtree(
-                                  key: const ValueKey('library-top-rail'),
-                                  child: LibraryRail(scope: scope),
-                                ),
-                              ),
-                              const Divider(height: 1, color: VelaColors.line),
-                              Expanded(child: _tabStacks(api, scope)),
-                            ],
-                          );
-                        },
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                Positioned(
-                  right: 16,
-                  bottom: 88,
-                  child: TaskDock(
-                    api: api,
-                    onOpenTasks: _openAdminInBrowser,
-                    onJobFinished: () => unawaited(scope.load()),
+                    ],
                   ),
-                ),
-              ],
+                  Positioned(
+                    right: 16,
+                    bottom: 88,
+                    child: TaskDock(
+                      api: api,
+                      onOpenTasks: _openAdminInBrowser,
+                      onJobFinished: () => unawaited(scope.load()),
+                    ),
+                  ),
+                ],
+              ),
+              bottomNavigationBar: _isNarrow(context)
+                  ? ShellBottomNav(
+                      tab: _shellNav.currentTab,
+                      tabs: ShellNavigation.tabsWithoutAdmin,
+                      onTab: _shellNav.selectTab,
+                    )
+                  : null,
             ),
-            bottomNavigationBar: _isNarrow(context)
-                ? ShellBottomNav(
-                    tab: _shellNav.currentTab,
-                    tabs: ShellNavigation.tabsWithoutAdmin,
-                    onTab: _shellNav.selectTab,
-                  )
-                : null,
           ),
         ),
       ),
     );
+  }
+
+  /// Esc = 返回：先让页面内模式（多选）拦，再回退到「顶部有返回箭头 =
+  /// 返回」（弹窗开着时先关弹窗，与顶部返回箭头一致）。
+  KeyEventResult _onShellKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    if (hasOpenAppDialog) {
+      dismissOpenAppDialogs();
+      return KeyEventResult.handled;
+    }
+    return _shellNav.handleEscape()
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   /// Wide = the rail is on the side and the tabs sit in the top bar;

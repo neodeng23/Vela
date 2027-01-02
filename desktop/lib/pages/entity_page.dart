@@ -7,6 +7,7 @@ import '../file_picker.dart';
 import '../library_scope.dart';
 import '../tag_filter.dart';
 import '../models.dart';
+import '../shell_navigation.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'work_page.dart';
@@ -56,6 +57,7 @@ class _EntityPageState extends State<EntityPage> {
   final ScrollController _scrollCtrl = ScrollController();
   bool _loadingMore = false;
   LibraryScope? _scope;
+  ShellNavigation? _shellNav;
   bool _started = false;
   final Set<int> _tagFilterIds = <int>{};
   List<Tag> _contentTags = const [];
@@ -72,6 +74,12 @@ class _EntityPageState extends State<EntityPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final nav = ShellNavigationScope.maybeOf(context);
+    if (!identical(nav, _shellNav)) {
+      _shellNav?.removeEscapeHandler(_onEscape);
+      _shellNav = nav;
+      nav?.addEscapeHandler(_onEscape);
+    }
     final scope = LibraryScopeScope.maybeOf(context);
     final changed = !identical(scope, _scope);
     if (changed) {
@@ -88,8 +96,16 @@ class _EntityPageState extends State<EntityPage> {
     }
   }
 
+  // Esc 退出多选模式（Shell 的 Esc 级联先问页面内模式）。
+  bool _onEscape() {
+    if (!_selecting) return false;
+    _toggleSelecting();
+    return true;
+  }
+
   @override
   void dispose() {
+    _shellNav?.removeEscapeHandler(_onEscape);
     _scope?.removeListener(_onScopeChanged);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();

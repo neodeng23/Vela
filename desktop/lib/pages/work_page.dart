@@ -560,6 +560,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                                     color: VelaColors.dim,
                                   ),
                                 ),
+                              // 没有任何 ok 刮削记录 → 库级「刮削」会重新刮这部。
+                              if (!d.scrapeRecords.any((r) => r.status == 'ok'))
+                                const VelaTag('未刮削'),
                             ],
                           ),
                           const SizedBox(height: 8),

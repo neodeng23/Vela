@@ -112,3 +112,10 @@ body {
 .vela-progress-indeterminate {
   animation: vela-progress-indeterminate 1.35s ease-in-out infinite;
 }
+
+/* 内容页右下角「回到顶部」：TaskDock 浮窗出现时往上让开，避免两个圆钮叠在一起。 */
+@media (min-width: 768px) {
+  body:has([data-task-dock]) .back-to-top {
+    bottom: 5.5rem;
+  }
+}

@@ -15,6 +15,7 @@ import 'work/work_scrape_dialog.dart';
 import 'folder_image_lightbox.dart';
 import 'series_page.dart';
 import '../shell_navigation.dart';
+import '../task_wake.dart';
 import '../tag_filter.dart';
 
 class FoldersPage extends StatefulWidget {
@@ -791,45 +792,50 @@ class _FoldersPageState extends State<FoldersPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        IndexedStack(
-          index: _worksMode ? 0 : 1,
-          children: [
-            _buildWorksScrollView(context),
-            _buildFoldersScrollView(context),
-          ],
-        ),
-        Positioned(
-          right: 16,
-          bottom: 16,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: _showBackTop,
-            builder: (context, show, _) {
-              if (!show) return const SizedBox.shrink();
-              return Material(
-                color: VelaColors.surface2,
-                shape: const CircleBorder(),
-                elevation: 4,
-                child: InkWell(
-                  key: const ValueKey('folders-back-to-top'),
-                  customBorder: const CircleBorder(),
-                  onTap: _scrollToTop,
-                  child: const SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Icon(
-                      Icons.arrow_upward,
-                      size: 20,
-                      color: VelaColors.fg,
+    // 右下角「回到顶部」：TaskDock 浮窗出现时往上让开（36 高 + 16 边距 + 间隙），
+    // 两个圆角浮钮不叠在一起。
+    return ValueListenableBuilder<bool>(
+      valueListenable: taskDockVisible,
+      builder: (context, dockVisible, _) => Stack(
+        children: [
+          IndexedStack(
+            index: _worksMode ? 0 : 1,
+            children: [
+              _buildWorksScrollView(context),
+              _buildFoldersScrollView(context),
+            ],
+          ),
+          Positioned(
+            right: 16,
+            bottom: dockVisible ? 72 : 16,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _showBackTop,
+              builder: (context, show, _) {
+                if (!show) return const SizedBox.shrink();
+                return Material(
+                  color: VelaColors.surface2,
+                  shape: const CircleBorder(),
+                  elevation: 4,
+                  child: InkWell(
+                    key: const ValueKey('folders-back-to-top'),
+                    customBorder: const CircleBorder(),
+                    onTap: _scrollToTop,
+                    child: const SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Icon(
+                        Icons.arrow_upward,
+                        size: 20,
+                        color: VelaColors.fg,
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

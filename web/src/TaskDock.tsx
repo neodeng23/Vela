@@ -156,7 +156,7 @@ export function TaskDock() {
         : ''
     const Icon = hasActive ? Loader2 : RecentIcon
     return (
-      <div className="fixed bottom-20 right-3 z-50 md:bottom-4 md:right-4">
+      <div data-task-dock="collapsed" className="fixed bottom-20 right-3 z-50 md:bottom-4 md:right-4">
         <div className="flex max-w-[calc(100vw-24px)] items-center rounded-full border border-white/15 bg-surface/95 text-xs text-fg shadow-2xl backdrop-blur">
           <button
             type="button"
@@ -187,7 +187,7 @@ export function TaskDock() {
   }
 
   return (
-    <div className="fixed bottom-20 right-3 z-50 w-[min(340px,calc(100vw-24px))] md:bottom-4 md:right-4">
+    <div data-task-dock="expanded" className="fixed bottom-20 right-3 z-50 w-[min(340px,calc(100vw-24px))] md:bottom-4 md:right-4">
       <div className="overflow-hidden rounded-2xl border border-white/15 bg-surface/95 shadow-2xl backdrop-blur">
         <div className="flex items-center gap-2 border-b border-white/[0.06] px-3.5 py-2.5">
           {active.length > 0 ? (

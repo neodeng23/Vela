@@ -147,6 +147,14 @@ export function WorkHero({
             {work.kind && work.kind !== 'jav' ? <span className="rounded bg-white/10 px-2 py-0.5 text-fg">{KIND_LABELS[work.kind] ?? work.kind}</span> : null}
             {work.jav_number ? <span className="font-mono tracking-normal">{work.jav_number}</span> : null}
             {work.region_label ? <span>{work.region_label}</span> : null}
+            {(work.scrape_records ?? []).every((r) => r.status !== 'ok') ? (
+              <span
+                title="没有成功的刮削记录，库页「刮削」会重新刮这部"
+                className="rounded bg-white/[0.06] px-2 py-0.5 text-dim"
+              >
+                未刮削
+              </span>
+            ) : null}
           </div>
           <h1 className="text-2xl font-bold leading-tight tracking-tight md:text-[34px]">
             {work.kind === 'episode' && work.series_title ? `${work.series_title} · ${work.title}` : work.title}

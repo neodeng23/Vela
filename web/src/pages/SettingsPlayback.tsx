@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, RotateCcw, Save } from 'lucide-react'
+import { useEscapeHandler } from '../escape'
 import { DEFAULT_PREFS, loadPlayPrefs, resetPlayPrefs, savePlayPrefs, type PlayPrefs } from '../prefs'
 
 const label = 'text-sm font-medium'
@@ -9,6 +10,13 @@ const selectCls = 'h-9 rounded-lg border border-white/10 bg-bg px-3 text-sm outl
 
 export default function SettingsPlaybackPage() {
   const [prefs, setPrefs] = useState<PlayPrefs>(() => loadPlayPrefs())
+  const navigate = useNavigate()
+  // Esc = 回管理台（等同左上角「管理台」链接）。
+  useEscapeHandler(({ fromField }) => {
+    if (fromField) return false
+    void navigate({ to: '/admin' })
+    return true
+  })
   const [msg, setMsg] = useState('')
   const set = <K extends keyof PlayPrefs>(k: K, v: PlayPrefs[K]) => setPrefs((p) => ({ ...p, [k]: v }))
 

@@ -131,6 +131,9 @@ export function WorkPage() {
   const [webFullscreen, setWebFullscreen] = useState(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  // useAppBack 注册 Esc 处理（有 hook）——必须放在下面的 loading 早退之前，
+  // 否则 loading → 有数据两次渲染的 hook 数量不同，React 报 #310。
+  const goBack = useAppBack('/')
   const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
 
   useEffect(() => {
@@ -208,14 +211,12 @@ export function WorkPage() {
     setPlayerFileId(0)
     setWebFullscreen(false)
   }
-  const goBack = useAppBack('/')
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
         <button
           type="button"
-          data-vela-back
           onClick={goBack}
           className="flex h-8 items-center gap-1 rounded-full border border-white/10 bg-surface px-3 transition-colors hover:border-white/25 hover:text-fg"
         >

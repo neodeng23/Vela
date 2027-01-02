@@ -25,6 +25,7 @@ import { MakerFilterBar } from '../MakerFilter'
 import { ScrapeDialog } from '../Scrape'
 import { useSyncUrlQuery } from '../urlSync'
 import { ImageLightbox } from './ImageLightbox'
+import { useEscapeHandler } from '../escape'
 import { RenameFileDialog } from './work/RenameFileDialog'
 import { MoveFileDialog } from './work/MoveFileDialog'
 import { DeleteFileDialog } from './work/DeleteFileDialog'
@@ -923,6 +924,13 @@ export default function FoldersPage() {
     setMode(next)
     syncUrl(libId, next === 'works' ? '' : path, next)
   }
+  // Esc = 文件夹模式返回上一级（等同目录条上的「返回上一级」按钮）。
+  useEscapeHandler(({ fromField }) => {
+    if (fromField || mode !== 'folders' || !path) return false
+    const idx = path.lastIndexOf('/')
+    goPath(idx > 0 ? path.slice(0, idx) : '')
+    return true
+  })
 
   return (
     <div>
@@ -993,7 +1001,6 @@ export default function FoldersPage() {
             {path ? (
               <button
                 type="button"
-                data-vela-back
                 onClick={() => {
                   const idx = path.lastIndexOf('/')
                   goPath(idx > 0 ? path.slice(0, idx) : '')
@@ -1220,7 +1227,7 @@ export default function FoldersPage() {
         aria-label="回到顶部"
         title="回到顶部"
         onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-        className={`fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-surface/95 text-fg shadow-lg transition-all hover:bg-surface2 ${
+        className={`back-to-top fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-surface/95 text-fg shadow-lg transition-all hover:bg-surface2 ${
           showBackTop ? 'opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
         }`}
       >

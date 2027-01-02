@@ -191,3 +191,114 @@ func TestDeleteWorkCover(t *testing.T) {
 		t.Errorf("404 body = %s", rec.Body.String())
 	}
 }
+
+// A failure halfway through the clear must roll everything back: if the
+// scrape_record delete failed while the fields were already cleared, the work
+// would look unscraped yet keep its ok record and never be picked up by a
+// library rescrape again.
+func TestClearWorkScrapeRollsBackOnFailure(t *testing.T) {
+	s, db := newTestServer(t)
+	now := model.Now()
+	lib := mustInsert(t, db, `INSERT INTO library (name, kind, source, root_cid, created_at) VALUES ('J','jav','115','root',?)`, now)
+	wid := mustInsert(t, db, `INSERT INTO work (kind, jav_number, title, maker, field_owners, created_at, updated_at)
+		VALUES ('jav','ABC-123','刮削标题','maker','{"title":"scrape:javdb"}',?,?)`, now, now)
+	mustInsert(t, db, `INSERT INTO media_file (library_id, work_id, file_kind, file_name, relative_path, size_bytes, valid, created_at) VALUES (?,?,'video','ABC-123.mp4','ABC-123.mp4',0,1,?)`, lib, wid, now)
+	pid := mustInsert(t, db, `INSERT INTO person (name, normalized_name, kind, updated_at, created_at) VALUES ('某演员','某演员','person',?,?)`, now, now)
+	mustInsert(t, db, `INSERT INTO work_person (work_id, person_id, role) VALUES (?,?,'actress')`, wid, pid)
+	tid := mustInsert(t, db, `INSERT INTO tag (name, normalized_name) VALUES ('标签A','标签a')`)
+	mustInsert(t, db, `INSERT INTO work_tag (work_id, tag_id, source) VALUES (?,?,'user')`, wid, tid)
+	mustInsert(t, db, `INSERT INTO scrape_record (work_id, source, status, scraped_at) VALUES (?,'javdb','ok',?)`, wid, now)
+
+	if _, err := db.Exec(`CREATE TRIGGER fail_scrape_record BEFORE DELETE ON scrape_record BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/works/%d/scrape/clear", wid), nil)
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("clear scrape with failing delete = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	var title, maker, owners string
+	if err := db.QueryRow(`SELECT title, maker, field_owners FROM work WHERE id=?`, wid).Scan(&title, &maker, &owners); err != nil {
+		t.Fatal(err)
+	}
+	if title != "刮削标题" || maker != "maker" || owners != `{"title":"scrape:javdb"}` {
+		t.Errorf("partial clear left behind: title=%q maker=%q owners=%q", title, maker, owners)
+	}
+	for _, q := range []string{
+		`SELECT COUNT(*) FROM work_person WHERE work_id = ?`,
+		`SELECT COUNT(*) FROM work_tag WHERE work_id = ?`,
+		`SELECT COUNT(*) FROM scrape_record WHERE work_id = ?`,
+	} {
+		var n int
+		if err := db.QueryRow(q, wid).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s = %d (err %v), want 1 after rollback", q, n, err)
+		}
+	}
+
+	// Removing the obstacle makes the same call succeed.
+	if _, err := db.Exec(`DROP TRIGGER fail_scrape_record`); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/works/%d/scrape/clear", wid), nil)
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear scrape after drop trigger = %d %s", rec.Code, rec.Body.String())
+	}
+	_ = db.QueryRow(`SELECT title FROM work WHERE id=?`, wid).Scan(&title)
+	if title != "ABC-123" {
+		t.Errorf("title = %q, want ABC-123", title)
+	}
+}
+
+// Same for the cover: a failure on a later image must leave every row, file
+// and field owner untouched (files are only removed after the commit).
+func TestDeleteWorkCoverRollsBackOnFailure(t *testing.T) {
+	s, db := newTestServer(t)
+	s.dataDir = t.TempDir()
+	now := model.Now()
+	wid := mustInsert(t, db, `INSERT INTO work (kind, title, field_owners, created_at, updated_at) VALUES ('movie','W','{"cover":"user","title":"scrape:tmdb"}',?,?)`, now, now)
+	write := func(rel string) {
+		full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poster, still := "images/work_1/poster.jpg", "images/work_1/still.jpg"
+	write(poster)
+	write(still)
+	if _, err := db.Exec(`INSERT INTO image (kind, work_id, path, created_at) VALUES ('poster', ?, ?, ?)`, wid, poster, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image (kind, work_id, path, created_at) VALUES ('still', ?, ?, ?)`, wid, still, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER fail_still BEFORE DELETE ON image WHEN OLD.kind = 'still' BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/works/%d/cover", wid), nil)
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("delete cover with failing delete = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	var imgCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM image WHERE work_id = ?`, wid).Scan(&imgCount)
+	if imgCount != 2 {
+		t.Errorf("image rows after rollback = %d, want 2", imgCount)
+	}
+	for _, rel := range []string{poster, still} {
+		if _, err := os.Stat(filepath.Join(s.dataDir, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("file removed despite rollback: %s (%v)", rel, err)
+		}
+	}
+	var owners string
+	_ = db.QueryRow(`SELECT field_owners FROM work WHERE id = ?`, wid).Scan(&owners)
+	if !strings.Contains(owners, `"cover"`) {
+		t.Errorf("field_owners after rollback = %s, want cover kept", owners)
+	}
+}

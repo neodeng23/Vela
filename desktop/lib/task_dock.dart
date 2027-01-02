@@ -66,7 +66,16 @@ class _TaskDockState extends State<TaskDock> {
     _wakeSub?.cancel();
     _timer?.cancel();
     _recentTimer?.cancel();
+    if (taskDockVisible.value) taskDockVisible.value = false;
     super.dispose();
+  }
+
+  /// Keep [taskDockVisible] in sync with the dock's own visibility so pages
+  /// with a bottom-right floating button (内容页「回到顶部」) can move out of
+  /// its way.
+  void _publishVisibility() {
+    final v = _active.isNotEmpty || _recent.isNotEmpty;
+    if (taskDockVisible.value != v) taskDockVisible.value = v;
   }
 
   void _scheduleNext() {
@@ -108,6 +117,7 @@ class _TaskDockState extends State<TaskDock> {
           _recent = _recent
               .where((j) => (_recentExpiry[asInt(j['id'])] ?? now).isAfter(now))
               .toList();
+          _publishVisibility();
         });
         _scheduleRecentExpiry();
       },
@@ -174,6 +184,7 @@ class _TaskDockState extends State<TaskDock> {
         _libs = libs;
         _active = active;
         _recent = nextRecent;
+        _publishVisibility();
       });
       _scheduleRecentExpiry();
       if (didFinish) widget.onJobFinished?.call();
@@ -610,6 +621,7 @@ class _TaskDockState extends State<TaskDock> {
                     _recent = _recent
                         .where((j) => asInt(j['id']) != asInt(job['id']))
                         .toList();
+                    _publishVisibility();
                   });
                 },
                 child: const Padding(

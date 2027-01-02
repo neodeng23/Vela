@@ -28,6 +28,12 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
   String _msg = '';
   String _actionBusy = '';
 
+  /// 这部作品有没有可删的封面图（poster / backdrop / still）——series 的海报挂在
+  /// 分集上，自己的 images 为空，删除封面按钮置灰。
+  bool get _hasCoverImages => widget.work.images.any(
+    (im) => im.kind == 'poster' || im.kind == 'backdrop' || im.kind == 'still',
+  );
+
   @override
   void initState() {
     super.initState();
@@ -426,7 +432,7 @@ class _WorkEditPanelState extends State<_WorkEditPanel> {
                 child: Text(_actionBusy == 'clear' ? '删除中…' : '删除刮削'),
               ),
               OutlinedButton(
-                onPressed: _saving || _actionBusy.isNotEmpty
+                onPressed: _saving || _actionBusy.isNotEmpty || !_hasCoverImages
                     ? null
                     : _deleteCover,
                 style: OutlinedButton.styleFrom(

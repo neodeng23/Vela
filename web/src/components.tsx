@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react'
+import { isEditableTarget, runEscapeHandlers } from './escape'
 import { TaskDock } from './TaskDock'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
@@ -253,20 +254,13 @@ function readSidebarCollapsed(): boolean {
 export function Shell() {
   const pathname = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname })
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed)
-  // Esc = 返回：页面顶部有「返回」按钮（data-vela-back）时，Esc 等同点击它。
-  // 弹窗（role=dialog）或其他自己处理 Esc 的地方（灯箱、播放器网页全屏）先走，
-  // 所以延到下一个宏任务再确认没有 defaultPrevented / 弹窗还开着才返回。
+  // Esc 分发器：全站只有一个 keydown 监听，按 escape.ts 的显式栈（LIFO）派发——
+  // 弹窗 / 灯箱 / 播放器网页全屏（后注册）先拿到，页面级「返回」（useAppBack）
+  // 最后。与 Flutter 的 ShellNavigation.handleEscape 同一套模型。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
-      const t = e.target as HTMLElement | null
-      if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return
-      window.setTimeout(() => {
-        if (e.defaultPrevented) return
-        if (document.querySelector('[role="dialog"]')) return
-        const back = document.querySelector<HTMLElement>('[data-vela-back]')
-        if (back && !back.hasAttribute('disabled')) back.click()
-      }, 0)
+      if (runEscapeHandlers({ fromField: isEditableTarget(e.target) })) e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

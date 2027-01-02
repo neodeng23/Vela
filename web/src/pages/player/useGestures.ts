@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fmtClock } from '../../api'
+import { useEscapeHandler } from '../../escape'
 import {
   DOUBLE_TAP_MS,
   DOUBLE_TAP_SEEK_SECONDS,
@@ -275,11 +276,6 @@ export function useGestures({
       const el = e.target as HTMLElement | null
       if (el && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable)) return
       const k = e.key
-      if (k === 'Escape' && webFullscreen) {
-        e.preventDefault()
-        setWebFullscreen(false)
-        return
-      }
       if (k === 'w' || k === 'W') {
         e.preventDefault()
         toggleWebFullscreen()
@@ -308,5 +304,12 @@ export function useGestures({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePlay, seekBy, toggleFullscreen, toggleMute, screenshot, webFullscreen, toggleWebFullscreen])
+  // Esc = 退出网页全屏（注册进 escape 栈：网页全屏时后注册，先拿到 Esc，
+  // 不会落到页面级的「返回」）。
+  useEscapeHandler(({ fromField }) => {
+    if (fromField || !webFullscreen) return false
+    setWebFullscreen(false)
+    return true
+  })
   return { gestureHint }
 }

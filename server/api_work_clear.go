@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -17,9 +16,10 @@ import (
 //
 // Clears: all scrape-managed metadata columns (the title falls back to
 // jav_number, else the first video file's name), cast/director credits, tags
-// (user tags included), scrape_record rows and field_owners. Files, play
-// progress, user dims (favorite / watched / rating / climax) and images are
-// untouched — the cover has its own DELETE /api/works/{id}/cover.
+// (user tags included), scrape_record rows and field_owners — all inside one
+// transaction (model.ClearWorkScrape). Files, play progress, user dims
+// (favorite / watched / rating / climax) and images are untouched — the cover
+// has its own DELETE /api/works/{id}/cover.
 func (s *server) handleClearWorkScrape(w http.ResponseWriter, r *http.Request) {
 	id, err := strconvParseID(r.PathValue("id"))
 	if err != nil {
@@ -55,21 +55,7 @@ func (s *server) handleClearWorkScrape(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = wk.Title
 	}
-	if err := s.q.ClearWorkScrapeFields(ctx, model.ClearWorkScrapeFieldsParams{
-		Title: title, UpdatedAt: model.Now(), ID: id,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.q.DeleteWorkPersons(ctx, id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.q.DeleteWorkTags(ctx, id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.q.DeleteScrapeRecordsByWork(ctx, id); err != nil {
+	if err := model.ClearWorkScrape(ctx, s.db, id, title); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -78,7 +64,8 @@ func (s *server) handleClearWorkScrape(w http.ResponseWriter, r *http.Request) {
 
 // handleDeleteWorkCover implements DELETE /api/works/{id}/cover: remove every
 // image attached to the work (poster, backdrop, still) and their files, and
-// drop the "cover" owner so a later scrape may set a cover again.
+// drop the "cover" owner so a later scrape may set a cover again. The rows and
+// the owner go in one transaction; the files are removed only after it commits.
 func (s *server) handleDeleteWorkCover(w http.ResponseWriter, r *http.Request) {
 	id, err := strconvParseID(r.PathValue("id"))
 	if err != nil {
@@ -90,12 +77,10 @@ func (s *server) handleDeleteWorkCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	wk, err := s.q.GetWork(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.q.GetWork(ctx, id); errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "work not found")
 		return
-	}
-	if err != nil {
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -104,46 +89,35 @@ func (s *server) handleDeleteWorkCover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	imagesRoot := filepath.Join(s.dataDir, "images")
-	removeFile := func(rel string) {
-		if rel == "" {
-			return
-		}
-		full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
-		if !pathWithin(imagesRoot, full) {
-			return
-		}
-		_ = os.Remove(full)
-	}
-	removed := 0
+	var ids []int64
+	var files []string
 	for _, im := range imgs {
 		if im.Kind != "poster" && im.Kind != "backdrop" && im.Kind != "still" {
 			continue
 		}
-		if err := s.q.DeleteImageByID(ctx, im.ID); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		removeFile(im.Path)
+		ids = append(ids, im.ID)
+		files = append(files, im.Path)
 		if im.ThumbPath.Valid {
-			removeFile(im.ThumbPath.String)
+			files = append(files, im.ThumbPath.String)
 		}
 		if im.MidPath.Valid {
-			removeFile(im.MidPath.String)
-		}
-		removed++
-	}
-	owners := map[string]string{}
-	if wk.FieldOwners != "" {
-		_ = json.Unmarshal([]byte(wk.FieldOwners), &owners)
-	}
-	if _, ok := owners["cover"]; ok {
-		delete(owners, "cover")
-		if enc, merr := json.Marshal(owners); merr == nil {
-			_ = s.q.SetWorkFieldOwners(ctx, model.SetWorkFieldOwnersParams{
-				FieldOwners: string(enc), UpdatedAt: model.Now(), ID: id,
-			})
+			files = append(files, im.MidPath.String)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+	if err := model.DeleteWorkCover(ctx, s.db, id, ids); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	imagesRoot := filepath.Join(s.dataDir, "images")
+	for _, rel := range files {
+		if rel == "" {
+			continue
+		}
+		full := filepath.Join(s.dataDir, filepath.FromSlash(rel))
+		if !pathWithin(imagesRoot, full) {
+			continue
+		}
+		_ = os.Remove(full)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": len(ids)})
 }

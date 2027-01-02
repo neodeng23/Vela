@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { api, type Person, type WorkDetail } from '../../api'
+import { Modal } from '../../Modal'
 
 function castOf(work: WorkDetail): { id: number; name: string }[] {
   const out: { id: number; name: string }[] = []
@@ -36,15 +37,16 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
   const [msg, setMsg] = useState('')
   const [saving, setSaving] = useState(false)
   const [actionBusy, setActionBusy] = useState('')
+  // 删除刮削 / 删除封面走弹窗二次确认（不再用浏览器原生 confirm）。
+  const [confirmKind, setConfirmKind] = useState<'clear' | 'cover' | null>(null)
+  // series 没有自己的海报（挂在分集上）——没有图可删时置灰「删除封面」。
+  const hasCoverImages = (work.images ?? []).some(
+    (im) => im.kind === 'poster' || im.kind === 'backdrop' || im.kind === 'still',
+  )
 
   const clearScrape = async () => {
     if (actionBusy) return
-    if (
-      !confirm(
-        `清空「${work.title}」的所有刮削文字信息？\n标题恢复为番号/文件名，演员、标签、刮削记录一并删除，不可恢复。`,
-      )
-    )
-      return
+    setConfirmKind(null)
     setActionBusy('clear')
     setMsg('')
     try {
@@ -59,7 +61,7 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
 
   const deleteCover = async () => {
     if (actionBusy) return
-    if (!confirm(`删除「${work.title}」的封面和剧照图片？不可恢复。`)) return
+    setConfirmKind(null)
     setActionBusy('cover')
     setMsg('')
     try {
@@ -241,15 +243,16 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
           {saving ? '保存中…' : '保存字段'}
         </button>
         <button
-          onClick={clearScrape}
+          onClick={() => setConfirmKind('clear')}
           disabled={saving || !!actionBusy}
           className="rounded-full border border-red-400/40 px-4 py-1.5 text-xs text-red-300 transition-colors hover:border-red-400/70 disabled:opacity-40"
         >
           {actionBusy === 'clear' ? '删除中…' : '删除刮削'}
         </button>
         <button
-          onClick={deleteCover}
-          disabled={saving || !!actionBusy}
+          onClick={() => setConfirmKind('cover')}
+          disabled={saving || !!actionBusy || !hasCoverImages}
+          title={hasCoverImages ? undefined : '没有可删除的封面'}
           className="rounded-full border border-red-400/40 px-4 py-1.5 text-xs text-red-300 transition-colors hover:border-red-400/70 disabled:opacity-40"
         >
           {actionBusy === 'cover' ? '删除中…' : '删除封面'}
@@ -257,6 +260,41 @@ export function WorkEditForm({ work, onDone }: { work: WorkDetail; onDone: () =>
         <span className="text-xs text-muted">修改过的字段会标记为用户所有，刮削不会覆盖</span>
         {msg ? <span className="text-xs text-red-400">{msg}</span> : null}
       </div>
+      <Modal
+        open={confirmKind !== null}
+        onClose={() => setConfirmKind(null)}
+        title={confirmKind === 'clear' ? '删除刮削' : '删除封面'}
+        subtitle={work.title}
+        widthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-red-500/25 bg-red-500/[0.06] p-3 text-xs leading-relaxed text-red-200">
+            {confirmKind === 'clear'
+              ? '清空所有刮削文字信息？标题恢复为番号/文件名，演员、标签、刮削记录一并删除，不可恢复。'
+              : '删除这部作品的封面和剧照图片？不可恢复。'}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmKind(null)}
+              className="h-9 rounded-full border border-white/15 px-4 text-xs text-muted hover:text-fg"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={!!actionBusy}
+              onClick={() => {
+                if (confirmKind === 'clear') void clearScrape()
+                else if (confirmKind === 'cover') void deleteCover()
+              }}
+              className="h-9 rounded-full bg-red-600 px-5 text-xs font-medium text-white disabled:opacity-40"
+            >
+              {actionBusy === 'clear' || actionBusy === 'cover' ? '删除中…' : '确认删除'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

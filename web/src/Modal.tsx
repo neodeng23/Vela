@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+import { useEscapeHandler } from './escape'
 
 export function Modal({
   open,
@@ -18,17 +18,11 @@ export function Modal({
   children: ReactNode
   widthClass?: string
 }) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  /** Esc = 关闭弹窗：注册进 escape 栈（后注册的弹窗先拿到 Esc），输入框里也生效。 */
+  useEscapeHandler(() => {
+    onClose()
+    return true
+  }, open)
 
   if (!open) return null
   return createPortal(

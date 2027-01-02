@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, FolderInput, Pencil, Trash2, X, ZoomIn } from 'lucide-react'
 import type { FolderFile } from '../api'
+import { useEscapeHandler } from '../escape'
 
 function ActionButton({
   icon,
@@ -70,10 +71,7 @@ export function ImageLightbox({
   useEffect(() => {
     if (!file || !keyboardEnabled) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onClose()
-      } else if (e.key === 'ArrowLeft' && index > 0) {
+      if (e.key === 'ArrowLeft' && index > 0) {
         e.preventDefault()
         onIndexChange(index - 1)
       } else if (e.key === 'ArrowRight' && index < files.length - 1) {
@@ -84,6 +82,11 @@ export function ImageLightbox({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [file, index, files.length, onClose, onIndexChange, keyboardEnabled])
+  // Esc = 关闭灯箱：注册进 escape 栈（灯箱比页面后注册，先拿到 Esc）。
+  useEscapeHandler(() => {
+    onClose()
+    return true
+  }, !!file && keyboardEnabled)
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'

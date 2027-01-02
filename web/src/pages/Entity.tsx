@@ -1,3 +1,4 @@
+import { confirmAction } from '../confirm'
 import { useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -93,7 +94,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
   })
 
   const doMerge = async (other: Person) => {
-    if (!confirm(`把「${other.name}」合并到当前演员「${meta.data?.name ?? id}」？\n来源演员会保留墓碑，作品/别名迁到当前演员。`)) return
+    if (!(await confirmAction(`把「${other.name}」合并到当前演员「${meta.data?.name ?? id}」？\n来源演员会保留墓碑，作品/别名迁到当前演员。`))) return
     setMergeBusy(other.id)
     setMsg('')
     try {
@@ -212,7 +213,7 @@ function EntityPage({ kind }: { kind: 'person' | 'tag' }) {
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {person?.image_id ? (
-          <img src={`/image/${person.image_id}?w=200`} alt={title} className="h-16 w-16 rounded-full object-cover" />
+          <img src={`/image/${person.image_id}?w=200`} alt={title} className="h-16 w-16 rounded-full object-cover" loading="lazy" decoding="async" />
         ) : (
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-surface2 text-lg font-semibold text-muted">
             {title.slice(0, 1)}

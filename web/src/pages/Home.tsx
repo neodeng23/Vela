@@ -167,8 +167,7 @@ export default function HomePage() {
                     <img
                       src={c.poster + '?w=480'}
                       alt=""
-                      className="absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
+                      className="absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-300 group-hover:scale-[1.03]" loading="lazy" decoding="async" />
                     <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-transparent" />
                   </>
                 ) : null}

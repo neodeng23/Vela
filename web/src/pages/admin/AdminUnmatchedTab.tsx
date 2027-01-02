@@ -1,7 +1,8 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, ScanLine, Search } from 'lucide-react'
-import { api, type Library } from '../../api'
+import { api, type Library, type WorkCard } from '../../api'
 import { Modal } from '../../Modal'
 import { fmtBytes } from '../../format'
 import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
@@ -15,6 +16,7 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
   const [msg, setMsg] = useState('')
   const [rescanning, setRescanning] = useState<number | null>(null)
   const [createFor, setCreateFor] = useState<UnmatchedItem | null>(null)
+  const [attachFor, setAttachFor] = useState<UnmatchedItem | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [batching, setBatching] = useState(false)
@@ -49,7 +51,7 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
   // 批量忽略：放过去不再管（离开未匹配池，文件本身不动）
   const ignoreSelected = async () => {
     if (selectedIds.length === 0) return
-    if (!confirm(`忽略所选 ${selectedIds.length} 个未匹配文件？它们会离开未匹配列表，文件本身不动。`)) return
+    if (!(await confirmAction(`忽略所选 ${selectedIds.length} 个未匹配文件？它们会离开未匹配列表，文件本身不动。`))) return
     setBatching(true)
     setMsg('')
     try {
@@ -71,25 +73,8 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
     qc.invalidateQueries({ queryKey: ['libraries'] })
     qc.invalidateQueries({ queryKey: ['works'] })
   }
-  const attach = async (it: UnmatchedItem) => {
-    const ans = window.prompt(`把「${it.file_name}」挂到已有作品：输入作品 ID`, '')
-    if (!ans) return
-    const workId = Number(ans.trim())
-    if (!Number.isFinite(workId) || workId <= 0) return setMsg('作品 ID 必须是数字')
-    setBusyId(it.id)
-    setMsg('')
-    try {
-      const res = await api<{ work_id: number }>(`/api/unmatched/${it.id}/attach`, { method: 'POST', body: JSON.stringify({ work_id: workId }) })
-      setMsg(`已把「${it.file_name}」挂到作品 #${res.work_id}`)
-      refreshAfterAction()
-    } catch (e) {
-      setMsg('挂载失败：' + (e as Error).message)
-    } finally {
-      setBusyId(null)
-    }
-  }
   const ignore = async (it: UnmatchedItem) => {
-    if (!confirm(`忽略「${it.file_name}」？之后不再出现在未匹配列表（文件本身不动）。`)) return
+    if (!(await confirmAction(`忽略「${it.file_name}」？之后不再出现在未匹配列表（文件本身不动）。`))) return
     setBusyId(it.id)
     setMsg('')
     try {
@@ -109,7 +94,7 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
     }
   }
   const rescan = async (it: UnmatchedItem) => {
-    if (!confirm(`重新扫描「${it.library_name}」？只触发扫描，不会删除文件。`)) return
+    if (!(await confirmAction(`重新扫描「${it.library_name}」？只触发扫描，不会删除文件。`))) return
     setRescanning(it.library_id)
     setMsg('')
     try {
@@ -185,7 +170,7 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
               <button type="button" onClick={() => rescan(it)} disabled={rescanning === it.library_id} className={`${btn} h-7 px-2.5`}>
                 {rescanning === it.library_id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ScanLine className="h-3 w-3" />} 重扫该库
               </button>
-              <button type="button" onClick={() => attach(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>挂到已有</button>
+              <button type="button" onClick={() => setAttachFor(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>挂到已有</button>
               <button type="button" onClick={() => setCreateFor(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>新建作品</button>
               <button type="button" onClick={() => ignore(it)} disabled={busyId === it.id} className={`${btn} h-7 px-2.5`}>忽略</button>
             </div>
@@ -198,6 +183,17 @@ export function UnmatchedTab({ initialLibFilter = 'all' }: { initialLibFilter?: 
           onClose={() => setCreateFor(null)}
           onDone={(msg) => {
             setCreateFor(null)
+            setMsg(msg)
+            refreshAfterAction()
+          }}
+        />
+      ) : null}
+      {attachFor ? (
+        <UnmatchedAttachModal
+          item={attachFor}
+          onClose={() => setAttachFor(null)}
+          onDone={(msg) => {
+            setAttachFor(null)
             setMsg(msg)
             refreshAfterAction()
           }}
@@ -275,3 +271,87 @@ function UnmatchedCreateModal({ item, onClose, onDone }: { item: UnmatchedItem; 
     </Modal>
   )
 }
+
+// 挂到已有作品：搜索选中，不再让人手输作品 ID。
+function UnmatchedAttachModal({ item, onClose, onDone }: { item: UnmatchedItem; onClose: () => void; onDone: (msg: string) => void }) {
+  const [text, setText] = useState(item.parsed_number ?? item.file_name.replace(/\.[^.]+$/, ''))
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [err, setErr] = useState('')
+  const query = text.trim()
+  const q = useQuery({
+    queryKey: ['unmatched-attach-search', query],
+    enabled: query.length > 0,
+    queryFn: () => api<{ items: WorkCard[] }>(`/api/works?q=${encodeURIComponent(query)}&limit=20`),
+  })
+  const results = q.data?.items ?? []
+  const pick = async (w: WorkCard) => {
+    setBusyId(w.id)
+    setErr('')
+    try {
+      const res = await api<{ work_id: number }>(`/api/unmatched/${item.id}/attach`, {
+        method: 'POST',
+        body: JSON.stringify({ work_id: w.id }),
+      })
+      onDone(`已把「${item.file_name}」挂到作品 #${res.work_id}`)
+    } catch (e) {
+      setErr('挂载失败：' + (e as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+  return (
+    <Modal open title="挂到已有作品" subtitle={item.file_name} onClose={onClose} widthClass="max-w-xl">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+        <input
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="搜索番号 / 标题…"
+          className={`${input} w-full pl-9`}
+        />
+      </div>
+      {err ? <div className="mt-2 text-xs text-red-400">{err}</div> : null}
+      <div className="mt-3 max-h-[50vh] overflow-y-auto">
+        {query.length === 0 ? (
+          <EmptyHint>输入关键词搜索作品</EmptyHint>
+        ) : q.isLoading ? (
+          <LoadingBox />
+        ) : q.error ? (
+          <ErrorBox error={q.error} />
+        ) : results.length === 0 ? (
+          <EmptyHint>没有匹配的作品</EmptyHint>
+        ) : (
+          <div className="space-y-1">
+            {results.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => void pick(w)}
+                disabled={busyId !== null}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/[0.05] disabled:opacity-50"
+              >
+                {w.poster_id ? (
+                  <img src={`/image/${w.poster_id}?w=96`} alt="" className="h-12 w-9 shrink-0 rounded object-cover" loading="lazy" decoding="async" />
+                ) : (
+                  <span className="flex h-12 w-9 shrink-0 items-center justify-center rounded bg-white/[0.06] text-[10px] text-dim">无图</span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-fg">{w.title}</span>
+                  <span className="block truncate text-[11px] text-dim">
+                    #{w.id}
+                    {w.jav_number ? ` · ${w.jav_number}` : ''}
+                    {w.year ? ` · ${w.year}` : ''}
+                    {w.kind ? ` · ${w.kind}` : ''}
+                  </span>
+                </span>
+                {busyId === w.id ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted" /> : null}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+

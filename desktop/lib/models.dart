@@ -38,6 +38,7 @@ class Library {
     this.rootPath = '',
     this.scanSettings = const {},
     this.region = '',
+    this.nextScheduledAt = '',
   });
 
   final int id;
@@ -51,6 +52,9 @@ class Library {
   final String rootPath;
   final Map<String, dynamic> scanSettings;
   final String region;
+
+  /// 下次定时运行时间（RFC3339 UTC）；定时关闭或没锚点时为空串。
+  final String nextScheduledAt;
 
   int get scanIntervalMinutes => asInt(scanSettings['scan_interval_minutes']);
 
@@ -66,6 +70,7 @@ class Library {
     rootPath: asStr(j['root_path']),
     scanSettings: asMap(j['scan_settings']),
     region: asStr(j['region']),
+    nextScheduledAt: asStr(j['next_scheduled_at']),
   );
 }
 
@@ -521,11 +526,19 @@ class PlayCheckState {
     required this.status,
     required this.detail,
     required this.checkedAt,
+    this.stage = '',
+    this.done = 0,
+    this.total = 0,
   });
 
   final String status;
   final List<PlayCheckIssue> detail;
   final String checkedAt;
+
+  /// 检查中才有：已结束目标数 / 目标总数 / 正在处理的文件的阶段。
+  final String stage;
+  final int done;
+  final int total;
 
   factory PlayCheckState.fromJson(Map<String, dynamic> j) => PlayCheckState(
     status: asStr(j['play_check']),
@@ -533,6 +546,9 @@ class PlayCheckState {
       j['play_check_detail'],
     ).map(PlayCheckIssue.fromJson).toList(),
     checkedAt: asStr(j['play_checked_at']),
+    stage: asStr(j['play_check_stage']),
+    done: asInt(j['play_check_done']),
+    total: asInt(j['play_check_total']),
   );
 }
 

@@ -128,7 +128,8 @@ class _JobsTabState extends State<_JobsTab> {
         : type.isEmpty
         ? '任务'
         : type;
-    return lib == null ? name : '$name · ${lib.name}';
+    final base = lib == null ? name : '$name · ${lib.name}';
+    return jobIsScheduled(j) ? '$base · 定时' : base;
   }
 
   @override

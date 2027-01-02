@@ -42,6 +42,8 @@ export type Library = {
   video_count: number
   matched_count: number
   unmatched_count: number
+  /** 下次定时运行时间（RFC3339 UTC）；定时关闭时缺省 */
+  next_scheduled_at?: string
 }
 
 export type WorkFile = {

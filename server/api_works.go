@@ -263,7 +263,7 @@ func (s *server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 			out.SeasonNumber = &seasonNumber
 		}
 	}
-	out.playCheckFields = aggregatePlayCheck(files, time.Now().UTC())
+	out.playCheckFields = s.playCheckResponse(files, time.Now().UTC())
 	if len(files) > 0 {
 		lib, lerr := s.q.GetLibrary(ctx, files[0].LibraryID)
 		if lerr == nil {

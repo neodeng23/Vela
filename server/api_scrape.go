@@ -225,6 +225,9 @@ type scrapeLibraryRequest struct {
 	Kind  string `json:"kind"`
 	Limit int    `json:"limit"`
 	All   bool   `json:"all"`
+	// WorkIDs, when set, restricts the job to these works instead of the
+	// library query (batch scrape from the content page selection).
+	WorkIDs []int64 `json:"work_ids,omitempty"`
 }
 
 var errScrapeRunning = errors.New("a scrape job is already running for this library")
@@ -243,6 +246,9 @@ type scrapeJobProgress struct {
 	Kind  string `json:"kind,omitempty"`
 	Limit int    `json:"limit,omitempty"`
 	All   bool   `json:"all,omitempty"`
+	// Trigger is "schedule" for a scrape chained off a scheduled scan.
+	Trigger string  `json:"trigger,omitempty"`
+	WorkIDs []int64 `json:"work_ids,omitempty"`
 }
 
 // handleScrapeLibrary starts a background batch scrape job over a library's
@@ -279,7 +285,7 @@ func (s *server) handleScrapeLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	jobID, err := s.enqueueScrape(ctx, lib, req)
+	jobID, err := s.enqueueScrape(ctx, lib, req, "")
 	if err != nil {
 		switch {
 		case errors.Is(err, errScrapeRunning):
@@ -292,35 +298,66 @@ func (s *server) handleScrapeLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID})
 }
 
-// enqueueScrape creates and starts one library-level scrape job, holding
-// scanMu so two scrape jobs for the same library cannot overlap.
-func (s *server) enqueueScrape(ctx context.Context, lib model.Library, req scrapeLibraryRequest) (int64, error) {
-	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
-	s.scanMu.Lock()
-	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scrape", LibraryID: libID})
-	if err != nil {
-		s.scanMu.Unlock()
-		return 0, err
-	}
-	if running > 0 {
-		s.scanMu.Unlock()
-		return 0, errScrapeRunning
-	}
+// insertScrapeJobLocked writes the job row and starts its runner. The caller
+// holds scanMu.
+func (s *server) insertScrapeJobLocked(ctx context.Context, libID sql.NullInt64, req scrapeLibraryRequest, trigger string) (int64, error) {
 	now := model.Now()
-	prog := scrapeJobProgress{Phase: "starting", Kind: req.Kind, Limit: req.Limit, All: req.All}
+	prog := scrapeJobProgress{Phase: "starting", Kind: req.Kind, Limit: req.Limit, All: req.All, Trigger: trigger, WorkIDs: req.WorkIDs}
 	detail, _ := json.Marshal(prog)
 	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
 		Type: "scrape", LibraryID: libID, Status: "running", Progress: 0,
 		Detail: nsStr(string(detail)), CreatedAt: now, StartedAt: nsStr(now),
 	})
 	if err != nil {
-		s.scanMu.Unlock()
 		return 0, err
 	}
 	jobID, _ := res.LastInsertId()
-	s.scanMu.Unlock()
-	go s.runScrapeLibrary(jobID, lib.ID, req)
+	go s.runScrapeLibrary(jobID, libID, req, trigger)
 	return jobID, nil
+}
+
+// enqueueScrape creates and starts one library-level scrape job, holding
+// scanMu so two scrape jobs for the same library cannot overlap.
+func (s *server) enqueueScrape(ctx context.Context, lib model.Library, req scrapeLibraryRequest, trigger string) (int64, error) {
+	libID := sql.NullInt64{Int64: lib.ID, Valid: true}
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	running, err := s.q.HasRunningJobForLibrary(ctx, model.HasRunningJobForLibraryParams{Type: "scrape", LibraryID: libID})
+	if err != nil {
+		return 0, err
+	}
+	if running > 0 {
+		return 0, errScrapeRunning
+	}
+	return s.insertScrapeJobLocked(ctx, libID, req, trigger)
+}
+
+// enqueueScrapeWorks starts one scrape job over explicit work ids (batch
+// scrape from the content page). The selection can span libraries so the job
+// has no library: library_id stays NULL.
+func (s *server) enqueueScrapeWorks(ctx context.Context, workIDs []int64, trigger string) (int64, error) {
+	req := scrapeLibraryRequest{WorkIDs: uniquePositiveIDs(workIDs)}
+	if len(req.WorkIDs) == 0 {
+		return 0, errNoWorkIDs
+	}
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	return s.insertScrapeJobLocked(ctx, sql.NullInt64{}, req, trigger)
+}
+
+var errNoWorkIDs = errors.New("work_ids must contain 1-200 ids")
+
+func uniquePositiveIDs(ids []int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // scrapeLibraryWorkIDs selects the works a library-level scrape visits: works
@@ -364,11 +401,19 @@ func scrapeLibraryWorkIDs(ctx context.Context, db *sql.DB, libID int64, kind str
 	return ids, rows.Err()
 }
 
-func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) {
+func (s *server) runScrapeLibrary(jobID int64, libID sql.NullInt64, req scrapeLibraryRequest, trigger string) {
 	jr := s.startJob(jobID)
 	ctx, done := jr.runner()
 	defer done()
-	ids, err := scrapeLibraryWorkIDs(ctx, s.db, libID, req.Kind, !req.All, req.Limit)
+	var (
+		ids []int64
+		err error
+	)
+	if len(req.WorkIDs) > 0 {
+		ids = uniquePositiveIDs(req.WorkIDs)
+	} else {
+		ids, err = scrapeLibraryWorkIDs(ctx, s.db, libID.Int64, req.Kind, !req.All, req.Limit)
+	}
 	if err != nil {
 		slog.Warn("scrape job failed", "job", jobID, "err", err)
 		s.finishJob(jobID, ctx, nil, err)
@@ -376,7 +421,7 @@ func (s *server) runScrapeLibrary(jobID, libID int64, req scrapeLibraryRequest) 
 	}
 
 	svc := s.scrapeService()
-	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids), Kind: req.Kind, Limit: req.Limit, All: req.All}
+	prog := scrapeJobProgress{Phase: "scraping", Total: len(ids), Kind: req.Kind, Limit: req.Limit, All: req.All, Trigger: trigger, WorkIDs: req.WorkIDs}
 	// Publish the 0/N baseline immediately so task center and the floating
 	// task dock show the total before the first (possibly slow) work finishes.
 	if detail, merr := json.Marshal(prog); merr == nil {

@@ -51,7 +51,19 @@ func jobToJSON(j model.Job) jobJSON {
 	return out
 }
 
-func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe bool, autoScrape bool) (int64, error) {
+// jobTriggerSchedule marks a job started by the interval scheduler (as
+// opposed to a manual click). Stored inside job.detail as "trigger" so the
+// task center and task dock can badge it.
+const jobTriggerSchedule = "schedule"
+
+// scanDoneDetail is a finished scan job's detail payload: the scan stat plus
+// the trigger that started the run.
+type scanDoneDetail struct {
+	scan.Stat
+	Trigger string `json:"trigger,omitempty"`
+}
+
+func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe bool, trigger string) (int64, error) {
 	var full scan.C115
 	if lib.Source == "115" {
 		cli := s.current115()
@@ -75,15 +87,20 @@ func (s *server) enqueueScan(ctx context.Context, lib model.Library, skipProbe b
 		return 0, errScanRunning
 	}
 	now := model.Now()
+	start := map[string]any{"phase": "starting"}
+	if trigger != "" {
+		start["trigger"] = trigger
+	}
+	startJSON, _ := json.Marshal(start)
 	res, err := s.q.InsertJob(ctx, model.InsertJobParams{
 		Type: "scan", LibraryID: libID, Status: "running", Progress: 0,
-		Detail: nsStr(`{"phase":"starting"}`), CreatedAt: now, StartedAt: nsStr(now),
+		Detail: nsStr(string(startJSON)), CreatedAt: now, StartedAt: nsStr(now),
 	})
 	if err != nil {
 		return 0, err
 	}
 	jobID, _ := res.LastInsertId()
-	go s.runScan(jobID, lib, full, skipProbe, autoScrape)
+	go s.runScan(jobID, lib, full, skipProbe, trigger)
 	return jobID, nil
 }
 
@@ -112,7 +129,7 @@ func (s *server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	jobID, err := s.enqueueScan(ctx, lib, opts.SkipProbe, false)
+	jobID, err := s.enqueueScan(ctx, lib, opts.SkipProbe, "")
 	if err != nil {
 		switch {
 		case errors.Is(err, errScanRunning):
@@ -149,22 +166,25 @@ func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "only failed or interrupted jobs can be retried")
 		return
 	}
-	if !job.LibraryID.Valid || job.LibraryID.Int64 <= 0 {
-		writeError(w, http.StatusBadRequest, "job has no library")
-		return
-	}
-	lib, err := s.q.GetLibrary(ctx, job.LibraryID.Int64)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "library not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	var lib model.Library
+	if job.LibraryID.Valid && job.LibraryID.Int64 > 0 {
+		lib, err = s.q.GetLibrary(ctx, job.LibraryID.Int64)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "library not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	switch job.Type {
 	case "scan":
-		newID, err := s.enqueueScan(ctx, lib, false, false)
+		if lib.ID == 0 {
+			writeError(w, http.StatusBadRequest, "job has no library")
+			return
+		}
+		newID, err := s.enqueueScan(ctx, lib, false, "")
 		if err != nil {
 			switch {
 			case errors.Is(err, errScanRunning):
@@ -182,6 +202,24 @@ func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 		if job.Detail.Valid && job.Detail.String != "" {
 			_ = json.Unmarshal([]byte(job.Detail.String), &old)
 		}
+		// Batch scrape (explicit work ids) carries no library.
+		if len(old.WorkIDs) > 0 {
+			newID, err := s.enqueueScrapeWorks(ctx, old.WorkIDs, "")
+			if err != nil {
+				if errors.Is(err, errNoWorkIDs) {
+					writeError(w, http.StatusBadRequest, err.Error())
+				} else {
+					writeError(w, http.StatusInternalServerError, err.Error())
+				}
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"job_id": newID})
+			return
+		}
+		if lib.ID == 0 {
+			writeError(w, http.StatusBadRequest, "job has no library")
+			return
+		}
 		req := scrapeLibraryRequest{Kind: old.Kind, Limit: old.Limit, All: old.All}
 		if req.Kind != "" && req.Kind != "jav" && req.Kind != "movie" && req.Kind != "series" {
 			req.Kind = ""
@@ -189,7 +227,7 @@ func (s *server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 		if req.Limit < 0 {
 			req.Limit = 0
 		}
-		newID, err := s.enqueueScrape(ctx, lib, req)
+		newID, err := s.enqueueScrape(ctx, lib, req, "")
 		if err != nil {
 			if errors.Is(err, errScrapeRunning) {
 				writeError(w, http.StatusConflict, err.Error())
@@ -459,7 +497,7 @@ func (s *server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "job_id": id})
 }
 
-func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool, autoScrape bool) {
+func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipProbe bool, trigger string) {
 	jr := s.startJob(jobID)
 	ctx, done := jr.runner()
 	defer done()
@@ -473,7 +511,11 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		}
 		lastWrite = time.Now()
 		lastPhase = p.Phase
-		detail, _ := json.Marshal(map[string]any{"phase": p.Phase, "done": p.Done, "total": p.Total})
+		detailMap := map[string]any{"phase": p.Phase, "done": p.Done, "total": p.Total}
+		if trigger != "" {
+			detailMap["trigger"] = trigger
+		}
+		detail, _ := json.Marshal(detailMap)
 		prog := 0.0
 		if p.Total > 0 {
 			prog = float64(p.Done) / float64(p.Total)
@@ -497,8 +539,8 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 		"ms_listing", stat.MsListing, "ms_confirm", stat.MsConfirm, "ms_process", stat.MsProcess)
 	// A scheduled run is scan + auto scrape: when the scan added works, chain
 	// the library's default scrape (works still without an ok scrape_record).
-	if autoScrape && ctx.Err() == nil && stat.New > 0 {
-		if _, serr := s.enqueueScrape(context.WithoutCancel(ctx), lib, scrapeLibraryRequest{}); serr != nil {
+	if trigger == jobTriggerSchedule && ctx.Err() == nil && stat.New > 0 {
+		if _, serr := s.enqueueScrape(context.WithoutCancel(ctx), lib, scrapeLibraryRequest{}, jobTriggerSchedule); serr != nil {
 			if errors.Is(serr, errScrapeRunning) {
 				slog.Info("scheduled scrape skipped: a scrape is already running", "library", lib.Name)
 			} else {
@@ -508,7 +550,7 @@ func (s *server) runScan(jobID int64, lib model.Library, full scan.C115, skipPro
 			slog.Info("scheduled scrape started", "library", lib.Name)
 		}
 	}
-	jr.finish("done", stat, nil)
+	jr.finish("done", scanDoneDetail{Stat: stat, Trigger: trigger}, nil)
 }
 
 // cancelAllJobs ends every registered job as interrupted (server shutdown).

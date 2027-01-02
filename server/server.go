@@ -106,6 +106,10 @@ type server struct {
 	transMu sync.Mutex
 	trans   *transcode.Manager
 
+	// playCheckStages holds the in-flight play-check stage text per file id
+	// (only for progress display while a check runs; cleared when it ends).
+	playCheckStages sync.Map
+
 	schedulerTickDur time.Duration
 
 	previewMu sync.Mutex

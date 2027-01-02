@@ -894,6 +894,9 @@ class ApiClient {
     int? targetLibraryId,
     String? targetCid,
     String? targetPath,
+    String? tag,
+    String? tagOperation,
+    bool? watched,
   }) async {
     return _request(
       'POST',
@@ -904,6 +907,9 @@ class ApiClient {
         if (targetLibraryId != null) 'target_library_id': targetLibraryId,
         if (targetCid != null) 'target_cid': targetCid,
         if (targetPath != null) 'target_path': targetPath,
+        if (tag != null) 'tag': tag,
+        if (tagOperation != null) 'tag_operation': tagOperation,
+        if (watched != null) 'watched': watched,
       },
     );
   }

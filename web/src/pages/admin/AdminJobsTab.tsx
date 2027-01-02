@@ -1,8 +1,9 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { api, type Job, type Library } from '../../api'
-import { jobStatus, jobTitle, jobSummary, JobProgressBar } from './jobDisplay'
+import { jobStatus, jobTitle, jobSummary, JobProgressBar, JobTriggerBadge } from './jobDisplay'
 import { jobElapsedText, jobProgressInfo, jobProgressBadge } from '../../jobProgress'
 import { useNowTick } from '../../useNow'
 import { panel, btn, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint } from './shared'
@@ -31,7 +32,7 @@ export function JobsTab() {
     return j.status === filter
   })
   const cancelJob = async (j: Job) => {
-    if (!confirm(`取消任务 #${j.id}？运行中的扫描/刮削会立即停止。`)) return
+    if (!(await confirmAction(`取消任务 #${j.id}？运行中的扫描/刮削会立即停止。`))) return
     setCanceling(j.id)
     setMsg('')
     try {
@@ -89,6 +90,7 @@ export function JobsTab() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">#{j.id} {jobTitle(j, libraries)}</span>
+                      <JobTriggerBadge job={j} />
                       <span className={`rounded-full px-2 py-0.5 text-[10px] ${meta.cls}`}>{meta.label}</span>
                     </div>
                     <div className={`mt-1 truncate text-xs ${j.error ? 'text-red-300' : 'text-muted'}`}>{summary || '—'}</div>

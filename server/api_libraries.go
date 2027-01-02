@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,9 @@ type libraryJSON struct {
 	VideoCount     int64           `json:"video_count"`
 	MatchedCount   int64           `json:"matched_count"`
 	UnmatchedCount int64           `json:"unmatched_count"`
+	// NextScheduledAt is when the interval scheduler will run next (anchor +
+	// interval, RFC3339 UTC); empty when the schedule is off.
+	NextScheduledAt string `json:"next_scheduled_at,omitempty"`
 }
 
 func rawJSON(s string) json.RawMessage {
@@ -59,6 +63,21 @@ func libraryJSONFromModel(l model.Library) libraryJSON {
 	}
 }
 
+// nextScheduledAt returns when the interval scheduler will run the library
+// next (anchor + scan_interval_minutes, RFC3339 UTC), or "" when the schedule
+// is off or has no anchor yet.
+func (s *server) nextScheduledAt(ctx context.Context, libID int64, scanSettings string) string {
+	cfg := parseScanConfig(scanSettings)
+	if cfg.ScanIntervalMinutes <= 0 {
+		return ""
+	}
+	anchor, ok := s.scanAutoAnchor(ctx, libID)
+	if !ok {
+		return ""
+	}
+	return anchor.Add(time.Duration(cfg.ScanIntervalMinutes) * time.Minute).UTC().Format(time.RFC3339)
+}
+
 func (s *server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.q.ListLibrariesWithStats(r.Context())
 	if err != nil {
@@ -67,7 +86,9 @@ func (s *server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]libraryJSON, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, libraryJSONFromStats(row))
+		item := libraryJSONFromStats(row)
+		item.NextScheduledAt = s.nextScheduledAt(r.Context(), row.ID, row.ScanSettings)
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -144,7 +165,9 @@ func (s *server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		// Countdown starts at creation: first scheduled run one interval later.
 		s.setScanAutoAnchor(ctx, id, time.Now())
 	}
-	writeJSON(w, http.StatusCreated, libraryJSONFromModel(lib))
+	out := libraryJSONFromModel(lib)
+	out.NextScheduledAt = s.nextScheduledAt(ctx, id, scanSettings)
+	writeJSON(w, http.StatusCreated, out)
 }
 
 type unmatchedItem struct {

@@ -10,6 +10,7 @@ import { episodeNeighbors } from '../episodes'
 import { loadPlayPrefs, patchPlayPrefs } from '../prefs'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAppBack } from '../useAppBack'
+import { useEscapeHandler } from '../escape'
 import { useAutoLoadMore } from '../infinite'
 import { useSyncUrlQuery } from '../urlSync'
 import { WorkHero } from './work/WorkHero'
@@ -134,6 +135,15 @@ export function WorkPage() {
   // useAppBack 注册 Esc 处理（有 hook）——必须放在下面的 loading 早退之前，
   // 否则 loading → 有数据两次渲染的 hook 数量不同，React 报 #310。
   const goBack = useAppBack('/')
+  // Esc = 先退播放/全屏、再按一次才返回（Emby 习惯）：播放中本 handler 注册在
+  // useAppBack 之后（后注册先拿到 Esc）→ 只收起播放器；网页全屏的 useGestures
+  // handler 更晚注册，先吃第一下退全屏。都不吃时才轮到 goBack。
+  useEscapeHandler(() => {
+    setPlaying(false)
+    setPlayerFileId(0)
+    setWebFullscreen(false)
+    return true
+  }, playing)
   const hasVideoForScroll = (detail.data?.files ?? []).some((f) => f.file_kind === 'video' && f.valid)
 
   useEffect(() => {

@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine, Sparkles } from 'lucide-react'
+import { ChevronDown, ExternalLink, Library as LibraryIcon, Loader2, Plus, Save, ScanLine, Sparkles } from 'lucide-react'
+import { confirmAction } from '../../confirm'
 import { api, type Job, type Library } from '../../api'
 import { panel, btn, btnPrimary, input, PageHead, Notice, LoadingBox, ErrorBox, EmptyHint, progressPct } from './shared'
-import { JobProgressBar } from './jobDisplay'
+import { JobProgressBar, JobTriggerBadge } from './jobDisplay'
 import { jobProgressInfo, jobProgressBadge } from '../../jobProgress'
+import { fmtLocalDateTime } from '../../format'
 
 const KIND_LABELS: Record<string, string> = {
   jav: 'JAV 有码',
@@ -46,14 +48,27 @@ export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: nu
       setMsg('扫描失败：' + (e as Error).message)
     }
   }
-  // 只刮还没有成功刮削记录的作品（all=false）；不重刮已有记录，不做全量。
-  const scrape = async (l: Library) => {
+  // all=false 只刮没有成功刮削记录的作品；all=true 全量重刮（弹窗确认）。
+  const scrape = async (l: Library, all: boolean) => {
+    if (all) {
+      const ok = await confirmAction({
+        title: '全部重刮',
+        message: `给「${l.name}」全部重刮？库里所有作品都会按路由重新刮一遍，耗时较长。`,
+        confirmText: '全部重刮',
+        danger: true,
+      })
+      if (!ok) return
+    }
     try {
       const res = await api<{ job_id: number }>(`/api/libraries/${l.id}/scrape`, {
         method: 'POST',
-        body: JSON.stringify({ all: false }),
+        body: JSON.stringify({ all }),
       })
-      setMsg(`已启动「${l.name}」刮削任务 #${res.job_id}（只刮缺失的，进度看任务中心）`)
+      setMsg(
+        all
+          ? `已启动「${l.name}」全部重刮任务 #${res.job_id}（进度看任务中心）`
+          : `已启动「${l.name}」刮削任务 #${res.job_id}（只刮缺失的，进度看任务中心）`,
+      )
       qc.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
       setMsg('刮削启动失败：' + (e as Error).message)
@@ -77,7 +92,7 @@ export function LibrariesTab({ onOpenUnmatched }: { onOpenUnmatched?: (libId: nu
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
           {libraries.map((l) => (
-            <LibraryCard key={l.id} l={l} scanning={Boolean(activeByLib[l.id]?.scan)} scraping={Boolean(activeByLib[l.id]?.scrape)} scanJob={activeByLib[l.id]?.scan} scrapeJob={activeByLib[l.id]?.scrape} onScan={() => scan(l)} onScrape={() => scrape(l)} onOpenUnmatched={() => onOpenUnmatched?.(l.id)} onMsg={setMsg} />
+            <LibraryCard key={l.id} l={l} scanning={Boolean(activeByLib[l.id]?.scan)} scraping={Boolean(activeByLib[l.id]?.scrape)} scanJob={activeByLib[l.id]?.scan} scrapeJob={activeByLib[l.id]?.scrape} onScan={() => scan(l)} onScrape={(all) => scrape(l, all)} onOpenUnmatched={() => onOpenUnmatched?.(l.id)} onMsg={setMsg} />
           ))}
         </div>
       )}
@@ -167,7 +182,7 @@ function CreateLibraryForm({ onCreated }: { onCreated: (msg: string) => void }) 
   )
 }
 
-function LibraryCard({ l, scanning, scraping, scanJob, scrapeJob, onScan, onScrape, onOpenUnmatched, onMsg }: { l: Library; scanning: boolean; scraping: boolean; scanJob?: Job; scrapeJob?: Job; onScan: () => void; onScrape: () => void; onOpenUnmatched: () => void; onMsg: (m: string) => void }) {
+function LibraryCard({ l, scanning, scraping, scanJob, scrapeJob, onScan, onScrape, onOpenUnmatched, onMsg }: { l: Library; scanning: boolean; scraping: boolean; scanJob?: Job; scrapeJob?: Job; onScan: () => void; onScrape: (all: boolean) => void; onOpenUnmatched: () => void; onMsg: (m: string) => void }) {
   const qc = useQueryClient()
   const cfg = (l.scan_settings ?? {}) as { scan_interval_minutes?: number }
   const [intervalMin, setIntervalMin] = useState(String(cfg.scan_interval_minutes ?? 0))
@@ -253,19 +268,71 @@ function LibraryCard({ l, scanning, scraping, scanJob, scrapeJob, onScan, onScra
         <button type="button" onClick={save} disabled={saving} className={`${btn} h-8`}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} 保存
         </button>
-        <button type="button" onClick={onScrape} disabled={scraping} className={`${btn} ml-auto h-8 border-white/20 text-fg`}>
-          {scraping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-          {scraping ? '刮削中…' : '刮削'}
-        </button>
+        <ScrapeMenu scraping={scraping} onScrape={onScrape} />
         <button type="button" onClick={onScan} disabled={scanning} className={`${btn} h-8 border-white/20 text-fg`}>
           {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
           {scanning ? '扫描中…' : '扫描'}
         </button>
       </div>
+      {l.next_scheduled_at ? (
+        <div className="mt-2 text-[11px] text-dim">下次定时（扫描，有新片自动刮削）：{fmtLocalDateTime(l.next_scheduled_at)}</div>
+      ) : null}
     </div>
   )
 }
 
+
+function ScrapeMenu({ scraping, onScrape }: { scraping: boolean; onScrape: (all: boolean) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+  return (
+    <div ref={ref} className="relative ml-auto">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        disabled={scraping}
+        title="默认只刮没有成功刮削记录的作品；也可选全部重刮"
+        className={`${btn} h-8 border-white/20 text-fg`}
+      >
+        {scraping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+        {scraping ? '刮削中…' : '刮削'}
+        <ChevronDown className="h-3.5 w-3.5" />
+      </button>
+      {open ? (
+        <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-white/10 bg-surface p-1 shadow-xl">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onScrape(false)
+            }}
+            className="block w-full rounded px-2.5 py-1.5 text-left text-xs text-fg hover:bg-white/[0.06]"
+          >
+            刮未刮过的（默认）
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onScrape(true)
+            }}
+            className="block w-full rounded px-2.5 py-1.5 text-left text-xs text-amber-200 hover:bg-white/[0.06]"
+          >
+            全部重刮…
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 function ActiveJobRow({ job }: { job: Job }) {
   const info = jobProgressInfo(job)
@@ -274,6 +341,7 @@ function ActiveJobRow({ job }: { job: Job }) {
     <div>
       <div className="flex items-center gap-2 text-[11px]">
         <span className="shrink-0 font-medium text-fg">{label}</span>
+        <JobTriggerBadge job={job} />
         <span className="min-w-0 flex-1 truncate text-muted">
           {info.label}{info.detail ? ` · ${info.detail}` : ''}
         </span>

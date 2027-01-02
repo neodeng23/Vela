@@ -77,6 +77,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   WorkDetail? _detail;
   SeriesDetail? _seriesDetail;
   MediaFileRef? _activeFile;
+  ShellNavigation? _shellNav;
   bool _editing = false;
   bool _uploadingCover = false;
   bool _descExpanded = false;
@@ -92,7 +93,28 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nav = ShellNavigationScope.maybeOf(context);
+    if (!identical(nav, _shellNav)) {
+      _shellNav?.removeEscapeHandler(_onEscape);
+      _shellNav = nav;
+      nav?.addEscapeHandler(_onEscape);
+    }
+  }
+
+  /// Esc = 先退播放、再按一次才返回（Emby 习惯）：播放器面板开着时先收起
+  /// 播放器；全屏时的 Esc 由 PlayerPage 自己先消费（退出全屏），不会到这里。
+  bool _onEscape() {
+    if (_activeFile == null) return false;
+    _fullscreenMemory.clear();
+    setState(() => _activeFile = null);
+    return true;
+  }
+
+  @override
   void dispose() {
+    _shellNav?.removeEscapeHandler(_onEscape);
     _trackSelection.removeListener(_onTrackSelectionChanged);
     _trackSelection.dispose();
     _scroll.dispose();
@@ -291,7 +313,6 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       if (d.durationSec > 0) formatDuration(d.durationSec),
     ];
     final metaTail = [
-      if (d.seriesName.isNotEmpty) d.seriesName,
       // 有了导演词条之后就不再重复显示纯文本；没有导演词条（没刮到/没入库）才回退文本。
       if (d.director.isNotEmpty && !d.persons.any((p) => p.role == 'director'))
         '导演 ${d.director}',
@@ -847,23 +868,35 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               ],
             ),
           ),
-        if (d.maker.isNotEmpty)
+        if (d.maker.isNotEmpty || d.seriesName.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Wrap(
-              spacing: 6,
+              spacing: 12,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text(
-                  '片商',
-                  style: TextStyle(fontSize: 11, color: VelaColors.dim),
-                ),
-                VelaTag(
-                  d.maker,
-                  key: const ValueKey('work-maker-link'),
-                  onTap: () => _openMaker(d.maker),
-                ),
+                if (d.maker.isNotEmpty) ...[
+                  const Text(
+                    '片商',
+                    style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                  ),
+                  VelaTag(
+                    d.maker,
+                    key: const ValueKey('work-maker-link'),
+                    onTap: () => _openMaker(d.maker),
+                  ),
+                ],
+                if (d.seriesName.isNotEmpty) ...[
+                  const Text(
+                    '系列',
+                    style: TextStyle(fontSize: 11, color: VelaColors.dim),
+                  ),
+                  VelaTag(
+                    d.seriesName,
+                    key: const ValueKey('work-series-pill'),
+                  ),
+                ],
               ],
             ),
           ),

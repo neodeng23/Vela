@@ -1,8 +1,10 @@
+import { confirmAction } from '../confirm'
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from '@tanstack/react-router'
 import { CheckSquare, Search, X } from 'lucide-react'
 import { api, type WorkList } from '../api'
+import { Modal } from '../Modal'
 import { EmptyState, PosterCard, PosterGrid, PosterGridSkeleton } from '../components'
 import { useLibraryFilter } from '../libraryFilter'
 import { useAutoLoadMore } from '../infinite'
@@ -27,6 +29,8 @@ export default function LibraryPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [targetLib, setTargetLib] = useState(0)
   const [batchMsg, setBatchMsg] = useState('')
+  const [tagOpen, setTagOpen] = useState(false)
+  const [tagText, setTagText] = useState('')
   const [busy, setBusy] = useState(false)
   const [yearMin, setYearMin] = useState('')
   const [yearMax, setYearMax] = useState('')
@@ -107,7 +111,7 @@ export default function LibraryPage() {
       action === 'delete'
         ? `删除 ${ids.length} 部作品的全部媒体文件？（115 进回收站，本地直接删文件；作品记录保留）`
         : `把 ${ids.length} 部作品的全部媒体文件移动到目标库根目录？`
-    if (!confirm(tip)) return
+    if (!(await confirmAction(tip))) return
     setBusy(true)
     setBatchMsg('处理中…')
     try {
@@ -131,6 +135,98 @@ export default function LibraryPage() {
       await qc.invalidateQueries({ queryKey: ['works'] })
       await qc.invalidateQueries({ queryKey: ['libraries'] })
       if (res.failed === 0) setSelected(new Set())
+    } catch (e) {
+      setBatchMsg('失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runBatchTag = async (op: 'add' | 'remove') => {
+    const ids = [...selected]
+    const tag = tagText.trim()
+    if (!ids.length) {
+      setBatchMsg('先选中作品')
+      return
+    }
+    if (!tag) {
+      setBatchMsg('填入标签名')
+      return
+    }
+    setBusy(true)
+    setBatchMsg('处理中…')
+    try {
+      const res = await api<BatchResult>('/api/works/batch', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'tag', tag_operation: op, tag, work_ids: ids }),
+      })
+      setBatchMsg(
+        res.failed === 0
+          ? `已给 ${res.total} 部作品${op === 'add' ? '加上' : '移除'}标签「${tag}」`
+          : `部分失败：成功 ${res.total - res.failed}/${res.total}，失败 ${res.failed}`,
+      )
+      if (res.failed === 0) {
+        setTagOpen(false)
+        setTagText('')
+      }
+      await qc.invalidateQueries({ queryKey: ['works'] })
+      await qc.invalidateQueries({ queryKey: ['tags'] })
+    } catch (e) {
+      setBatchMsg('失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runBatchWatched = async (watched: boolean) => {
+    const ids = [...selected]
+    if (!ids.length) {
+      setBatchMsg('先选中作品')
+      return
+    }
+    setBusy(true)
+    setBatchMsg('处理中…')
+    try {
+      const res = await api<BatchResult>('/api/works/batch', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'watched', watched, work_ids: ids }),
+      })
+      setBatchMsg(
+        res.failed === 0
+          ? `已把 ${res.total} 部作品标记为${watched ? '已看' : '未看'}`
+          : `部分失败：成功 ${res.total - res.failed}/${res.total}，失败 ${res.failed}`,
+      )
+      await qc.invalidateQueries({ queryKey: ['works'] })
+      if (res.failed === 0) setSelected(new Set())
+    } catch (e) {
+      setBatchMsg('失败：' + (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runBatchScrape = async () => {
+    const ids = [...selected]
+    if (!ids.length) {
+      setBatchMsg('先选中作品')
+      return
+    }
+    const ok = await confirmAction({
+      title: '批量刮削',
+      message: `给选中的 ${ids.length} 部作品按路由重新刮削？会起一个刮削任务，进度看任务中心。`,
+      confirmText: '开始刮削',
+    })
+    if (!ok) return
+    setBusy(true)
+    setBatchMsg('处理中…')
+    try {
+      const res = await api<{ job_id?: number; total?: number }>('/api/works/batch', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'scrape', work_ids: ids }),
+      })
+      setBatchMsg(`已启动刮削任务 #${res.job_id ?? '?'}（${res.total ?? ids.length} 部，进度看任务中心）`)
+      await qc.invalidateQueries({ queryKey: ['jobs'] })
+      setSelected(new Set())
     } catch (e) {
       setBatchMsg('失败：' + (e as Error).message)
     } finally {
@@ -295,6 +391,35 @@ export default function LibraryPage() {
           >
             批量删除
           </button>
+          <span className="mx-1 h-4 w-px bg-white/10" />
+          <button
+            onClick={runBatchScrape}
+            disabled={busy || selected.size === 0}
+            className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
+          >
+            批量刮削
+          </button>
+          <button
+            onClick={() => setTagOpen(true)}
+            disabled={busy || selected.size === 0}
+            className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
+          >
+            加标签…
+          </button>
+          <button
+            onClick={() => runBatchWatched(true)}
+            disabled={busy || selected.size === 0}
+            className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
+          >
+            标记已看
+          </button>
+          <button
+            onClick={() => runBatchWatched(false)}
+            disabled={busy || selected.size === 0}
+            className="rounded-full border border-white/15 px-3 py-1 text-muted hover:text-fg disabled:opacity-40"
+          >
+            标记未看
+          </button>
           {busy ? <span className="text-muted">处理中…</span> : null}
           {batchMsg ? <span className="text-muted">{batchMsg}</span> : null}
         </div>
@@ -320,6 +445,36 @@ export default function LibraryPage() {
       <div ref={setSentinel} aria-hidden className="h-px" />
       {list.isFetchingNextPage ? (
         <div className="mt-8 flex justify-center text-sm text-muted">加载中…</div>
+      ) : null}
+      {tagOpen ? (
+        <Modal open title="批量标签" onClose={() => setTagOpen(false)} widthClass="max-w-md">
+          <div className="text-xs text-muted">给已选的 {selected.size} 部作品加减同一个标签</div>
+          <input
+            autoFocus
+            value={tagText}
+            onChange={(e) => setTagText(e.target.value)}
+            placeholder="标签名"
+            className="mt-2 h-9 w-full rounded-lg border border-white/10 bg-bg px-2.5 text-sm outline-none focus:border-white/30"
+          />
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void runBatchTag('remove')}
+              disabled={busy || !tagText.trim()}
+              className="h-8 rounded-full border border-white/10 px-4 text-xs text-muted transition-colors hover:border-white/25 hover:text-fg disabled:opacity-40"
+            >
+              移除该标签
+            </button>
+            <button
+              type="button"
+              onClick={() => void runBatchTag('add')}
+              disabled={busy || !tagText.trim()}
+              className="h-8 rounded-full bg-fg px-4 text-xs font-medium text-bg disabled:opacity-40"
+            >
+              加上该标签
+            </button>
+          </div>
+        </Modal>
       ) : null}
     </div>
   )

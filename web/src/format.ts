@@ -29,3 +29,12 @@ export function ratingSourceLabel(source?: string): string {
 export function ratingScale(source?: string): number {
   return source === 'scrape:javdb' ? 5 : 10
 }
+
+/** RFC3339 时间戳 → 本地「MM-DD HH:mm」；无效返回原串。 */
+export function fmtLocalDateTime(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}

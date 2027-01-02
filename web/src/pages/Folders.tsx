@@ -151,7 +151,7 @@ function FolderCoverDialog({
       <div className="space-y-5">
         {dir.cover ? (
           <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-bg/60 p-3">
-            <img src={dir.cover} alt="" className="h-16 w-28 shrink-0 rounded-lg object-cover" />
+            <img src={dir.cover} alt="" className="h-16 w-28 shrink-0 rounded-lg object-cover" loading="lazy" decoding="async" />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-fg">当前封面</div>
               <div className="mt-0.5 text-[11px] text-dim">
@@ -232,7 +232,7 @@ function FolderCoverDialog({
           <h3 className="mb-3 text-sm font-semibold">自定义封面</h3>
           <div className="flex flex-wrap items-center gap-3">
             {preview ? (
-              <img src={preview} alt="" className="h-16 w-28 rounded-lg object-cover" />
+              <img src={preview} alt="" className="h-16 w-28 rounded-lg object-cover" loading="lazy" decoding="async" />
             ) : (
               <div className="flex h-16 w-28 items-center justify-center rounded-lg border border-dashed border-white/10 text-dim">
                 <ImagePlus className="h-5 w-5" />

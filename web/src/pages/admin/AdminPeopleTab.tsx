@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -301,7 +302,7 @@ function PersonMergeDialog({ onClose }: { onClose: () => void }) {
   }
   const doMerge = async () => {
     if (!target || !source) return
-    if (!confirm(`把「${source.name}」合并到「${target.name}」？\n「${source.name}」的作品与别名会并入「${target.name}」，旧名会记成曾用名；之后刮削/导入遇到旧名会自动归到「${target.name}」。`)) return
+    if (!(await confirmAction(`把「${source.name}」合并到「${target.name}」？\n「${source.name}」的作品与别名会并入「${target.name}」，旧名会记成曾用名；之后刮削/导入遇到旧名会自动归到「${target.name}」。`))) return
     setBusy(true)
     setMsg('')
     try {
@@ -328,7 +329,7 @@ function PersonMergeDialog({ onClose }: { onClose: () => void }) {
       {p ? (
         <span className="flex min-w-0 items-center gap-2">
           {p.image_id ? (
-            <img src={`/image/${p.image_id}?w=200`} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
+            <img src={`/image/${p.image_id}?w=200`} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" loading="lazy" decoding="async" />
           ) : (
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface2 text-xs text-muted">{p.name.slice(0, 1)}</span>
           )}

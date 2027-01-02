@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRightLeft, ChevronRight, Folder, FolderX, Loader2, Plus, ScanLine, Search } from 'lucide-react'
@@ -47,7 +48,7 @@ export function OrganizeTab() {
   }
   const deleteFolders = async (items: EmptyFolder[]) => {
     if (!items.length) return
-    if (!confirm(`删除 ${items.length} 个空文件夹？\n${emptyLibSource === '115' ? '115 上会进入回收站。' : '本地磁盘上直接删除文件夹（不可恢复）。'}`)) return
+    if (!(await confirmAction(`删除 ${items.length} 个空文件夹？\n${emptyLibSource === '115' ? '115 上会进入回收站。' : '本地磁盘上直接删除文件夹（不可恢复）。'}`))) return
     setDeleting(true)
     setMsg('')
     try {
@@ -166,7 +167,7 @@ export function OrganizeTab() {
       setMoveMsg('目标 115 媒体库缺少 root_cid')
       return
     }
-    if (!confirm(`把选中的 ${picked.size} 部作品的全部文件移动到「${dst.name} / ${dstCrumbs.map((c) => c.name).join(' / ')}」？`)) return
+    if (!(await confirmAction(`把选中的 ${picked.size} 部作品的全部文件移动到「${dst.name} / ${dstCrumbs.map((c) => c.name).join(' / ')}」？`))) return
     setMoveBusy(true)
     setMoveMsg('移动中…')
     try {

@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api'
@@ -116,7 +117,7 @@ export function DuplicatesTab() {
       mode === 'sha1'
         ? `保留文件 #${keep}，删除同组其余 ${rest.length} 个重复文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`
         : `保留文件 #${keep}（「${g.title}」），删除同一部片子的其余 ${rest.length} 个文件？\n115 文件进入回收站，本地文件直接删除且不可恢复。`
-    if (!confirm(tip)) return
+    if (!(await confirmAction(tip))) return
     setBusy(g.key)
     setBusyAct('resolve')
     setMsg('')
@@ -150,7 +151,7 @@ export function DuplicatesTab() {
       `删除文件 #${delFile.id}（${delFile.library_name} · ${delFile.relative_path}），\n` +
       `并把保留的文件 #${keepFile.id}（${keepFile.library_name} · ${keepFile.relative_path}）移到它的位置？\n` +
       '115 文件进入回收站，本地文件直接删除且不可恢复。'
-    if (!confirm(tip)) return
+    if (!(await confirmAction(tip))) return
     setBusy(g.key)
     setBusyAct('replace')
     setMsg('')

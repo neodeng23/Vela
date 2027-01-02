@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Trash2 } from 'lucide-react'
@@ -12,7 +13,7 @@ export function InvalidMediaTab() {
   const q = useQuery({ queryKey: ['media-invalid'], queryFn: () => api<{ items: { id: number; library_id: number; library_name: string; work_id?: number; work_title?: string; relative_path: string; file_name: string; size_bytes: number; created_at: string }[]; total: number }>('/api/media/invalid?limit=300') })
   const items = q.data?.items ?? []
   const cleanup = async () => {
-    if (!confirm(`清理全部 ${q.data?.total ?? 0} 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。`)) return
+    if (!(await confirmAction(`清理全部 ${q.data?.total ?? 0} 条失效媒体记录？只删文件记录（valid=0），不删作品，也不动 115/本地文件。`))) return
     setBusy(true)
     setMsg('')
     try {

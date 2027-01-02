@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, ExternalLink, HardDrive, KeyRound, Loader2, QrCode, Settings, ShieldCheck, Trash2 } from 'lucide-react'
@@ -77,7 +78,7 @@ export function AccountTab() {
   }, [qr, qc])
 
   const cleanupImages = async () => {
-    if (!confirm('清理无引用图片行与磁盘孤儿文件？此操作删除孤立图片，不可恢复。')) return
+    if (!(await confirmAction('清理无引用图片行与磁盘孤儿文件？此操作删除孤立图片，不可恢复。'))) return
     setCleaning(true)
     setCleanMsg('')
     try {

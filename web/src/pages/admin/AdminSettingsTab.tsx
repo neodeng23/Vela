@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { FlaskConical, Loader2, Save, Trash2 } from 'lucide-react'
@@ -36,7 +37,7 @@ function StorageCard({ onMsg }: { onMsg: (m: string) => void }) {
   const q = useQuery({ queryKey: ['cache-stats'], queryFn: () => api<CacheStats>('/api/cache/stats') })
   const [busy, setBusy] = useState<'' | 'playback' | 'image_thumbs'>('')
   const clean = async (target: 'playback' | 'image_thumbs', label: string) => {
-    if (!window.confirm(`清理${label}？下一次播放要重新生成，跳播会慢一阵。`)) return
+    if (!(await confirmAction(`清理${label}？下一次播放要重新生成，跳播会慢一阵。`))) return
     setBusy(target)
     try {
       const r = await api<{ freed_bytes: number; skipped_files: number }>('/api/cache/clean', {

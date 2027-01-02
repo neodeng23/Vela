@@ -49,6 +49,9 @@ class _UserDimsRowState extends State<_UserDimsRow> {
   // 播放体检的本地状态（点完立刻变「检查中…」，轮询到结果后更新）。
   late String _pcStatus;
   List<PlayCheckIssue> _pcDetail = const [];
+  String _pcStage = '';
+  int _pcDone = 0;
+  int _pcTotal = 0;
   int _pcSeq = 0;
   bool _pcStarting = false;
 
@@ -93,10 +96,22 @@ class _UserDimsRowState extends State<_UserDimsRow> {
           setState(() {
             _pcStatus = st.status;
             _pcDetail = st.detail;
+            _pcStage = '';
+            _pcDone = 0;
+            _pcTotal = 0;
           });
           widget.onChanged();
           if (st.status == 'bad') unawaited(_showPlayCheckIssues());
           return;
+        }
+        if (st.stage != _pcStage ||
+            st.done != _pcDone ||
+            st.total != _pcTotal) {
+          setState(() {
+            _pcStage = st.stage;
+            _pcDone = st.done;
+            _pcTotal = st.total;
+          });
         }
       } catch (_) {
         // 单次失败继续轮询
@@ -118,6 +133,9 @@ class _UserDimsRowState extends State<_UserDimsRow> {
     setState(() {
       _pcStatus = 'checking';
       _pcDetail = const [];
+      _pcStage = '';
+      _pcDone = 0;
+      _pcTotal = 0;
     });
     try {
       final st = await widget.api.startPlayCheck(widget.workId);
@@ -125,6 +143,9 @@ class _UserDimsRowState extends State<_UserDimsRow> {
       setState(() {
         _pcStatus = st.status;
         _pcDetail = st.detail;
+        _pcStage = st.stage;
+        _pcDone = st.done;
+        _pcTotal = st.total;
       });
       if (st.status == 'checking') _startPlayCheckPolling();
       if (st.status == 'bad') unawaited(_showPlayCheckIssues());
@@ -223,6 +244,13 @@ class _UserDimsRowState extends State<_UserDimsRow> {
     switch (_pcStatus) {
       case 'checking':
         label = '检查中…';
+        if (_pcTotal > 0 || _pcStage.isNotEmpty) {
+          final bits = <String>[
+            if (_pcTotal > 0) '$_pcDone/$_pcTotal',
+            if (_pcStage.isNotEmpty) _pcStage,
+          ];
+          label = '检查中 · ${bits.join(' · ')}';
+        }
         spinner = true;
       case 'ok':
         label = '播放正常';

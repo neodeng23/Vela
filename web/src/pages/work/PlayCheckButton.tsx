@@ -9,6 +9,10 @@ type PlayCheckResp = {
   play_check: string
   play_check_detail?: PlayCheckIssue[]
   play_checked_at?: string
+  // 检查中才有：已结束的目标数 / 目标总数 / 正在处理的文件的阶段
+  play_check_stage?: string
+  play_check_done?: number
+  play_check_total?: number
 }
 
 const MP4_RE = /\.(mp4|m4v)$/i
@@ -24,6 +28,7 @@ export function hasPlayCheckableMp4(work: WorkDetail): boolean {
 export function PlayCheckButton({ work, onChanged }: { work: WorkDetail; onChanged: () => void }) {
   const [status, setStatus] = useState(work.play_check || '')
   const [detail, setDetail] = useState<PlayCheckIssue[]>(work.play_check_detail ?? [])
+  const [prog, setProg] = useState<{ stage: string; done: number; total: number }>({ stage: '', done: 0, total: 0 })
   const [open, setOpen] = useState(false)
   const onChangedRef = useRef(onChanged)
   onChangedRef.current = onChanged
@@ -54,6 +59,7 @@ export function PlayCheckButton({ work, onChanged }: { work: WorkDetail; onChang
           if (r.play_check === 'bad') setOpen(true)
           return
         }
+        setProg({ stage: r.play_check_stage ?? '', done: r.play_check_done ?? 0, total: r.play_check_total ?? 0 })
       } catch {
         /* 单次失败继续轮询 */
       }
@@ -79,6 +85,7 @@ export function PlayCheckButton({ work, onChanged }: { work: WorkDetail; onChang
       const r = await api<PlayCheckResp>(`/api/works/${work.id}/play-check`, { method: 'POST' })
       setStatus(r.play_check || '')
       setDetail(r.play_check_detail ?? [])
+      setProg({ stage: r.play_check_stage ?? '', done: r.play_check_done ?? 0, total: r.play_check_total ?? 0 })
       if (r.play_check === 'bad') setOpen(true)
     } catch (e) {
       setStatus('error')
@@ -104,13 +111,17 @@ export function PlayCheckButton({ work, onChanged }: { work: WorkDetail; onChang
   const chip = 'flex h-8 items-center gap-1.5 rounded-full border px-3 transition-colors'
   let button
   switch (status) {
-    case 'checking':
+    case 'checking': {
+      const bits: string[] = []
+      if (prog.total > 0) bits.push(`${prog.done}/${prog.total}`)
+      if (prog.stage) bits.push(prog.stage)
       button = (
         <button type="button" disabled className={`${chip} border-white/10 text-muted`}>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> 检查中…
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> 检查中{bits.length > 0 ? ` · ${bits.join(' · ')}` : '…'}
         </button>
       )
       break
+    }
     case 'ok':
       button = (
         <button

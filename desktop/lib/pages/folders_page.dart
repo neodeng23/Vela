@@ -380,6 +380,119 @@ class _FoldersPageState extends State<FoldersPage> {
     _worksCtrl.load(reset: true);
   }
 
+  Future<void> _tagSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final ctrl = TextEditingController();
+    final op = await showAppDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: VelaColors.surface,
+        title: const Text('批量标签', style: TextStyle(fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '给已选的 ${_selectedIds.length} 部作品加减同一个标签',
+              style: const TextStyle(fontSize: 12, color: VelaColors.muted),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: '标签名', isDense: true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('remove'),
+            child: const Text('移除该标签'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('add'),
+            child: const Text('加上该标签'),
+          ),
+        ],
+      ),
+    );
+    final tag = ctrl.text.trim();
+    ctrl.dispose();
+    if (op == null || tag.isEmpty || !mounted) return;
+    try {
+      final res = asMap(
+        await widget.api.batchWorks(
+          action: 'tag',
+          workIds: _selectedIds.toList(),
+          tag: tag,
+          tagOperation: op,
+        ),
+      );
+      final failed = asInt(res['failed']);
+      final total = asInt(res['total']);
+      if (!mounted) return;
+      showSnack(
+        context,
+        failed == 0
+            ? '已给 $total 部作品${op == 'add' ? '加上' : '移除'}标签「$tag」'
+            : '完成，$failed 部失败',
+      );
+      if (failed == 0) setState(_selectedIds.clear);
+      _worksCtrl.load(reset: true);
+    } catch (e) {
+      if (mounted) showSnack(context, '标签操作失败：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _watchedSelected(bool watched) async {
+    if (_selectedIds.isEmpty) return;
+    try {
+      final res = asMap(
+        await widget.api.batchWorks(
+          action: 'watched',
+          workIds: _selectedIds.toList(),
+          watched: watched,
+        ),
+      );
+      final failed = asInt(res['failed']);
+      final total = asInt(res['total']);
+      if (!mounted) return;
+      showSnack(
+        context,
+        failed == 0
+            ? '已把 $total 部作品标记为${watched ? '已看' : '未看'}'
+            : '完成，$failed 部失败',
+      );
+      if (failed == 0) setState(_selectedIds.clear);
+      _worksCtrl.load(reset: true);
+    } catch (e) {
+      if (mounted) showSnack(context, '标记失败：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _scrapeSelected() async {
+    if (_selectedIds.isEmpty) return;
+    final ids = _selectedIds.toList();
+    final ok = await confirmAction(
+      context,
+      title: '批量刮削',
+      message: '给选中的 ${ids.length} 部作品按路由重新刮削？会起一个刮削任务，进度看任务中心。',
+      confirmLabel: '开始刮削',
+    );
+    if (!ok || !mounted) return;
+    try {
+      final res = asMap(
+        await widget.api.batchWorks(action: 'scrape', workIds: ids),
+      );
+      final jobId = asInt(res['job_id']);
+      if (!mounted) return;
+      showSnack(context, '已启动刮削任务 #$jobId（${ids.length} 部，进度看任务中心）');
+      setState(_selectedIds.clear);
+    } catch (e) {
+      if (mounted) showSnack(context, '刮削启动失败：${friendlyError(e)}');
+    }
+  }
+
   Future<void> _load(String path, {bool silent = false}) async {
     if (_libId == 0) return;
     final seq = ++_folderLoadSeq;
@@ -1351,6 +1464,42 @@ class _FoldersPageState extends State<FoldersPage> {
                         visualDensity: VisualDensity.compact,
                       ),
                       child: const Text('清空'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('folders-batch-scrape'),
+                      onPressed: _selectedIds.isEmpty ? null : _scrapeSelected,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('批量刮削'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('folders-batch-tag'),
+                      onPressed: _selectedIds.isEmpty ? null : _tagSelected,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('加标签…'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('folders-batch-watched-on'),
+                      onPressed: _selectedIds.isEmpty
+                          ? null
+                          : () => _watchedSelected(true),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('标记已看'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('folders-batch-watched-off'),
+                      onPressed: _selectedIds.isEmpty
+                          ? null
+                          : () => _watchedSelected(false),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('标记未看'),
                     ),
                     OutlinedButton(
                       key: const ValueKey('folders-batch-move'),

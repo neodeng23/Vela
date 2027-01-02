@@ -1,3 +1,4 @@
+import { confirmAction } from './confirm'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -5,7 +6,7 @@ import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react'
 import { api, type Job, type Library } from './api'
 import { finishedJobsBetween, isActiveJob, jobElapsedText, jobPollIntervalMs, jobProgressBadge, jobProgressInfo } from './jobProgress'
 import { useNowTick } from './useNow'
-import { JobProgressBar, jobStatus, jobSummary, jobTitle } from './pages/admin/jobDisplay'
+import { JobProgressBar, jobStatus, jobSummary, jobTitle, JobTriggerBadge } from './pages/admin/jobDisplay'
 
 const COLLAPSE_KEY = 'vela.taskDockCollapsed'
 const RECENT_MS = 8000
@@ -115,7 +116,7 @@ export function TaskDock() {
   }
   const dismissRecent = (id: number) => setRecent((prev) => prev.filter((r) => r.job.id !== id))
   const cancelJob = async (job: Job) => {
-    if (!window.confirm(`取消任务 #${job.id}「${jobTitle(job, libraries)}」？已处理的部分不会回滚。`)) return
+    if (!(await confirmAction(`取消任务 #${job.id}「${jobTitle(job, libraries)}」？已处理的部分不会回滚。`))) return
     setCanceling(job.id)
     setError('')
     try {
@@ -224,6 +225,7 @@ export function TaskDock() {
               <div key={job.id}>
                 <div className="flex items-center gap-2 text-xs">
                   <span className="min-w-0 flex-1 truncate font-medium text-fg">{jobTitle(job, libraries)}</span>
+                  <JobTriggerBadge job={job} />
                   <span className="shrink-0 font-mono text-[11px] text-muted">
                     {jobProgressBadge(info)}
                   </span>
@@ -259,6 +261,7 @@ export function TaskDock() {
                     <div className="flex items-center gap-2 text-xs">
                       <Svg className={`h-3.5 w-3.5 shrink-0 ${meta.cls.split(' ')[0]}`} />
                       <span className="min-w-0 flex-1 truncate font-medium text-fg">{jobTitle(job, libraries)}</span>
+                  <JobTriggerBadge job={job} />
                       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${meta.cls}`}>{meta.label}</span>
                       <button
                         type="button"

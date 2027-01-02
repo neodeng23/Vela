@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { isEditableTarget, runEscapeHandlers } from './escape'
 import { TaskDock } from './TaskDock'
+import { ConfirmHost } from './confirm'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   ChevronLeft,
@@ -345,6 +346,7 @@ export function Shell() {
         <MobileNavItem to="/admin" label="管理" icon={<Settings className="h-4.5 w-4.5" />} />
       </nav>
       <TaskDock />
+      <ConfirmHost />
     </div>
   )
 }

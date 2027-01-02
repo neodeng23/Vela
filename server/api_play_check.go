@@ -52,6 +52,11 @@ type playCheckFields struct {
 	PlayCheck       string           `json:"play_check"`
 	PlayCheckDetail []playCheckIssue `json:"play_check_detail"`
 	PlayCheckedAt   string           `json:"play_checked_at"`
+	// Live progress while PlayCheck == "checking": how many MP4 targets have
+	// settled, how many there are, and the stage the in-flight file is in.
+	PlayCheckStage string `json:"play_check_stage,omitempty"`
+	PlayCheckDone  int    `json:"play_check_done"`
+	PlayCheckTotal int    `json:"play_check_total"`
 }
 
 func isMP4File(name string) bool {
@@ -149,6 +154,38 @@ func aggregatePlayCheck(files []model.MediaFile, now time.Time) playCheckFields 
 	return out
 }
 
+// playCheckResponse folds per-file states and, while a check is running, adds
+// the live progress: how many MP4 targets settled and the in-flight file's
+// stage (kept in memory by runPlayCheck; survives only this process).
+func (s *server) playCheckResponse(files []model.MediaFile, now time.Time) playCheckFields {
+	out := aggregatePlayCheck(files, now)
+	if out.PlayCheck != playCheckChecking {
+		return out
+	}
+	targets := playCheckTargets(files)
+	out.PlayCheckTotal = len(targets)
+	for i := range targets {
+		switch targets[i].PlayCheck {
+		case playCheckOK, playCheckBad, playCheckError:
+			out.PlayCheckDone++
+		}
+	}
+	for i := range targets {
+		if targets[i].PlayCheck == playCheckChecking {
+			if st, ok := s.playCheckStages.Load(targets[i].ID); ok {
+				out.PlayCheckStage, _ = st.(string)
+			}
+			break
+		}
+	}
+	return out
+}
+
+// setPlayCheckStage records the live stage text of one in-flight file check.
+func (s *server) setPlayCheckStage(fileID int64, stage string) {
+	s.playCheckStages.Store(fileID, stage)
+}
+
 // handleGetPlayCheck implements GET /api/works/{id}/play-check: only the
 // three play-check fields (the UI polls this while a check is running).
 func (s *server) handleGetPlayCheck(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +208,7 @@ func (s *server) handleGetPlayCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, aggregatePlayCheck(files, time.Now().UTC()))
+	writeJSON(w, http.StatusOK, s.playCheckResponse(files, time.Now().UTC()))
 }
 
 // handleStartPlayCheck implements POST /api/works/{id}/play-check: mark the
@@ -205,7 +242,7 @@ func (s *server) handleStartPlayCheck(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	for _, f := range targets {
 		if f.PlayCheck == playCheckChecking && !playCheckExpired(f.PlayCheckedAt, now) {
-			writeJSON(w, http.StatusAccepted, aggregatePlayCheck(files, now))
+			writeJSON(w, http.StatusAccepted, s.playCheckResponse(files, now))
 			return
 		}
 	}
@@ -227,7 +264,7 @@ func (s *server) handleStartPlayCheck(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, targets[i].ID)
 	}
 	s.startPlayCheck(ids, startedAt)
-	writeJSON(w, http.StatusAccepted, aggregatePlayCheck(targets, now))
+	writeJSON(w, http.StatusAccepted, s.playCheckResponse(targets, now))
 }
 
 // startPlayCheck runs the checks for ids in the background, one file at a
@@ -247,6 +284,7 @@ func (s *server) startPlayCheck(ids []int64, startedAt string) {
 // finishPlayCheck stores the result unless the row moved on (re-checked,
 // deleted or invalidated meanwhile).
 func (s *server) finishPlayCheck(fileID int64, startedAt, status, detail string) {
+	defer s.playCheckStages.Delete(fileID)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	f, err := s.q.GetMediaFile(ctx, fileID)
@@ -325,6 +363,7 @@ func (s *server) runPlayCheck(ctx context.Context, fileID int64) (status, detail
 		}
 		defer func() { _ = file.Close() }()
 		rr = localRangeReader{f: file}
+		s.setPlayCheckStage(fileID, "读取 MP4 索引")
 	case "115":
 		pli := s.playback115()
 		if pli == nil {
@@ -335,16 +374,19 @@ func (s *server) runPlayCheck(ctx context.Context, fileID int64) (status, detail
 			return playCheckError, playCheckErrorDetail("文件没有 115 pickcode")
 		}
 		// 检测期间占 relayGate 一个槽：单 pickcode 上游连接 ≤2 的红线不破。
+		s.setPlayCheckStage(fileID, "等待读取通道")
 		release, err := s.relayGate.acquire(ctx, pickcode)
 		if err != nil {
 			return playCheckError, playCheckErrorDetail("等待读取通道失败")
 		}
 		defer release()
+		s.setPlayCheckStage(fileID, "获取 115 直链")
 		d, err := pli.DirectURL(ctx, pickcode)
 		if err != nil {
 			return playCheckError, playCheckErrorDetail("获取 115 直链失败：" + err.Error())
 		}
 		rr = &range115Reader{ctx: ctx, s: s, pli: pli, pickcode: pickcode, d: d}
+		s.setPlayCheckStage(fileID, "读取 MP4 索引")
 	default:
 		return playCheckError, playCheckErrorDetail("不支持的媒体库来源：" + lib.Source)
 	}

@@ -125,13 +125,25 @@ class _LibrariesTabState extends State<_LibrariesTab> {
     }
   }
 
-  Future<void> _scrape(Library l) async {
+  Future<void> _scrape(Library l, {bool all = false}) async {
+    if (all) {
+      final ok = await confirmAction(
+        context,
+        title: '全部重刮',
+        message: '给「${l.name}」全部重刮？库里所有作品都会按路由重新刮一遍，耗时较长。',
+        confirmLabel: '全部重刮',
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+    }
     try {
-      // 默认 all=false：只刮还没有成功刮削记录的作品，不做全量重刮。
-      final jobId = await widget.api.scrapeLibrary(l.id);
+      // all=false：只刮还没有成功刮削记录的作品；all=true 全量重刮。
+      final jobId = await widget.api.scrapeLibrary(l.id, all: all);
       if (!mounted) return;
       setState(() {
-        _msg = '已启动「${l.name}」刮削任务 #$jobId（只刮缺失的，进度看任务中心）';
+        _msg = all
+            ? '已启动「${l.name}」全部重刮任务 #$jobId（进度看任务中心）'
+            : '已启动「${l.name}」刮削任务 #$jobId（只刮缺失的，进度看任务中心）';
       });
       _load();
     } catch (e) {
@@ -234,7 +246,7 @@ class _LibrariesTabState extends State<_LibrariesTab> {
                         scanJob: _scanJobs[l.id],
                         scrapeJob: _scrapeJobs[l.id],
                         onScan: () => _scan(l),
-                        onScrape: () => _scrape(l),
+                        onScrape: (all) => _scrape(l, all: all),
                         onOpenUnmatched: () =>
                             widget.onOpenUnmatched?.call(l.id),
                         onChanged: _load,
@@ -473,7 +485,7 @@ class _LibraryCard extends StatefulWidget {
   final Map<String, dynamic>? scanJob;
   final Map<String, dynamic>? scrapeJob;
   final VoidCallback onScan;
-  final VoidCallback onScrape;
+  final void Function(bool all) onScrape;
   final VoidCallback onOpenUnmatched;
   final VoidCallback onChanged;
   final ValueChanged<String> onMsg;
@@ -528,6 +540,29 @@ class _LibraryCardState extends State<_LibraryCard> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  // 刮削两种范围：默认只刮未刮过的，或全部重刮（要再确认一次）。
+  Future<void> _pickScrape() async {
+    final all = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: VelaColors.surface,
+        title: const Text('刮削', style: TextStyle(fontSize: 15)),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('刮未刮过的（默认）'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('全部重刮…'),
+          ),
+        ],
+      ),
+    );
+    if (all == null || !mounted) return;
+    widget.onScrape(all);
   }
 
   @override
@@ -697,10 +732,13 @@ class _LibraryCardState extends State<_LibraryCard> {
                 onPressed: _saving ? null : _save,
               ),
               const Spacer(),
-              _rowActionButton(
-                icon: Icons.auto_awesome,
-                label: widget.scraping ? '刮削中…' : '刮削',
-                onPressed: widget.scraping ? null : widget.onScrape,
+              Tooltip(
+                message: '默认只刮没有成功刮削记录的作品；也可选全部重刮',
+                child: _rowActionButton(
+                  icon: Icons.auto_awesome,
+                  label: widget.scraping ? '刮削中…' : '刮削',
+                  onPressed: widget.scraping ? null : () => _pickScrape(),
+                ),
               ),
               const SizedBox(width: 6),
               _rowActionButton(
@@ -710,6 +748,13 @@ class _LibraryCardState extends State<_LibraryCard> {
               ),
             ],
           ),
+          if (widget.library.nextScheduledAt.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              '下次定时（扫描，有新片自动刮削）：${_fmtScheduledTime(widget.library.nextScheduledAt)}',
+              style: const TextStyle(fontSize: 11, color: VelaColors.dim),
+            ),
+          ],
         ],
       ),
     );
@@ -833,4 +878,11 @@ class _ActiveJobRow extends StatelessWidget {
       ],
     );
   }
+}
+
+String _fmtScheduledTime(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return iso;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
 }

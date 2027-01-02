@@ -22,6 +22,22 @@ export function jobStatus(status: string): { label: string; cls: string; Icon: I
   }
 }
 
+/** True when the job was started by the interval scheduler (detail.trigger). */
+export function jobIsScheduled(j: Job): boolean {
+  const d = j.detail
+  return !!d && typeof d === 'object' && !Array.isArray(d) && (d as Record<string, unknown>).trigger === 'schedule'
+}
+
+/** Small 「定时」 chip shown next to a job started by the scheduler. */
+export function JobTriggerBadge({ job }: { job: Job }) {
+  if (!jobIsScheduled(job)) return null
+  return (
+    <span title="由定时调度启动" className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] text-muted">
+      定时
+    </span>
+  )
+}
+
 export function jobTitle(j: Job, libraries: Library[]): string {
   const type = j.type === 'scan' ? '扫描' : j.type === 'scrape' ? '刮削' : j.type === 'frame_cover' ? '截帧' : j.type === 'thumbs' ? '时间轴预览' : j.type === 'organize' ? '整理' : j.type
   const lib = j.library_id ? libraries.find((l) => l.id === j.library_id) : undefined

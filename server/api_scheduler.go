@@ -151,7 +151,9 @@ func (s *server) handlePatchLibrary(w http.ResponseWriter, r *http.Request) {
 			s.clearScanAutoAnchor(r.Context(), id)
 		}
 	}
-	writeJSON(w, http.StatusOK, libraryJSONFromModel(lib))
+	out := libraryJSONFromModel(lib)
+	out.NextScheduledAt = s.nextScheduledAt(r.Context(), id, settings)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // runScheduler polls once every 10s and starts the scheduled run for libraries
@@ -202,7 +204,7 @@ func (s *server) schedulerTick(ctx context.Context, now time.Time) {
 		if s.libraryBusy(ctx, lib.ID) {
 			continue
 		}
-		if _, err := s.enqueueScan(ctx, lib, false, true); err != nil {
+		if _, err := s.enqueueScan(ctx, lib, false, jobTriggerSchedule); err != nil {
 			if !errors.Is(err, errScanRunning) {
 				slog.Warn("scheduled scan failed to start", "library", lib.Name, "err", err)
 			}

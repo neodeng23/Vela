@@ -95,6 +95,12 @@ String jobTypeLabel(String type) {
   }
 }
 
+/// 是否由定时调度启动（detail.trigger == 'schedule'）。
+bool jobIsScheduled(Map<String, dynamic> job) {
+  final d = asMap(job['detail']);
+  return asStr(d['trigger']) == 'schedule';
+}
+
 String jobTitleLine(Map<String, dynamic> job, List<Library> libs) {
   final type = jobTypeLabel(asStr(job['type']));
   final libId = asInt(job['library_id']);
@@ -105,7 +111,8 @@ String jobTitleLine(Map<String, dynamic> job, List<Library> libs) {
       break;
     }
   }
-  return lib == null ? type : '$type · ${lib.name}';
+  final base = lib == null ? type : '$type · ${lib.name}';
+  return jobIsScheduled(job) ? '$base · 定时' : base;
 }
 
 int? _optInt(dynamic v) {

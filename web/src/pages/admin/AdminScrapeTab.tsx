@@ -1,3 +1,4 @@
+import { confirmAction } from '../../confirm'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ChevronRight, Database, Loader2, Save } from 'lucide-react'
@@ -50,7 +51,7 @@ export function ScrapeTab() {
       return
     }
     const scope = batchAll ? '全部作品重刮（包含已刮过的）' : '只处理还没有成功刮削记录的作品'
-    if (!confirm(`给「${lib.name}」启动批量刮削？${scope}${limit ? `，最多 ${Math.floor(limit)} 部` : ''}。\n这会按各源节流/冷却与预算后台运行，不会删除源文件。`)) return
+    if (!(await confirmAction(`给「${lib.name}」启动批量刮削？${scope}${limit ? `，最多 ${Math.floor(limit)} 部` : ''}。\n这会按各源节流/冷却与预算后台运行，不会删除源文件。`))) return
     setBatchBusy(true)
     setMsg('')
     try {

@@ -172,7 +172,6 @@ export function WorkHero({
               </span>
             ) : null}
             {work.duration_sec ? <span>{fmtDuration(work.duration_sec)}</span> : null}
-            {work.series_name ? <span>{work.series_name}</span> : null}
             {work.director && directors.length === 0 ? <span>导演 {work.director}</span> : null}
           </div>
           {genres.length > 0 ? (
@@ -309,17 +308,27 @@ export function WorkHero({
                 ))}
             </div>
           ) : null}
-          {work.maker ? (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-dim">片商</span>
-              <Link
-                to="/maker"
-                search={{ name: work.maker }}
-                title="查看该片商的全部作品"
-                className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
-              >
-                {work.maker}
-              </Link>
+          {work.maker || work.series_name ? (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              {work.maker ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="mr-1 text-[11px] text-dim">片商</span>
+                  <Link
+                    to="/maker"
+                    search={{ name: work.maker }}
+                    title="查看该片商的全部作品"
+                    className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted transition-colors hover:bg-white/[0.1] hover:text-fg"
+                  >
+                    {work.maker}
+                  </Link>
+                </span>
+              ) : null}
+              {work.series_name ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="mr-1 text-[11px] text-dim">系列</span>
+                  <span className="rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-muted">{work.series_name}</span>
+                </span>
+              ) : null}
             </div>
           ) : null}
           {personGroups.map((g) => (

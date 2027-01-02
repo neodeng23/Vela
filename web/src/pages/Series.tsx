@@ -277,14 +277,14 @@ export function SeriesPage() {
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface">
         {heroImg ? (
           <div className="absolute inset-0" aria-hidden>
-            <img src={heroImg + '?w=1280'} alt="" className="h-full w-full object-cover opacity-25" />
+            <img src={heroImg + '?w=1280'} alt="" className="h-full w-full object-cover opacity-25" loading="lazy" decoding="async" />
             <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/80 to-bg/20" />
           </div>
         ) : null}
         <div className="relative flex flex-col gap-5 p-4 md:flex-row md:gap-7 md:p-7">
           <div className="w-32 shrink-0 md:w-48">
             {s.poster ? (
-              <img src={s.poster + '?w=800'} alt={s.title} data-shape="portrait" className="poster-cover rounded-md" />
+              <img src={s.poster + '?w=800'} alt={s.title} data-shape="portrait" className="poster-cover rounded-md" loading="lazy" decoding="async" />
             ) : (
               <div data-shape="portrait" className="poster-cover flex items-center justify-center rounded-md bg-surface2 p-3 text-center text-sm text-muted">
                 {s.title}

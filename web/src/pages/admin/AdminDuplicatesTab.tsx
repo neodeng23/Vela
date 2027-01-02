@@ -257,48 +257,52 @@ export function DuplicatesTab() {
             const keep = keepOf(g)
             return (
               <div key={g.key} className={`${panel} p-4`}>
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold">{g.title}</span>
-                  <span className="text-xs text-muted">{g.meta}</span>
-                  {g.multiDisc ? (
-                    <button
-                      type="button"
-                      onClick={() => void dismiss(g)}
-                      disabled={busy === g.key}
-                      className="ml-auto rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
-                    >
-                      {busy === g.key ? '处理中…' : '确认保留全部'}
-                    </button>
-                  ) : (
-                    <>
+                <div className="mb-3 flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-sm font-semibold">{g.title}</span>{' '}
+                    <span className="text-xs text-muted">{g.meta}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {g.multiDisc ? (
                       <button
                         type="button"
                         onClick={() => void dismiss(g)}
                         disabled={busy === g.key}
-                        className="ml-auto rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
+                        className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
                       >
-                        {busy === g.key && busyAct === 'dismiss' ? '处理中…' : '全部保留'}
+                        {busy === g.key ? '处理中…' : '确认保留全部'}
                       </button>
-                      {mode === 'works' && canReplaceDuplicate(g.files, true) ? (
+                    ) : (
+                      <>
                         <button
                           type="button"
-                          onClick={() => void replace(g)}
+                          onClick={() => void dismiss(g)}
                           disabled={busy === g.key}
                           className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
                         >
-                          {busy === g.key && busyAct === 'replace' ? '替换中…' : '替换'}
+                          {busy === g.key && busyAct === 'dismiss' ? '处理中…' : '全部保留'}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void resolve(g)}
-                        disabled={busy === g.key}
-                        className="rounded-full border border-red-500/35 px-3.5 py-1.5 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
-                      >
-                        {busy === g.key && busyAct === 'resolve' ? '删除中…' : `删除其余 ${g.count - 1} 个`}
-                      </button>
-                    </>
-                  )}
+                        {mode === 'works' && canReplaceDuplicate(g.files, true) ? (
+                          <button
+                            type="button"
+                            onClick={() => void replace(g)}
+                            disabled={busy === g.key}
+                            className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-muted hover:border-white/30 hover:text-fg disabled:opacity-40"
+                          >
+                            {busy === g.key && busyAct === 'replace' ? '替换中…' : '替换'}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void resolve(g)}
+                          disabled={busy === g.key}
+                          className="rounded-full border border-red-500/35 px-3.5 py-1.5 text-xs text-red-300 hover:border-red-400/60 disabled:opacity-40"
+                        >
+                          {busy === g.key && busyAct === 'resolve' ? '删除中…' : `删除其余 ${g.count - 1} 个`}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 <div className="space-y-1.5">
                   {g.files.map((f) => {

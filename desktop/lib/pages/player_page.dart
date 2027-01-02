@@ -1351,6 +1351,29 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
   /// buffering, error/loading and the desktop control bar).
   int get _discIndex => widget.files.indexWhere((f) => f.id == widget.fileId);
 
+  /// 视频画布（视频 + 手势层 + 控制条）：不参与文字选区。双击是播放器自己
+  /// 的手势（全屏 / ±10s），包在 SelectionArea 里安卓上会被「双击选词」抢走，
+  /// 弹出「复制 / 全选」菜单。用 SelectionContainer.disabled 也挡住外层页面
+  /// （详情页、安卓 Shell）的选区。
+  Widget _videoSurface() {
+    final surface = SelectionContainer.disabled(child: _videoStack());
+    if (!isAndroidShell) return surface;
+    // 安卓：触摸手势层走裸指针事件（不进手势竞技场），外层页面（详情页 / 安卓
+    // Shell）的 SelectionArea 会趁机把双击当成「双击选词」，弹出「复制 / 全选」
+    // 菜单。这里声明一组空手势占住这几种手势，选区就收不到它们；真正的动作
+    // 仍由 PlayerTouchLayer 的裸指针状态机处理。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {},
+      onDoubleTap: () {},
+      onLongPress: () {},
+      onHorizontalDragStart: (_) {},
+      onHorizontalDragUpdate: (_) {},
+      onHorizontalDragEnd: (_) {},
+      child: surface,
+    );
+  }
+
   Widget _videoStack() {
     return MouseRegion(
       onHover: (_) => _bumpControls(),
@@ -1697,7 +1720,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
               ],
             ),
           ),
-          AspectRatio(aspectRatio: 16 / 9, child: _videoStack()),
+          AspectRatio(aspectRatio: 16 / 9, child: _videoSurface()),
         ],
       ),
     );
@@ -1714,7 +1737,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: Focus(
           autofocus: true,
           onKeyEvent: _onKeyEvent,
-          child: velaSelectionArea(_videoStack()),
+          child: _videoSurface(),
         ),
       ),
     );
@@ -1733,7 +1756,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
         child: Focus(
           autofocus: true,
           onKeyEvent: _onKeyEvent,
-          child: velaSelectionArea(_videoStack()),
+          child: _videoSurface(),
         ),
       ),
     );
@@ -1752,7 +1775,7 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
           controller: _fsController,
           overlayLocation: OverlayChildLocation.rootOverlay,
           overlayChildBuilder: _buildFullscreen,
-          child: velaSelectionArea(_buildPanel(context)),
+          child: _buildPanel(context),
         ),
       ),
     );

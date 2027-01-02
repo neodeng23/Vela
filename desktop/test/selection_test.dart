@@ -180,6 +180,41 @@ class _ProbeState extends State<_Probe> {
   }
 }
 
+Future<void> _touchDoubleTap(WidgetTester tester, String text) async {
+  final f = find.text(text);
+  await tester.tap(f);
+  await tester.pump(const Duration(milliseconds: 80));
+  await tester.tap(f);
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// 与 PlayerPanel._videoSurface() 的安卓分支同构：禁选 + 空手势占位。
+class _PlayerSurfaceProbe extends StatelessWidget {
+  const _PlayerSurfaceProbe({required this.onTap, required this.onDoubleTap});
+
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onDoubleTap: onDoubleTap,
+      onLongPress: () {},
+      onHorizontalDragStart: (_) {},
+      onHorizontalDragUpdate: (_) {},
+      onHorizontalDragEnd: (_) {},
+      child: const SelectionContainer.disabled(
+        child: ColoredBox(
+          color: Colors.black,
+          child: Center(child: Text('Video overlay text')),
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   late _MockClipboard clip;
 
@@ -404,7 +439,7 @@ void main() {
     expect(clipboardText(), isNot(contains('页面文字')));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('嵌套选区（播放器面板叠在详情页上）：各自独立，内层优先', (tester) async {
+  testWidgets('嵌套选区（浮层/弹窗叠在页面上）：各自独立，内层优先', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -537,6 +572,67 @@ void main() {
     expect(clipboardText(), 'Visible tab A');
     expect(clipboardText(), isNot(contains('Hidden tab B')));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('安卓触屏：双击选区文字会弹「复制」菜单（对照）', (tester) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildVelaTheme(),
+        home: velaSelectionArea(
+          const Scaffold(body: Center(child: Text('Page text'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _touchDoubleTap(tester, 'Page text');
+    expect(find.text('复制'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('安卓触屏：播放器画面不吃选区手势——双击不弹「复制 / 全选」', (tester) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    var taps = 0;
+    var dbl = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildVelaTheme(),
+        home: velaSelectionArea(
+          Scaffold(
+            body: Column(
+              children: [
+                const Text('Page text'),
+                Expanded(
+                  child: _PlayerSurfaceProbe(
+                    onTap: () => taps++,
+                    onDoubleTap: () => dbl++,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _touchDoubleTap(tester, 'Video overlay text');
+    expect(find.text('复制'), findsNothing);
+    expect(find.text('全选'), findsNothing);
+    expect(dbl, 1);
+    expect(taps, 0);
+    // 横向滑动也不选中外层页面文字。
+    final g = await tester.startGesture(
+      tester.getCenter(find.text('Video overlay text')),
+    );
+    addTearDown(g.removePointer);
+    await g.moveBy(const Offset(120, 0));
+    await tester.pump();
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('复制'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
 
 class _RouteHost extends StatelessWidget {

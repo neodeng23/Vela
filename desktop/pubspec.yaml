@@ -25,5 +25,16 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+# 上游 media_kit_libs_android_video 1.3.8 拉的是 libmpv 「default」构建，FFmpeg
+# 裁掉了 truehd/mlp 与 pgssub 解码器 → 安卓上 TrueHD 音轨无声、PGS 位图字幕不显示。
+# 用本地 vendored 副本换拉同一 release 的「full」构建（全部解码器）。
+dependency_overrides:
+  media_kit_libs_android_video:
+    path: packages/media_kit_libs_android_video
+
 flutter:
   uses-material-design: true
+  assets:
+    # 安卓 libmpv 的 libass 没有 fontconfig：靠这个字体资产渲染文本字幕
+    # （PlayerConfiguration.libassAndroidFont / libassAndroidFontName）。
+    - assets/fonts/NotoSansSC-Regular.otf

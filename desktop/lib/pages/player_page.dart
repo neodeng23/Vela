@@ -182,6 +182,11 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       configuration: const PlayerConfiguration(
         libass: true,
         bufferSize: 128 * 1024 * 1024,
+        // 安卓的 libmpv 没有 fontconfig，libass 找不到系统字体：不喂字体资产的话
+        // 文本字幕（ASS/SRT）什么都画不出来。media_kit 会把这份资产拷到应用
+        // 目录并设 sub-fonts-dir + sub-font（PGS 位图字幕不需要字体）。
+        libassAndroidFont: 'assets/fonts/NotoSansSC-Regular.otf',
+        libassAndroidFontName: 'Noto Sans SC',
       ),
     );
     _controller = VideoController(_player);

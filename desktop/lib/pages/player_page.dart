@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:path/path.dart' as p;
 import '../platform_shell.dart';
 import 'player/episode_picker.dart';
+import 'player/media_info.dart';
 import 'player/player_touch_layer.dart';
 
 import '../api.dart';
@@ -1437,6 +1441,8 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
                           _focusNode.requestFocus();
                           unawaited(_toggleFullscreen());
                         },
+                        // 右击播放画面：截图 / 属性（桌面客户端）。
+                        onSecondaryTapUp: _onVideoSecondaryTapUp,
                         child: const SizedBox.expand(),
                       ),
               ),
@@ -1675,6 +1681,183 @@ class _PlayerPanelState extends State<PlayerPanel> with RouteAware {
       return '${(_speedBps / (1024 * 1024)).toStringAsFixed(2)} MB/s';
     }
     return '${(_speedBps / 1024).round()} KB/s';
+  }
+
+  // ── 右击播放画面的小菜单：截图 / 属性 ──────────────────────────────
+
+  Future<void> _onVideoSecondaryTapUp(TapUpDetails details) async {
+    final choice = await showVelaCtxMenu(
+      context,
+      details.globalPosition,
+      const [
+        VelaCtxMenuItem('screenshot', '截图'),
+        VelaCtxMenuItem('properties', '属性'),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'screenshot') {
+      await _saveScreenshot();
+    } else if (choice == 'properties') {
+      await _showMediaInfo();
+    }
+  }
+
+  /// 截图：抓当前帧存 PNG 到「图片\Vela\<视频名>-<时间>.png」。
+  Future<void> _saveScreenshot() async {
+    Uint8List? bytes;
+    try {
+      bytes = await _player.screenshot(format: 'image/png');
+    } catch (_) {
+      bytes = null;
+    }
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      showSnack(context, '截图失败：当前没有可截取的画面');
+      return;
+    }
+    try {
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}';
+      final file = _discIndex >= 0 && _discIndex < widget.files.length
+          ? widget.files[_discIndex]
+          : null;
+      final base = _safeFileName(
+        file == null ? 'vela' : p.basenameWithoutExtension(file.fileName),
+      );
+      final out = File(p.join(_screenshotsDir().path, '$base-$stamp.png'));
+      await out.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      showSnack(context, '截图已保存：${out.path}');
+    } catch (e) {
+      if (mounted) showSnack(context, '截图保存失败：$e');
+    }
+  }
+
+  static String _safeFileName(String name) {
+    final s = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    return s.isEmpty ? 'vela' : s;
+  }
+
+  /// 截图目录：%USERPROFILE%\Pictures\Vela（没有 Pictures 用 Documents）。
+  Directory _screenshotsDir() {
+    final env = Platform.environment;
+    final home = env['USERPROFILE'] ?? env['HOME'] ?? '';
+    Directory? base;
+    if (home.isNotEmpty) {
+      for (final sub in const ['Pictures', 'Documents']) {
+        final d = Directory(p.join(home, sub));
+        if (d.existsSync()) {
+          base = d;
+          break;
+        }
+      }
+    }
+    base ??= Directory.systemTemp;
+    final dir = Directory(p.join(base.path, 'Vela'));
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// 属性弹窗：当前文件信息 + mpv 能读到的全部属性和轨道参数。
+  Future<void> _showMediaInfo() async {
+    final report = await _collectMediaInfoReport();
+    if (!mounted) return;
+    await showAppDialog<void>(
+      context: context,
+      builder: (_) => MediaInfoDialog(report: report),
+    );
+  }
+
+  Future<MediaInfoReport> _collectMediaInfoReport() async {
+    final file = _discIndex >= 0 && _discIndex < widget.files.length
+        ? widget.files[_discIndex]
+        : null;
+    final platform = _player.platform;
+    final native = platform is NativePlayer ? platform : null;
+
+    Future<String> prop(String name) async {
+      if (native == null) return '';
+      try {
+        return (await native.getProperty(name)).trim();
+      } catch (_) {
+        return '';
+      }
+    }
+
+    Future<Map<String, dynamic>> jsonObject(String name) async {
+      final s = await prop(name);
+      if (s.isEmpty) return const <String, dynamic>{};
+      try {
+        final v = jsonDecode(s);
+        if (v is Map) return v.cast<String, dynamic>();
+      } catch (_) {}
+      return const <String, dynamic>{};
+    }
+
+    final tracks = <Map<String, dynamic>>[];
+    final trackJson = await prop('track-list');
+    if (trackJson.isNotEmpty) {
+      try {
+        final raw = jsonDecode(trackJson);
+        if (raw is List) {
+          for (final t in raw) {
+            if (t is Map) tracks.add(t.cast<String, dynamic>());
+          }
+        }
+      } catch (_) {}
+    }
+
+    final videoParams = await jsonObject('video-params');
+    final audioParams = await jsonObject('audio-params');
+
+    final props = <String, String>{};
+    for (final name in const [
+      'file-format',
+      'demuxer',
+      'container-fps',
+      'video-codec',
+      'audio-codec',
+      'video-bitrate',
+      'audio-bitrate',
+      'hwdec-current',
+      'mpv-version',
+      'ffmpeg-version',
+      'media-title',
+    ]) {
+      final v = await prop(name);
+      if (v.isNotEmpty) props[name] = v;
+    }
+
+    // 全部可读的 mpv 属性：property-list 给名字，逐个读一遍。
+    final rawProps = <String, String>{};
+    final listJson = await prop('property-list');
+    if (listJson.isNotEmpty) {
+      try {
+        final raw = jsonDecode(listJson);
+        if (raw is List) {
+          final names = raw.whereType<String>().toList()..sort();
+          for (final n in names) {
+            final v = await prop(n);
+            if (v.isNotEmpty) rawProps[n] = v;
+          }
+        }
+      } catch (_) {}
+    }
+
+    return MediaInfoReport(
+      title: '属性 — ${file?.fileName ?? '播放器'}',
+      text: buildMediaInfoText(
+        file: file,
+        duration: _duration,
+        tracks: tracks,
+        videoParams: videoParams,
+        audioParams: audioParams,
+        props: props,
+        rawProps: rawProps,
+      ),
+    );
   }
 
   Widget _buildPanel(BuildContext context) {
